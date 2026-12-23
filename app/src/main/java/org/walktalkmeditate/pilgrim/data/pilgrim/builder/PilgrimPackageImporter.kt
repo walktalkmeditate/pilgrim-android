@@ -14,6 +14,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import org.walktalkmeditate.pilgrim.core.threads.ThreadsPreferencesRepository
@@ -26,6 +27,7 @@ import org.walktalkmeditate.pilgrim.data.dao.VoiceRecordingDao
 import org.walktalkmeditate.pilgrim.data.dao.WalkEventDao
 import org.walktalkmeditate.pilgrim.data.dao.WalkPhotoDao
 import org.walktalkmeditate.pilgrim.data.dao.WaypointDao
+import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.WalkPhoto
 import org.walktalkmeditate.pilgrim.data.pilgrim.ArchivedWalkRegistry
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimArchivedWalk
@@ -102,6 +104,7 @@ class PilgrimPackageImporter @Inject constructor(
      */
     suspend fun import(uri: Uri): ImportSummary = withContext(Dispatchers.IO) {
         val tempDir = File(context.cacheDir, "pilgrim-import-${UUID.randomUUID()}").apply { mkdirs() }
+        val changed = ChangedWalks()
         try {
             unzipTo(uri, tempDir)
             val manifest = readManifest(tempDir)
@@ -111,9 +114,9 @@ class PilgrimPackageImporter @Inject constructor(
             val readResult = readWalks(tempDir)
             val archivedEntries = manifest.archived ?: emptyList()
             val isTended = manifest.isTended
-            val insertResult = insertWalks(readResult.walks, overwriteByUuid = isTended)
+            val insertResult = insertWalks(readResult.walks, overwriteByUuid = isTended, changed)
             val archivedCount = if (archivedEntries.isNotEmpty()) {
-                applyArchivedEntries(archivedEntries)
+                applyArchivedEntries(archivedEntries, changed)
             } else 0
             // Success-gated, in that order (BEH-66): clear tombstones for
             // every recording uuid this import minted — regardless of
@@ -144,6 +147,19 @@ class PilgrimPackageImporter @Inject constructor(
             throw PilgrimPackageError.FileSystemError(e)
         } finally {
             runCatching { tempDir.deleteRecursively() }
+            // Also when the import stops halfway: each walk was its own commit.
+            withContext(NonCancellable) { walkRepository.forgetPaintings(changed.starts, changed.photos) }
+        }
+    }
+
+    /** What replaced and archived walks held before, once their change has committed. */
+    private class ChangedWalks {
+        val starts = mutableListOf<Long>()
+        val photos = mutableListOf<String>()
+
+        fun add(walk: Walk, photos: List<WalkPhoto>) {
+            starts += walk.startTimestamp
+            this.photos += photos.map { it.photoUri }
         }
     }
 
@@ -258,7 +274,7 @@ class PilgrimPackageImporter @Inject constructor(
      * A walk whose transaction throws is rolled back in full and counted in
      * `failed`; sibling walks already committed are unaffected.
      */
-    private suspend fun insertWalks(walks: List<PilgrimWalk>, overwriteByUuid: Boolean): InsertResult {
+    private suspend fun insertWalks(walks: List<PilgrimWalk>, overwriteByUuid: Boolean, changed: ChangedWalks): InsertResult {
         if (walks.isEmpty()) return InsertResult(0, 0, 0, emptyList())
 
         val walkDao = database.walkDao()
@@ -291,6 +307,8 @@ class PilgrimPackageImporter @Inject constructor(
                 continue
             }
             val isReplacement = alreadyPresent && overwriteByUuid
+            val before = if (isReplacement) walkDao.getByUuid(pilgrimWalk.id) else null
+            val photosBefore = before?.let { photoDao.getForWalk(it.id) }.orEmpty()
             // The delete below cascades the walk's live Honor rows, so a
             // finished walk's pending Honor step writes its link and marker
             // first. A step that fails again keeps its session row: the row
@@ -361,6 +379,7 @@ class PilgrimPackageImporter @Inject constructor(
                 false
             }
             if (didInsert) {
+                before?.let { changed.add(it, photosBefore) }
                 if (isReplacement) replaced += 1 else added += 1
             } else {
                 failed += 1
@@ -400,10 +419,11 @@ class PilgrimPackageImporter @Inject constructor(
      * stays DB-only and cheap; OrphanRecordingSweeper handles the
      * filesystem side on next launch.
      */
-    private suspend fun applyArchivedEntries(entries: List<PilgrimArchivedWalk>): Int {
+    private suspend fun applyArchivedEntries(entries: List<PilgrimArchivedWalk>, changed: ChangedWalks): Int {
         if (entries.isEmpty()) return 0
         val toMark = mutableListOf<Pair<String, Double>>()
         val stagingToDiscard = mutableListOf<String>()
+        val stripped = mutableListOf<Pair<Walk, List<WalkPhoto>>>()
         // The strip drops the live Honor rows and the staged Way, so a
         // finished walk's pending Honor step writes its link, promotion,
         // and marker first. Outside the batch: the step writes files. A
@@ -423,6 +443,7 @@ class PilgrimPackageImporter @Inject constructor(
                     // destroys the children they come from. The cache's DAO
                     // calls join this open transaction.
                     walkMetricsCache.computeAndPersist(existing.id)
+                    stripped += existing to database.walkPhotoDao().getForWalk(existing.id)
                     val stepPending = existing.uuid in honorStepPending
                     walkRepository.stripArchivedWalk(existing.id, keepLiveHonorRows = stepPending)
                     if (!stepPending) stagingToDiscard += existing.uuid
@@ -430,6 +451,7 @@ class PilgrimPackageImporter @Inject constructor(
                 toMark += entry.id to entry.archivedAt
             }
         }
+        stripped.forEach { (walk, photos) -> changed.add(walk, photos) }
         for (uuid in stagingToDiscard) {
             walkRepository.discardHonorStaging(uuid)
         }

@@ -2,10 +2,8 @@
 package org.walktalkmeditate.pilgrim.core.emaki
 
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -76,21 +74,7 @@ internal class EmakiLedgerFile(private val file: File) {
         EmakiLedger()
     }
 
-    fun write(ledger: EmakiLedger) {
-        val folder = checkNotNull(file.absoluteFile.parentFile)
-        Files.createDirectories(folder.toPath())
-        val temp = File.createTempFile(".${file.name}", ".tmp", folder)
-        try {
-            FileOutputStream(temp).use { out ->
-                out.write(json.encodeToString(EmakiLedger.serializer(), ledger).toByteArray())
-                out.fd.sync()
-            }
-            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: IOException) {
-            temp.delete()
-            throw e
-        }
-    }
+    fun write(ledger: EmakiLedger) = file.writeWhole(json.encodeToString(EmakiLedger.serializer(), ledger).toByteArray())
 
     fun delete() {
         Files.deleteIfExists(file.toPath())

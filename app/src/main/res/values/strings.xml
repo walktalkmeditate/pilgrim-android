@@ -90,6 +90,8 @@
          tap-anywhere-to-dismiss action. -->
     <string name="seal_reveal_cd">Walk seal</string>
     <string name="seal_reveal_dismiss_action">Dismiss</string>
+    <string name="goshuin_page_seals">Seals</string>
+    <string name="goshuin_page_emaki">Emaki</string>
     <string name="goshuin_filter_all">All</string>
     <string name="goshuin_share_action">Share Goshuin</string>
     <string name="goshuin_share_title">My Goshuin</string>
@@ -541,6 +543,25 @@
     <string name="share_block_url_a11y_hint">Opens the walk share details to re-view the scroll</string>
 
     <!-- Stage 3.2 (walk-summary bundle): WalkSharingButtons card -->
+    <!-- Emaki: one ink painting per moon (iOS Scenes/Emaki@6b112a5) -->
+    <string name="emaki_title">Emaki</string>
+    <string name="emaki_done">Done</string>
+    <string name="emaki_back">Back</string>
+    <string name="emaki_opening">Unrolling…</string>
+    <string name="emaki_empty">Your first walk begins the painting</string>
+    <string name="emaki_failed">The scroll would not open</string>
+    <string name="emaki_invitation">Your older moons are painted too. Scroll back</string>
+    <string name="emaki_card_wet">The ink is still wet</string>
+    <string name="emaki_card_today">Today’s walk is in it now</string>
+    <string name="emaki_card_part">This walk’s part of the moon</string>
+    <string name="emaki_card_label">This moon’s painting</string>
+    <string name="emaki_card_open">Open the scroll</string>
+    <string name="emaki_released_walk">A walk you released</string>
+    <string name="emaki_released_entry">%1$s, released</string>
+    <string name="emaki_open_walk">Open this walk</string>
+    <string name="emaki_walks">Walks</string>
+    <string name="emaki_share">Share</string>
+    <string name="emaki_share_failed">The painting could not be shared</string>
     <string name="share_button_goshuin">Goshuin</string>
     <string name="share_button_goshuin_subtitle">Share as image</string>
     <string name="share_button_etegami">Etegami</string>

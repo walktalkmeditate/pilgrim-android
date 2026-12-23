@@ -17,6 +17,7 @@ import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -33,6 +34,18 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiOwner
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiPainter
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiPhotos
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiReader
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiSampleShelf
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiShelf
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiWishes
+import org.walktalkmeditate.pilgrim.core.emaki.cells
+import org.walktalkmeditate.pilgrim.core.emaki.samplePainting
 import org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository
 import org.walktalkmeditate.pilgrim.core.threads.TranscriptContextStore
 import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
@@ -40,6 +53,7 @@ import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
+import org.walktalkmeditate.pilgrim.data.entity.WalkPhoto
 import org.walktalkmeditate.pilgrim.data.honor.HonorFinishKind
 import org.walktalkmeditate.pilgrim.data.honor.HonorSessionEntity
 import org.walktalkmeditate.pilgrim.data.honor.HonorSourceKind
@@ -47,6 +61,7 @@ import org.walktalkmeditate.pilgrim.data.honor.HonorWalkState
 import org.walktalkmeditate.pilgrim.data.honor.WayLink
 import org.walktalkmeditate.pilgrim.data.honor.WayStore
 import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimageLedgerStore
+import org.walktalkmeditate.pilgrim.data.pilgrim.ArchivedWalkRegistry
 import org.walktalkmeditate.pilgrim.data.pilgrim.FakeArchivedWalkRegistry
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimActivity
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimArchivedWalk
@@ -81,6 +96,7 @@ import org.walktalkmeditate.pilgrim.walk.honor.HonorFinalizer
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PilgrimPackageImporterTest {
 
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
@@ -807,6 +823,123 @@ class PilgrimPackageImporterTest {
             ),
         )
 
+    // ---- Emaki: whatever takes a walk's shape out of the database takes its pictures too ----
+    // (`UnitTests/Emaki/EmakiForgettingTests.swift:6@6b112a5`)
+
+    private val emaki by lazy { EmakiSampleShelf(File(tempDir, "emaki")) }
+    private val moon = EmakiWalks.moonOf(Instant.ofEpochMilli(1_000L))
+
+    private suspend fun seedPaintedWalk(uuid: String): Long {
+        val walkId = db.walkDao().insert(Walk(uuid = uuid, startTimestamp = 1_000L, endTimestamp = 100_000L))
+        db.walkPhotoDao().insert(WalkPhoto(walkId = walkId, photoUri = "its own", pinnedAt = 1L))
+        val other = db.walkDao().insert(Walk(startTimestamp = 200_000L, endTimestamp = 300_000L))
+        db.walkPhotoDao().insert(WalkPhoto(walkId = other, photoUri = "another's", pinnedAt = 1L))
+        val color = listOf(listOf(1.0, 2.0, 3.0))
+        emaki.shelf.keep(mapOf("its own" to color, "another's" to color), edition = 0)
+        for (each in listOf(moon, moon + 1)) emaki.shelf.keep(samplePainting(), each, "a", edition = 0)
+        return walkId
+    }
+
+    private fun emakiImporter(archived: ArchivedWalkRegistry = FakeArchivedWalkRegistry()): PilgrimPackageImporter {
+        val repository = repository(emakiShelf = emaki.shelf)
+        val cache = WalkMetricsCache(repository, db.walkDao(), db.walkEventDao())
+        return PilgrimPackageImporter(db, json, context, archived, threadsStore, threadsPreferences, cache, repository)
+    }
+
+    @Test
+    fun `archiving a walk forgets its moon once it is marked as archived`() = runBlocking {
+        val uuid = UUID.randomUUID().toString()
+        seedPaintedWalk(uuid)
+        var wasForgottenTooEarly = false
+        val archived = object : ArchivedWalkRegistry by FakeArchivedWalkRegistry() {
+            override suspend fun markArchived(uuid: String, archivedAtEpoch: Double) {
+                wasForgottenTooEarly = emaki.shelf.edition != 0
+            }
+        }
+        emakiImporter(archived).import(buildArchive(tended = false, walks = emptyMap(), archived = listOf(archivedEntry(uuid))))
+        assertEquals(listOf("${moon + 1}_a"), emaki.pictures)
+        assertEquals(setOf("another's"), emaki.shelf.colors().keys)
+        assertFalse(wasForgottenTooEarly)
+    }
+
+    @Test
+    fun `replacing a walk forgets its moon`() = runBlocking {
+        val uuid = UUID.randomUUID().toString()
+        seedPaintedWalk(uuid)
+        emakiImporter().import(buildArchive(tended = true, walks = mapOf("w.json" to json.encodeToString(goodWalk(uuid)))))
+        assertEquals(listOf("${moon + 1}_a"), emaki.pictures)
+        assertEquals(setOf("another's"), emaki.shelf.colors().keys)
+    }
+
+    /** The web editor sends every walk back, most of them just as they were. */
+    @Test
+    fun `replacing a walk that keeps its photo keeps the colors`() = runBlocking {
+        val uuid = UUID.randomUUID().toString()
+        seedPaintedWalk(uuid)
+        val at = Instant.ofEpochMilli(2_000L)
+        val photo = PilgrimPhoto("its own", capturedAt = at, capturedLat = 0.0, capturedLng = 0.0, keptAt = at, embeddedPhotoFilename = null)
+        val same = goodWalk(uuid).copy(photos = listOf(photo))
+        emakiImporter().import(buildArchive(tended = true, walks = mapOf("w.json" to json.encodeToString(same))))
+        assertEquals(setOf("its own", "another's"), emaki.shelf.colors().keys)
+    }
+
+    @Test
+    fun `a replacement that failed forgets nothing`() = runBlocking {
+        val uuid = UUID.randomUUID().toString()
+        seedPaintedWalk(uuid)
+        emakiImporter().import(buildArchive(tended = true, walks = mapOf("w.json" to json.encodeToString(walkWithBadPhoto(uuid)))))
+        assertEquals(setOf("${moon}_a", "${moon + 1}_a"), emaki.pictures.toSet())
+        assertEquals(0, emaki.shelf.edition)
+    }
+
+    /** With the real reader and painter: no file that is left can still show the route. */
+    @Test
+    fun `after archiving no file on disk still holds the route`() = runBlocking {
+        val uuid = UUID.randomUUID().toString()
+        val start = EmakiWalks.day(3.0, moon = 330)
+        val walkId = db.walkDao().insert(
+            Walk(uuid = uuid, startTimestamp = start.toEpochMilli(), endTimestamp = start.plusSeconds(3600).toEpochMilli()),
+        )
+        db.routeDataSampleDao().insertAll(
+            EmakiWalks.fixes(EmakiWalks.circle()).mapIndexed { index, fix ->
+                RouteDataSample(
+                    walkId = walkId, timestamp = start.plusSeconds(index * 10L).toEpochMilli(),
+                    latitude = fix.latitude, longitude = fix.longitude,
+                )
+            },
+        )
+        val archived = FakeArchivedWalkRegistry()
+        val reader = EmakiReader(
+            db.walkDao(), db.routeDataSampleDao(), db.altitudeSampleDao(), db.walkEventDao(), db.voiceRecordingDao(),
+            db.waypointDao(), db.walkPhotoDao(),
+        )
+        val studio = EmakiStudio(
+            emaki.shelf,
+            EmakiStudio.Sources(
+                reader::walks, { archived.current().keys }, { EmakiWishes() }, { EmakiPhotos.Presence.HIDDEN }, { null },
+                EmakiPainter::painting, MutableStateFlow(false),
+            ),
+        )
+        val now = EmakiWalks.day(1.0, moon = 331)
+        val before = studio.open(now)
+        assertNotNull(studio.painting(checkNotNull(before.leaf(330)), before))
+        val withRoute = emaki.files.filter { it.parentFile == emaki.shelf.folder }.associate { it.name to it.readBytes() }
+        assertEquals(1, withRoute.size)
+
+        emakiImporter(archived).import(buildArchive(tended = false, walks = emptyMap(), archived = listOf(archivedEntry(uuid))))
+        assertEquals("only what was decided is left", listOf("ledger.json"), emaki.files.map { it.name })
+
+        val after = studio.open(now)
+        assertTrue(after.book.walks.single().isReleased)
+        assertNull(after.book.walks.single().line)
+        val painting = checkNotNull(studio.painting(checkNotNull(after.leaf(330)), after))
+        assertTrue("its lake is gone", painting.owners.cells().none { it is EmakiOwner.Walk })
+        val left = emaki.files.single { it.parentFile == emaki.shelf.folder }
+        assertFalse(withRoute.values.single().contentEquals(left.readBytes()))
+        val ledger = File(tempDir, "emaki/ledger.json").readText()
+        assertFalse("no place in it", "latitude" in ledger || "route" in ledger)
+    }
+
     // ---- helpers ----
 
     /**
@@ -825,7 +958,11 @@ class PilgrimPackageImporterTest {
         )
     }
 
-    private fun repository(wayStore: WayStore? = null, honorFinalizer: HonorFinalizer? = null) = WalkRepository(
+    private fun repository(
+        wayStore: WayStore? = null,
+        honorFinalizer: HonorFinalizer? = null,
+        emakiShelf: EmakiShelf? = null,
+    ) = WalkRepository(
         database = db,
         walkDao = db.walkDao(),
         routeDao = db.routeDataSampleDao(),
@@ -837,6 +974,7 @@ class PilgrimPackageImporterTest {
         walkPhotoDao = db.walkPhotoDao(),
         wayStore = wayStore,
         honorFinalizer = honorFinalizer,
+        emakiShelf = emakiShelf,
     )
 
     private fun goodWalk(

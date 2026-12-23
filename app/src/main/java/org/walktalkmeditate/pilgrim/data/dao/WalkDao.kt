@@ -122,6 +122,9 @@ interface WalkDao {
     @Query("SELECT * FROM walks ORDER BY start_timestamp DESC")
     fun observeAll(): Flow<List<Walk>>
 
+    @Query("SELECT favicon FROM walks WHERE id = :walkId")
+    fun observeFavicon(walkId: Long): Flow<String?>
+
     @Query("SELECT * FROM walks ORDER BY start_timestamp DESC")
     suspend fun getAll(): List<Walk>
 

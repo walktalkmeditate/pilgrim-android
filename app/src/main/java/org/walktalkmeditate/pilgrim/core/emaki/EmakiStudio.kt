@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.walktalkmeditate.pilgrim.core.emaki
+
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * Reads, decides and paints, one thing at a time and away from the main
+ * thread. Rests while a walk is on.
+ *
+ * Ported from `Pilgrim/Models/Emaki/EmakiStudio.swift:24-153@6b112a5`. On iOS
+ * work asked for during a walk is refused. Here the end of a walk reaches the
+ * summary before it reaches [Sources.resting], so work waits for it instead.
+ */
+internal class EmakiStudio(
+    val shelf: EmakiShelf,
+    private val sources: Sources,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
+) {
+    /**
+     * @property walks takes the uuids of the archived walks and the walks
+     * read before, and hands over each walk as soon as its route is read.
+     * @property resting while a walk is on nothing begins, and what was under way stops.
+     */
+    class Sources(
+        val walks: suspend (Set<String>, Map<String, EmakiWalk>, (EmakiWalk) -> Unit) -> List<EmakiWalk>,
+        val archived: suspend () -> Set<String>,
+        val wishes: suspend () -> EmakiWishes,
+        val presence: (String) -> EmakiPhotos.Presence,
+        val colors: (String) -> List<List<Double>>?,
+        val paint: (EmakiComposition, () -> Boolean) -> EmakiPainting?,
+        val resting: StateFlow<Boolean>,
+    )
+
+    private class Interrupted : Exception()
+
+    private val oneAtATime = Mutex()
+
+    /** Routes never change, so each is read from the database once. */
+    private var known: Map<String, EmakiWalk> = emptyMap()
+    private var knownEdition = 0
+
+    /** Does [work] again when a walk stopped it. */
+    private suspend fun <T : Any> atWork(work: suspend (isWanted: () -> Boolean) -> T?): T? = withContext(dispatcher) {
+        var result: T?
+        do {
+            sources.resting.first { !it }
+            val context = currentCoroutineContext()
+            val wasStopped = AtomicBoolean(false)
+            val isWanted = { (context.isActive && !sources.resting.value).also { if (!it) wasStopped.set(true) } }
+            result = oneAtATime.withLock { work(isWanted) }
+            context.ensureActive()
+        } while (result == null && wasStopped.get())
+        result
+    }
+
+    /** Reads the walks as they are now and decides every moon. */
+    suspend fun open(now: Instant = Instant.now()): EmakiRoll = checkNotNull(atWork { isWanted -> read(now, isWanted) })
+
+    /** Null when a walk stopped it. */
+    private suspend fun read(now: Instant, isWanted: () -> Boolean): EmakiRoll? {
+        while (isWanted()) {
+            val edition = shelf.edition
+            if (edition != knownEdition) {
+                known = emptyMap()
+                knownEdition = edition
+            }
+            val sofar = known.toMutableMap()
+            val walks = try {
+                sources.walks(sources.archived(), known) { walk ->
+                    sofar[walk.id] = walk
+                    if (!isWanted()) throw Interrupted()
+                }
+            } catch (_: Interrupted) {
+                null
+            } finally {
+                if (edition == shelf.edition) known = sofar
+            }
+            if (walks == null) return null
+            // A walk was archived or deleted in the meantime, and may be in here as it was before.
+            if (edition != shelf.edition) continue
+            known = walks.associateBy { it.id }
+            val ledger = shelf.ledger()
+            val book = EmakiBook(walks, ledger, sources.wishes(), now)
+            if (book.ledger != ledger) shelf.keep(book.ledger, edition)
+            return EmakiRoll(book, edition)
+        }
+        return null
+    }
+
+    /** Null when it cannot be painted, or when [roll] is from before something was forgotten. */
+    suspend fun painting(leaf: EmakiBook.Leaf, roll: EmakiRoll): EmakiPainting? = atWork { isWanted ->
+        if (!isWanted() || roll.edition != shelf.edition) return@atWork null
+        val composition = roll.book.composition(leaf, colors(leaf, roll))
+        val key = EmakiShelf.key(composition, leaf.decided.brush) ?: return@atWork null
+        val painting = shelf.painting(leaf.moon, key)
+            ?: sources.paint(composition, isWanted)?.also { shelf.keep(it, leaf.moon, key, roll.edition) }
+        // A walk may have been archived in the meantime, and this would still show its route.
+        painting.takeIf { roll.edition == shelf.edition }
+    }
+
+    /** Looks at the sky of a whole month, too slow for the main thread. */
+    suspend fun description(leaf: EmakiBook.Leaf, roll: EmakiRoll): String =
+        withContext(dispatcher) { EmakiWords.description(roll.book.composition(leaf) { null }) }
+
+    private fun colors(leaf: EmakiBook.Leaf, roll: EmakiRoll): (String) -> List<List<Double>>? {
+        val presence = roll.book.people(leaf).kept.flatMap { it.photos }.distinct().associateWith(sources.presence)
+        val before = shelf.colors()
+        val everywhere = roll.book.walks.flatMapTo(HashSet()) { it.photos }
+        val colors = before.filterKeys { it in everywhere && presence[it] != EmakiPhotos.Presence.DELETED }.toMutableMap()
+        val here = presence.filterValues { it == EmakiPhotos.Presence.HERE }.keys
+        for (photo in here) if (photo !in colors) sources.colors(photo)?.let { colors[photo] = it }
+        if (colors != before) shelf.keep(colors, roll.edition)
+        return { photo -> colors[photo].takeIf { photo in here } }
+    }
+}

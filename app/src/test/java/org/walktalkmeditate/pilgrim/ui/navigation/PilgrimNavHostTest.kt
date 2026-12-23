@@ -207,6 +207,24 @@ class PilgrimNavHostTest {
         assertEquals(0, closed)
     }
 
+    @Test
+    fun `a walk opened from the scroll of moons closes back onto the scroll`() {
+        val landing = landingHarness()
+        onMain {
+            landing.nav.navigate(Routes.HOME)
+            landing.nav.navigate(Routes.walkSummary(7L))
+            landing.nav.navigate(Routes.emaki(moon = 332, walkId = 7L))
+            landing.nav.navigate(Routes.walkSummary(8L, fromEmaki = true))
+        }
+
+        onMain { landing.nav.doneFromSummary() }
+        onMain { assertEquals(Routes.EMAKI_PATTERN, landing.nav.currentBackStackEntry?.destination?.route) }
+
+        onMain { landing.nav.popBackStack() }
+        onMain { landing.nav.doneFromSummary() }
+        onMain { assertEquals(Routes.HOME, landing.nav.currentBackStackEntry?.destination?.route) }
+    }
+
     // Controller ruling 1, preflight F14: the landing itself, on a real NavController.
 
     @Test
@@ -878,6 +896,13 @@ class PilgrimNavHostTest {
                     ),
                 ) {}
                 composable(route = Routes.HONOR_OVERVIEW_PATTERN, arguments = honorOverviewArguments) {}
+                composable(
+                    route = Routes.EMAKI_PATTERN,
+                    arguments = listOf(
+                        navArgument(Routes.EMAKI_ARG_MOON) { type = NavType.IntType },
+                        navArgument(Routes.EMAKI_ARG_WALK_ID) { type = NavType.LongType },
+                    ),
+                ) {}
             }
             StageLinkLandings(
                 navController = controller,

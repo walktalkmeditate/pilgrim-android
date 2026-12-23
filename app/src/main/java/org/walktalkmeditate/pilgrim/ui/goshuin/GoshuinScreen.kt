@@ -2,6 +2,7 @@
 package org.walktalkmeditate.pilgrim.ui.goshuin
 
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -15,13 +16,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -44,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,6 +63,7 @@ import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.ui.design.seals.SealColorPalette
 import org.walktalkmeditate.pilgrim.ui.design.seals.SealRenderer
 import org.walktalkmeditate.pilgrim.ui.design.seals.SealSpec
+import org.walktalkmeditate.pilgrim.ui.emaki.EmakiScroll
 import org.walktalkmeditate.pilgrim.ui.etegami.share.EtegamiShareIntentFactory
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
@@ -115,6 +122,7 @@ fun GoshuinScreen(
         isSharing = isSharing,
         onBack = onBack,
         onSealTap = onSealTap,
+        emaki = { EmakiScroll(onOpenWalk = onSealTap, modifier = Modifier.padding(bottom = PilgrimSpacing.normal)) },
         // iOS `renderShareImage()`: render filtered seals → temp file →
         // share sheet. Android: 1080×1920 bitmap → FileProvider cache
         // → ACTION_SEND chooser. Mirrors WalkSummaryScreen's proven
@@ -165,6 +173,7 @@ internal fun GoshuinScreenContent(
     isImperial: Boolean = false,
     isSharing: Boolean = false,
     onShareGoshuin: (List<GoshuinSeal>) -> Unit = {},
+    emaki: @Composable () -> Unit = {},
 ) {
     val totalCount = (uiState as? GoshuinUiState.Loaded)?.totalCount ?: 0
     val patinaAlpha = patinaAlphaFor(totalCount)
@@ -172,6 +181,8 @@ internal fun GoshuinScreenContent(
     // iOS `@State activeFilter: WalkFavicon?` — null = "All".
     // rememberSaveable so a rotation mid-browse keeps the filter.
     var activeFilter by rememberSaveable { mutableStateOf<WalkFavicon?>(null) }
+
+    var page by rememberSaveable { mutableStateOf(GoshuinPage.SEALS) }
 
     Box(
         modifier = Modifier
@@ -187,8 +198,12 @@ internal fun GoshuinScreenContent(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            GoshuinHeader(onBack = onBack)
+            GoshuinHeader(page = page, onPage = { page = it }, onBack = onBack)
             Spacer(Modifier.height(PilgrimSpacing.normal))
+            if (page == GoshuinPage.EMAKI) {
+                emaki()
+                return@Column
+            }
 
             when (uiState) {
                 is GoshuinUiState.Loading -> GoshuinLoading()
@@ -388,8 +403,14 @@ private fun StatPill(value: String, label: String) {
     }
 }
 
+internal enum class GoshuinPage(@param:StringRes val title: Int) {
+    SEALS(R.string.goshuin_page_seals),
+    EMAKI(R.string.goshuin_page_emaki),
+}
+
+/** The two pages stand in place of the title, as on iOS (`GoshuinView.swift:73-91@6b112a5`). */
 @Composable
-private fun GoshuinHeader(onBack: () -> Unit) {
+private fun GoshuinHeader(page: GoshuinPage, onPage: (GoshuinPage) -> Unit, onBack: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -405,14 +426,20 @@ private fun GoshuinHeader(onBack: () -> Unit) {
                 tint = pilgrimColors.ink,
             )
         }
-        Text(
-            text = stringResource(R.string.goshuin_title),
-            style = pilgrimType.displayMedium,
-            color = pilgrimColors.ink,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(vertical = PilgrimSpacing.small),
-        )
+        Row(Modifier.align(Alignment.Center).selectableGroup()) {
+            GoshuinPage.entries.forEach { each ->
+                Text(
+                    text = stringResource(each.title),
+                    style = pilgrimType.heading,
+                    color = if (page == each) pilgrimColors.ink else pilgrimColors.fog,
+                    modifier = Modifier
+                        .selectable(selected = page == each, role = Role.Tab) { onPage(each) }
+                        .heightIn(min = 48.dp)
+                        .wrapContentHeight()
+                        .padding(horizontal = PilgrimSpacing.small),
+                )
+            }
+        }
     }
 }
 

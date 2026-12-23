@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.walktalkmeditate.pilgrim.core.emaki
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import java.io.File
+import java.util.concurrent.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** A shelf in a folder of its own. */
+internal class EmakiSampleShelf(private val root: File) {
+    val shelf = EmakiShelf(File(root, "pictures"), EmakiLedgerFile(File(root, "ledger.json")))
+
+    /** File names, each beginning with its moon. */
+    val pictures: List<String> get() = shelf.folder.list().orEmpty().filter { '_' in it }.sorted()
+
+    /** Every file, wherever it is. */
+    val files: List<File> get() = root.walk().filter { it.isFile }.toList()
+}
+
+/** A small painting whose upper left corner is the first walk's. */
+internal fun samplePainting(): EmakiPainting {
+    val image = Bitmap.createBitmap(100, 150, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(120, 90, 60)) }
+    val owners = EmakiOwnerMap()
+    for (row in 0 until 20) for (column in 0 until 20) owners.claim(column, row, EmakiOwner.Walk(0))
+    return EmakiPainting(image, owners)
+}
+
+/** A studio with made-up walks, and a painter that takes no time (`UnitTests/Emaki/EmakiStudioFakes.swift:5@6b112a5`). */
+internal class EmakiStudioFakes(root: File) {
+    val files = EmakiSampleShelf(root)
+    val shelf get() = files.shelf
+    var walks: List<EmakiWalk> = emptyList()
+    var archived: Set<String> = emptySet()
+    var wishes = EmakiWishes()
+
+    /** Photos on the phone, and whether they can be read. */
+    var photos: Map<String, Boolean> = emptyMap()
+    var seesPhotos = true
+
+    /** The reading stops once it has read this many. */
+    var interruption: Int? = null
+    /** The phone has no memory for a painting. */
+    var fails = false
+    var whileReading: () -> Unit = {}
+    var whilePainting: () -> Unit = {}
+    val resting = MutableStateFlow(false)
+    var readings = 0
+        private set
+    val painted = mutableListOf<EmakiComposition>()
+    val known = mutableListOf<Int>()
+
+    fun studio() = EmakiStudio(
+        shelf,
+        EmakiStudio.Sources(
+            walks = { _, before, keep ->
+                readings += 1
+                known += before.size
+                val read = walks
+                whileReading()
+                read.take(interruption ?: 0).forEach(keep)
+                if (interruption != null) throw CancellationException("stopped")
+                read
+            },
+            archived = { archived },
+            wishes = { wishes },
+            presence = { photo ->
+                when {
+                    !seesPhotos -> EmakiPhotos.Presence.HIDDEN
+                    photo in photos -> EmakiPhotos.Presence.HERE
+                    else -> EmakiPhotos.Presence.DELETED
+                }
+            },
+            colors = { photo -> if (photos[photo] == true) listOf(listOf(200.0, 80.0, 90.0), listOf(250.0, 220.0, 60.0)) else null },
+            paint = { composition, isWanted ->
+                painted += composition
+                whilePainting()
+                if (isWanted() && !fails) samplePainting() else null
+            },
+            resting = resting,
+        ),
+    )
+}

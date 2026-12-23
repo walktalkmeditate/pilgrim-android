@@ -12,6 +12,14 @@ Native Kotlin + Jetpack Compose port of `../pilgrim-ios`. See `/Users/rubberduck
 
 ## Parity scope (frozen)
 
+**Next parity target: pilgrim-ios 2.2.0, `main` @ `6b112a5`** (in TestFlight, not yet tagged), for **Android 2.2.0** (owner decision 2026-12-22). Its KDoc cites iOS at `@6b112a5`. The iOS pull requests since `v2.1.0`:
+- **#127** (`d920f27`, Emaki, one ink painting a moon) and **#129** (`be7c8d3`, its crash fix, an iOS compiler matter): plan `docs/plans/2026-12-22-001-feat-emaki-port-plan.md`, PR #304 and the two after it.
+- **#128** (`a9bfbe9`, "walk this again" on the summary's map): ported, PR #302.
+- **#130** (`6b112a5`, the seal's writing): ported with the seal itself, PR #301. PR #303 brought Light Reading to parity in the same release.
+- **#126** (`77cb84c`, WeatherKit wind speed): no port, Android reads Open-Meteo.
+
+The section below is the shipped 2.1.0.
+
 **Parity target: pilgrim-ios `v2.1.0` @ `b76e640`** (released 2026-10-31), for **Android 2.1.0** (Phase 22, owner decision 2026-10-29). The tag is `3b78728` (the stage-links merge) plus two build-number bumps, so `3b78728..v2.1.0` leaves nothing for the fold-in rule below, and `3b78728` stays the code pin the specs and KDoc cite. The iOS work since the 2.0.0 anchor (`v2.0.0` @ `7c200bf`, 2026-09-16, the Honor release) is four PRs (`git log --first-parent 7c200bf..3b78728`):
 - **#91** (`e551b11`, "a temple ahead says it stamps until five", temple stamp hours): ported in 2.1.0, spec `docs/parity/2026-10-28-stamp-closing-port.md` and plan `docs/plans/2026-10-29-002-feat-temple-stamp-hours-port-plan.md`, both committed with that plan's branch.
 - **#125** (`3b78728`, stage links): ported in 2.1.0, spec `docs/parity/2026-10-28-stage-links-port.md`, plan `docs/plans/2026-10-29-001-feat-stage-links-port-plan.md`.

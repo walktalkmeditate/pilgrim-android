@@ -74,6 +74,11 @@ class PilgrimMapRevealTest {
     }
 
     @Test
+    fun summaryThatCameBackOpen_standsAtItsRouteAtOnce() {
+        assertEquals(0L, cameraFitEaseMs(RevealPhase.Revealed, standsAlready = true))
+    }
+
+    @Test
     fun fitsWithoutAReveal_easeOverTheIosDefault() {
         assertEquals(400L, cameraFitEaseMs(null))
     }

@@ -52,6 +52,7 @@ import org.walktalkmeditate.pilgrim.honor.HonorWayChoice
 import org.walktalkmeditate.pilgrim.permissions.AppSettings
 import org.walktalkmeditate.pilgrim.permissions.PermissionChecks
 import org.walktalkmeditate.pilgrim.permissions.PermissionsViewModel
+import org.walktalkmeditate.pilgrim.ui.emaki.EmakiScreen
 import org.walktalkmeditate.pilgrim.ui.goshuin.GoshuinScreen
 import org.walktalkmeditate.pilgrim.ui.honor.WalkAgainResult
 import org.walktalkmeditate.pilgrim.ui.honor.HonorImportHostViewModel
@@ -74,6 +75,7 @@ import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.walk.ActiveWalkScreen
 import org.walktalkmeditate.pilgrim.ui.walk.WalkSummaryScreen
 import org.walktalkmeditate.pilgrim.ui.walk.WalkSummaryViewModel
+import org.walktalkmeditate.pilgrim.ui.walk.summary.SummarySheet
 
 /**
  * App-wide HazeState for backdrop blur on the floating pill bar AND
@@ -122,11 +124,37 @@ object Routes {
 
     /** Whether the summary is of an older walk and its host can open the Honor overview, so it shows "walk this again". */
     const val WALK_SUMMARY_ARG_WALK_AGAIN = "walkAgain"
+
+    /** Whether the walk has only just ended. */
+    const val WALK_SUMMARY_ARG_NEW = "isNew"
+
+    /** Opened from the scroll that a summary had opened. */
+    const val WALK_SUMMARY_ARG_FROM_EMAKI = "fromEmaki"
     const val WALK_SUMMARY_PATTERN =
         "$WALK_SUMMARY_PREFIX/{${WalkSummaryViewModel.ARG_WALK_ID}}" +
-            "?$WALK_SUMMARY_ARG_WALK_AGAIN={$WALK_SUMMARY_ARG_WALK_AGAIN}"
-    fun walkSummary(walkId: Long, walkAgainDoor: Boolean = false): String =
-        "$WALK_SUMMARY_PREFIX/$walkId" + if (walkAgainDoor) "?$WALK_SUMMARY_ARG_WALK_AGAIN=true" else ""
+            "?$WALK_SUMMARY_ARG_WALK_AGAIN={$WALK_SUMMARY_ARG_WALK_AGAIN}" +
+            "&$WALK_SUMMARY_ARG_NEW={$WALK_SUMMARY_ARG_NEW}" +
+            "&$WALK_SUMMARY_ARG_FROM_EMAKI={$WALK_SUMMARY_ARG_FROM_EMAKI}"
+    fun walkSummary(
+        walkId: Long,
+        walkAgainDoor: Boolean = false,
+        isNew: Boolean = false,
+        fromEmaki: Boolean = false,
+    ): String {
+        val set = listOfNotNull(
+            WALK_SUMMARY_ARG_WALK_AGAIN.takeIf { walkAgainDoor },
+            WALK_SUMMARY_ARG_NEW.takeIf { isNew },
+            WALK_SUMMARY_ARG_FROM_EMAKI.takeIf { fromEmaki },
+        )
+        return "$WALK_SUMMARY_PREFIX/$walkId" + if (set.isEmpty()) "" else set.joinToString("&", "?") { "$it=true" }
+    }
+
+    /** The scroll of moons, opened from a walk's summary at that walk's moon. */
+    private const val EMAKI_PREFIX = "emaki"
+    const val EMAKI_ARG_MOON = "moon"
+    const val EMAKI_ARG_WALK_ID = "walkId"
+    const val EMAKI_PATTERN = "$EMAKI_PREFIX/{$EMAKI_ARG_MOON}/{$EMAKI_ARG_WALK_ID}"
+    fun emaki(moon: Int, walkId: Long): String = "$EMAKI_PREFIX/$moon/$walkId"
 
     /**
      * The Ways sheet, the "Walk again" picker, and the overview: reachable
@@ -470,7 +498,7 @@ fun PilgrimNavHost(
                     // effective root) so [PATH, walkSummary] is the
                     // resulting stack — Done returns to PATH which is
                     // adjacent to the Journal tab.
-                    navController.navigate(Routes.walkSummary(walkId)) {
+                    navController.navigate(Routes.walkSummary(walkId, isNew = true)) {
                         popUpTo(Routes.PATH) { inclusive = false }
                         launchSingleTop = true
                     }
@@ -536,6 +564,14 @@ fun PilgrimNavHost(
                     type = NavType.BoolType
                     defaultValue = false
                 },
+                navArgument(Routes.WALK_SUMMARY_ARG_NEW) {
+                    type = NavType.BoolType
+                    defaultValue = false
+                },
+                navArgument(Routes.WALK_SUMMARY_ARG_FROM_EMAKI) {
+                    type = NavType.BoolType
+                    defaultValue = false
+                },
             ),
         ) { entry ->
             val walkId = entry.arguments?.getLong(WalkSummaryViewModel.ARG_WALK_ID) ?: 0L
@@ -573,17 +609,7 @@ fun PilgrimNavHost(
                 }
             }
             @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-            androidx.compose.material3.ModalBottomSheet(
-                onDismissRequest = onDone,
-                sheetState = sheetState,
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(
-                    topStart = 20.dp,
-                    topEnd = 20.dp,
-                ),
-                dragHandle = null,
-                containerColor = org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors.parchmentSecondary,
-                contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0) },
-            ) {
+            SummarySheet(onDismiss = onDone, sheetState = sheetState) {
                 WalkSummaryScreen(
                     onDone = dismissAndDone,
                     onShareJourney = {
@@ -606,8 +632,39 @@ fun PilgrimNavHost(
                     } else {
                         null
                     },
+                    isNew = entry.arguments?.getBoolean(Routes.WALK_SUMMARY_ARG_NEW) == true,
+                    onOpenEmaki = if (entry.arguments?.getBoolean(Routes.WALK_SUMMARY_ARG_FROM_EMAKI) == true) {
+                        null
+                    } else {
+                        { moon -> navController.navigate(Routes.emaki(moon, walkId)) { launchSingleTop = true } }
+                    },
                 )
             }
+        }
+        composable(
+            route = Routes.EMAKI_PATTERN,
+            arguments = listOf(
+                navArgument(Routes.EMAKI_ARG_MOON) { type = NavType.IntType },
+                navArgument(Routes.EMAKI_ARG_WALK_ID) { type = NavType.LongType },
+            ),
+        ) { entry ->
+            val moon = entry.arguments?.getInt(Routes.EMAKI_ARG_MOON) ?: 0
+            val from = entry.arguments?.getLong(Routes.EMAKI_ARG_WALK_ID) ?: 0L
+            EmakiScreen(
+                moon = moon,
+                onOpenWalk = { walkId ->
+                    // The walk it came from is still beneath the scroll.
+                    if (walkId == from) {
+                        navController.popBackStack(Routes.EMAKI_PATTERN, inclusive = true)
+                    } else {
+                        navController.navigate(Routes.walkSummary(walkId, fromEmaki = true)) {
+                            launchSingleTop = true
+                            popUpTo(Routes.EMAKI_PATTERN) { inclusive = false }
+                        }
+                    }
+                },
+                onDone = { navController.popBackStack(Routes.EMAKI_PATTERN, inclusive = true) },
+            )
         }
         composable(
             route = Routes.WALK_SHARE_PATTERN,
@@ -1277,8 +1334,16 @@ private fun NavHostController.clearHonorSurfacesForPath() {
  * then restores [PATH, walkSummary] instead of the
  * bare [PATH] (WalkStartScreen) the user expects —
  * they get stuck in a Done → Path → walkSummary loop.
+ *
+ * A walk opened from the scroll of moons is the exception: iOS shows it as a
+ * sheet over the scroll (`EmakiCard.swift:112-113@6b112a5`), so Done goes
+ * back to the scroll.
  */
 internal fun NavHostController.doneFromSummary() {
+    if (previousBackStackEntry?.destination?.route == Routes.EMAKI_PATTERN) {
+        popBackStack()
+        return
+    }
     if (!popBackStack(Routes.HOME, inclusive = false)) {
         popBackStack(Routes.PATH, inclusive = false)
         navigateToTab(Routes.HOME)
