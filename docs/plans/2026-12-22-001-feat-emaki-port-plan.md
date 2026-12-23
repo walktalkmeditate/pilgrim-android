@@ -1,7 +1,7 @@
 ---
 title: "feat: Emaki, a painting for every moon, iOS PR #127 port (Android 2.2.0)"
 type: feat
-status: approved 2026-12-22, part 1 in progress
+status: approved 2026-12-22, parts 1 and 2 done, part 3 waiting for the owner's phone
 date: 2026-12-22
 origin: ../pilgrim-ios/docs/superpowers/specs/2026-12-21-emaki-design.md
 ---
@@ -75,13 +75,20 @@ Real walks in, decisions out.
 
 What the walker sees.
 
-- [ ] **15. Shelf and studio.** Files, photo colors, the edition counter, one painting at a time, rest during a walk.
-- [ ] **16. Forgetting.** Hooked after the database change succeeds, in all four places a walk can lose its shape: `deleteWalkById`, archiving through an import, replacing a walk, and delete all. Test: after archiving, no file on disk still holds that route.
-- [ ] **17. Card on the summary.** Near the end, before sharing. Inks in once when it comes into view, fades with reduced motion, hides if painting fails.
-- [ ] **18. The scroll.** *Seals | Emaki* on the Goshuin screen, one moon a flick, opens at the present. Only the moon in front and one on each side stay in memory.
-- [ ] **19. One painting.** Full screen with zoom. Touching a lake or ridge names its walk and opens it. A list offers the same walks. TalkBack reads each moon's description.
-- [ ] **20. Sharing.** One still image with the moon's name, and the 歩 seal when finished.
-- [ ] **21. Proof.** Full suite and lint, then the app on an emulator in light and dark, on a small screen, and with large text. Then a checklist for the owner's phone.
+- [x] **15. Shelf and studio.** Files, photo colors, the edition counter, one painting at a time, rest during a walk.
+- [x] **16. Forgetting.** Hooked after the database change succeeds, in the three places a walk can lose its shape on Android: `deleteWalkById`, archiving through an import, and replacing a walk. (There is no "delete everything" here.) Test: after archiving, no file on disk still holds that route.
+- [x] **17. Card on the summary.** Near the end, before sharing. Inks in once when it comes into view, fades with reduced motion, hides if painting fails.
+- [x] **18. The scroll.** *Seals | Emaki* on the Goshuin screen, one moon a flick, opens at the present. Only the moon in front and one on each side stay in memory.
+- [x] **19. One painting.** Full screen. Touching a lake or ridge names its walk and opens it. A list offers the same walks. TalkBack reads each moon's description. (An earlier wording promised zoom; iOS has none, so neither has Android.)
+- [x] **20. Sharing.** One still image with the moon's name and the 歩 seal.
+- [x] **21. Proof.** Full suite and lint, then the app on an emulator in light and dark, on a small screen, with large text, and as the shrunk release build. The checklist for the owner's phone is `docs/qa/2026-12-22-emaki-qa.md`.
+
+Where part 3 differs from iOS:
+
+- Painting asked for during a walk or a sitting waits for its end; iOS refuses and asks again later.
+- A photo known only by its iPhone name lends no color, as on an iPhone that has lost the photo.
+- The one painting is a full-screen dialog, and the scroll opened from a summary is a screen of its own, where iOS uses a pushed page and a sheet. A walk opened from that scroll still closes back onto it.
+- The summary's sheet now remembers its place through its page (`SummarySheet`). Before, it came back at its top, opening afresh, from any screen that had taken its place, "share journey" included.
 
 ---
 
