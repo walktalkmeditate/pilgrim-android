@@ -64,12 +64,12 @@ Values in, picture out. Nothing visible in the app yet.
 
 Real walks in, decisions out.
 
-- [ ] **9. Sky tables.** `AstronomicalEvents` in `P/core/celestial/` came with the Light Reading port (PR #303). Part 2 needs that merged first.
-- [ ] **10. Lines and places.** `EmakiLine`, `EmakiTrail`, `EmakiPlaces`: loops, streams, and which walks share one place.
-- [ ] **11. Choices.** `EmakiAlmanac`, `EmakiSceneChoice`, `EmakiVisitorChoice`, `EmakiAccent`. One test per scene, visitor and rule-break, as on iOS.
-- [ ] **12. Ledger and book.** `EmakiLedger`, `EmakiBook`: every past moon is decided once, oldest first, and later walks never change a finished one.
-- [ ] **13. Reader.** Room to plain values, one route at a time, so saving a walk never waits. Archived walks give only date, distance, sitting and talking.
-- [ ] **14. Proof.** The same made-up year is run through iOS and Android, and the decisions must be equal: scene, visitor, accents, lake stage, spoken description.
+- [x] **9. Sky tables.** `AstronomicalEvents` in `P/core/celestial/` came with the Light Reading port (PR #303).
+- [x] **10. Lines and places.** `EmakiLine`, `EmakiTrail`, `EmakiPlaces`: loops, streams, and which walks share one place.
+- [x] **11. Choices.** `EmakiAlmanac`, `EmakiSceneChoice`, `EmakiVisitorChoice`, `EmakiAccent`. One test per scene, visitor and rule-break, as on iOS.
+- [x] **12. Ledger and book.** `EmakiLedger`, `EmakiBook`: every past moon is decided once, oldest first, and later walks never change a finished one.
+- [x] **13. Reader.** Room to plain values, one route at a time, so saving a walk never waits. Archived walks give only date, distance and sitting: Android has no talking left for them, because it sums the recordings that archiving deletes.
+- [x] **14. Proof.** The same made-up year is run through iOS and Android, and the decisions must be equal: scene, visitor, accents, lake stage, spoken description. Done with three walkers compared in full (397 walks, again after a third were archived) and 200 small ones compared on scene, visitor and accents.
 
 ## Part 3: the scroll (`feat/emaki-3-scroll`)
 
