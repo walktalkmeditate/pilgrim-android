@@ -46,7 +46,10 @@ class EmakiUnrollingTest {
     }
 
     @After
-    fun tearDown() = scope.cancel()
+    fun tearDown() {
+        fakes.rest()
+        scope.cancel()
+    }
 
     @Test
     fun `moons are newest first and none is painted before it is looked at`() = runBlocking {
