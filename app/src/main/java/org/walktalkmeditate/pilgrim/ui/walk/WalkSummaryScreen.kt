@@ -96,8 +96,8 @@ import org.walktalkmeditate.pilgrim.ui.walk.summary.REVEAL_DURATION_DEFAULT_MS
 import org.walktalkmeditate.pilgrim.ui.walk.summary.REVEAL_DURATION_HERO_MS
 import org.walktalkmeditate.pilgrim.ui.walk.summary.REVEAL_DURATION_QUOTE_MS
 import org.walktalkmeditate.pilgrim.ui.walk.summary.RevealPhase
-import org.walktalkmeditate.pilgrim.ui.walk.summary.RevealPhaseSaver
 import org.walktalkmeditate.pilgrim.ui.walk.summary.rememberRevealAlpha
+import org.walktalkmeditate.pilgrim.ui.walk.summary.rememberRevealPhase
 import org.walktalkmeditate.pilgrim.ui.walk.summary.RouteSegmentColors
 import org.walktalkmeditate.pilgrim.ui.walk.map.HonorWayLine
 import org.walktalkmeditate.pilgrim.ui.walk.summary.HonorSummaryReplyPlayer
@@ -121,7 +121,6 @@ import org.walktalkmeditate.pilgrim.ui.walk.summary.WalkStatsRow
 import org.walktalkmeditate.pilgrim.ui.walk.summary.WalkSummaryDetailsCard
 import org.walktalkmeditate.pilgrim.ui.walk.summary.WalkSummaryTopBar
 import org.walktalkmeditate.pilgrim.ui.walk.summary.WalkTimeBreakdownGrid
-import org.walktalkmeditate.pilgrim.ui.walk.summary.ZOOM_HOLD_MS
 
 /**
  * Photo pins for the Walk Summary map, gated exactly like iOS's
@@ -252,14 +251,10 @@ fun WalkSummaryScreen(
     val msgShareFailed = stringResource(R.string.etegami_share_failed)
     val msgNeedsPermission = stringResource(R.string.etegami_save_needs_permission)
 
-    // Stage 13-B: reveal phase machine. Hidden -> Zoomed -> Revealed.
-    // Re-keys on the loaded walkId so re-entering a different walk replays;
-    // re-entering the SAME walk via back-nav also replays (matches iOS).
-    val loadedWalkId = (state as? WalkSummaryUiState.Loaded)?.summary?.walk?.id
-    var revealPhase by rememberSaveable(
-        loadedWalkId,
-        stateSaver = RevealPhaseSaver,
-    ) { mutableStateOf(RevealPhase.Hidden) }
+    // Stage 13-B: reveal phase machine. Hidden -> Zoomed -> Revealed, once
+    // per visit to a walk.
+    val loadedWalk = (state as? WalkSummaryUiState.Loaded)?.summary
+    val loadedWalkId = loadedWalk?.walk?.id
     var zoomTargetBounds by remember(loadedWalkId) {
         mutableStateOf<MapCameraBounds?>(null)
     }
@@ -270,17 +265,10 @@ fun WalkSummaryScreen(
             1f,
         ) == 0f
     }
-    LaunchedEffect(loadedWalkId) {
-        val s = state
-        if (s !is WalkSummaryUiState.Loaded) return@LaunchedEffect
-        if (s.summary.routePoints.isEmpty() || reduceMotion) {
-            revealPhase = RevealPhase.Revealed
-            return@LaunchedEffect
-        }
-        revealPhase = RevealPhase.Zoomed
-        delay(ZOOM_HOLD_MS)
-        revealPhase = RevealPhase.Revealed
-    }
+    val revealPhase by rememberRevealPhase(
+        walkId = loadedWalkId,
+        showsAtOnce = reduceMotion || loadedWalk?.routePoints.isNullOrEmpty(),
+    )
     val targetDistance =
         (state as? WalkSummaryUiState.Loaded)?.summary?.distanceMeters?.toFloat() ?: 0f
     // iOS WalkSummaryView.swift:378-392 — 31 discrete asyncAfter

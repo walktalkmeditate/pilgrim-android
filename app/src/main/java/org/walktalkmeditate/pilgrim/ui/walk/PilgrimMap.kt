@@ -654,6 +654,8 @@ internal fun PilgrimMap(
         if (followLatest) null else cameraBounds ?: boundsForRoute(points)
     }
     val fitTarget = cameraFitTarget(followLatest, revealPhase, zoomTargetBounds, routeFitBounds)
+    // A summary back from another screen has a new map but is already open.
+    val cameBackOpen = remember { revealPhase == RevealPhase.Revealed }
     LaunchedEffect(cameraFit, fitTarget, bottomInsetDp, mapSizePx, styleLoaded) {
         if (!styleLoaded) return@LaunchedEffect
         val fit = cameraFit ?: return@LaunchedEffect
@@ -663,7 +665,7 @@ internal fun PilgrimMap(
             bottomInsetDp = bottomInsetDp.value.toDouble(),
             viewWidthDp = mapSizePx.width / displayDensity.toDouble(),
             viewHeightDp = mapSizePx.height / displayDensity.toDouble(),
-            durationMs = cameraFitEaseMs(revealPhase),
+            durationMs = cameraFitEaseMs(revealPhase, standsAlready = cameBackOpen && fit.lastApplied == null),
         )
     }
 
@@ -1861,10 +1863,15 @@ internal fun cameraFitTarget(
 /**
  * iOS `cameraDuration`: 0.4 s unless a caller sets it. The summary sets 2.5 s
  * for the reveal and never resets it, so every summary fit eases over
- * [REVEAL_CAMERA_EASE_MS] (pilgrim-ios #95).
+ * [REVEAL_CAMERA_EASE_MS] (pilgrim-ios #95). [standsAlready] is a summary that
+ * finished opening before its map was made again: it has no place to arrive
+ * from, and would fly in from the whole globe.
  */
-internal fun cameraFitEaseMs(revealPhase: RevealPhase?): Long =
-    if (revealPhase == null) DEFAULT_CAMERA_FIT_EASE_MS else REVEAL_CAMERA_EASE_MS
+internal fun cameraFitEaseMs(revealPhase: RevealPhase?, standsAlready: Boolean = false): Long = when {
+    standsAlready -> 0L
+    revealPhase == null -> DEFAULT_CAMERA_FIT_EASE_MS
+    else -> REVEAL_CAMERA_EASE_MS
+}
 
 /**
  * iOS `isInteractive`: the summary passes `revealPhase == .revealed`
