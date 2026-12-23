@@ -12,6 +12,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.time.Instant
 import java.time.ZoneId
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -213,14 +214,7 @@ data class WalkSummary(
      * `isMilestone` flag and fires a 2-pulse haptic + 0.5s extra hold.
      */
     val milestone: GoshuinMilestone? = null,
-    /**
-     * Stage 6-B: Light Reading aggregate for this walk — moon phase,
-     * sun times (if GPS was available), planetary hour, and a
-     * deterministic koan. Null iff [LightReading.from] threw
-     * (unreachable in production since Room's autoGenerate gives
-     * walkId >= 1; guarded via `runCatching` for defensive logging).
-     * When null, the card simply doesn't render.
-     */
+    /** The sentence about this walk's sky; null only if making it failed. */
     val lightReading: LightReading? = null,
     /**
      * Stage 7-C: pre-composed inputs for the etegami postcard
@@ -1937,30 +1931,17 @@ class WalkSummaryViewModel @Inject constructor(
         // computation, not a hot path.
         val milestone = detectMilestoneFor(walk, distance, meditatedMillis)
 
-        // Stage 6-B: compute Light Reading. Pure, deterministic from
-        // walkId + startedAt + first GPS location. `runCatching` is
-        // defense-in-depth — LightReading.from requires walkId > 0,
-        // which Room's autoGenerate guarantees. On failure we log
-        // and leave lightReading = null; the card simply doesn't
-        // render. Uses device `ZoneId.systemDefault()` at render time
-        // (documented iOS-parity limitation).
-        //
-        // Stage 10-C: ALWAYS compute the lightReading; the celestial-
-        // awareness gate is applied at the SCREEN level via the
-        // [lightReadingDisplay] flow (combine of summary + pref). This
-        // way the user can toggle the pref while the summary is open
-        // and the card appears/disappears immediately, rather than
-        // being frozen at summary-load time.
-        val firstLocation = points.firstOrNull()
+        // A walk's reading is a grace note: if it can't be made, the card
+        // stays away and the summary is whole without it.
         val lightReading = runCatching {
-            LightReading.from(
-                walkId = walkId,
-                startedAtEpochMs = walk.startTimestamp,
-                location = firstLocation,
-                zoneId = ZoneId.systemDefault(),
+            LightReading.of(
+                walkUuid = walk.uuid,
+                startedAt = Instant.ofEpochMilli(walk.startTimestamp),
+                location = points.firstOrNull(),
+                zone = ZoneId.systemDefault(),
             )
         }.onFailure {
-            android.util.Log.w(TAG, "LightReading.from failed for walk $walkId", it)
+            android.util.Log.w(TAG, "LightReading.of failed for walk $walkId", it)
         }.getOrNull()
 
         // Stage 13-A: hoisted repo reads — `voiceRecordings` and
@@ -2073,7 +2054,6 @@ class WalkSummaryViewModel @Inject constructor(
                 walk = walk,
                 routePoints = points,
                 sealSpec = sealSpec,
-                lightReading = lightReading,
                 distanceMeters = distance,
                 durationMillis = totalElapsed,
                 altitudeSamples = altitudeSamples,

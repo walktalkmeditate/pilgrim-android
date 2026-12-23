@@ -1554,4 +1554,9 @@
     <string name="honor_arrival_whole_stage">the whole stage</string>
     <string name="honor_arrival_reply_a11y">Record a reply to this stage</string>
     <string name="honor_arrival_play_reply_a11y">Play your reply</string>
+
+    <!-- Light reading card on the walk summary -->
+    <string name="light_reading_caption">— a light reading</string>
+    <string name="light_reading_description">A light reading for this walk: %1$s</string>
+    <string name="light_reading_copy">Copy</string>
 </resources>
