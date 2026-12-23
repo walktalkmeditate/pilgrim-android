@@ -98,6 +98,27 @@ class ExpandCardSheetTest {
     }
 
     @Test
+    fun an_archived_walk_says_so_and_leads_nowhere() {
+        composeRule.setContent {
+            PilgrimTheme {
+                ExpandCardSheet(
+                    snapshot = snap.copy(isArchived = true),
+                    celestial = null,
+                    seasonColor = androidx.compose.ui.graphics.Color(0xFF74B495),
+                    units = UnitSystem.Metric,
+                    isShared = false,
+                    onViewDetails = {},
+                    onDismissRequest = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("Released").assertIsDisplayed()
+        composeRule.onNodeWithText("Released \u2014 full record removed").assertIsDisplayed()
+        composeRule.onNodeWithText("5.00 km").assertIsDisplayed()
+        composeRule.onNodeWithText("View details").assertDoesNotExist()
+    }
+
+    @Test
     fun tapping_scrim_outside_card_dismisses() {
         var dismissed = false
         composeRule.setContent {

@@ -1167,6 +1167,8 @@
     <string name="journal_expand_pill_talk">talk</string>
     <string name="journal_expand_pill_meditate">meditate</string>
     <string name="journal_expand_view_details">View details</string>
+    <string name="journal_expand_released">Released</string>
+    <string name="journal_expand_released_detail">Released — full record removed</string>
     <string name="journal_expand_dismiss_a11y">Close walk details</string>
 
     <!-- About → Data Sources (iOS v1.6.0 parity AboutView.swift Data Sources section).

@@ -67,6 +67,9 @@ import org.walktalkmeditate.pilgrim.ui.walk.WalkFormat
  * with a slide-from-bottom + fade enter/exit; this composable itself
  * is unconditional once visible.
  *
+ * An archived walk has nothing left to open, so its card is a quiet,
+ * dashed one that says so (iOS `isExpandedArchived`).
+ *
  * Stage 4-B lesson: `rememberUpdatedState(onDismissRequest)` for the
  * dismiss callback used inside delayed lambdas — guards against stale
  * closure if the parent recomposes mid-tap.
@@ -98,11 +101,10 @@ fun ExpandCardSheet(
     }
 
     val baseContainerColor = pilgrimColors.parchmentSecondary
-    val seasonOverlay = seasonColor.copy(alpha = 0.10f)
+    val seasonOverlay = seasonColor.copy(alpha = if (snapshot.isArchived) 0.05f else 0.10f)
     val dividerColor = seasonColor.copy(alpha = 0.15f)
-    val buttonContainer = pilgrimColors.stone.copy(alpha = 0.8f)
-    val buttonContent = pilgrimColors.parchment
-    val buttonStyle = pilgrimType.annotation
+    val fog = pilgrimColors.fog
+    val releasedBorder = if (snapshot.isArchived) Modifier.dashedBorder(fog.copy(alpha = 0.4f)) else Modifier
 
     // iOS InkScrollView.swift:45,317-322@v1.6.0 — the full-viewport
     // outer Box is the dismiss backdrop: a tap anywhere outside the
@@ -144,7 +146,8 @@ fun ExpandCardSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(seasonOverlay),
+                    .background(seasonOverlay)
+                    .then(releasedBorder),
             ) {
                 Column(
                     modifier = Modifier
@@ -164,36 +167,45 @@ fun ExpandCardSheet(
                         Modifier.fillMaxWidth().height(1.dp).background(dividerColor),
                     )
                     StatsRow(snapshot = snapshot, units = units)
-                    MiniActivityBar(snapshot = snapshot)
+                    if (!snapshot.isArchived) MiniActivityBar(snapshot = snapshot)
                     ActivityPills(snapshot = snapshot)
                     Spacer(Modifier.height(4.dp))
-                    Button(
-                        onClick = {
+                    if (snapshot.isArchived) {
+                        ReleasedNote()
+                    } else {
+                        ViewDetailsButton {
                             val id = snapshot.id
                             dismissState.value()
                             onViewDetails(id)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(percent = 50),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = buttonContainer,
-                            contentColor = buttonContent,
-                        ),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.journal_expand_view_details),
-                            style = buttonStyle,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ViewDetailsButton(onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(percent = 50),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = pilgrimColors.stone.copy(alpha = 0.8f),
+            contentColor = pilgrimColors.parchment,
+        ),
+    ) {
+        Text(
+            text = stringResource(R.string.journal_expand_view_details),
+            style = pilgrimType.annotation,
+        )
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 
@@ -217,6 +229,12 @@ private fun HeaderRow(
     ) {
         // iOS InkScrollView.swift:349-358@7c200bf — the quick-view
         // glyph speaks the walk's mode (wander pair, honor staff, seek trail).
+        if (snapshot.isArchived) {
+            ReleasedFootprint()
+            Text(text = dateText, style = annotationStyle, color = celestialColor, modifier = Modifier.weight(1f))
+            ReleasedTag()
+            return@Row
+        }
         WalkModeFootprints(mode = snapshot.mode, color = footprintColor)
         snapshot.favicon?.let { key ->
             WalkFavicon.fromRawValue(key)?.let { fav ->

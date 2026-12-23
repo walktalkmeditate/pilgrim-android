@@ -927,7 +927,8 @@ class PilgrimPackageImporterTest {
     fun `replacing a walk forgets its moon`() = runBlocking {
         val uuid = UUID.randomUUID().toString()
         seedPaintedWalk(uuid)
-        emakiImporter().import(buildArchive(tended = true, walks = mapOf("w.json" to json.encodeToString(goodWalk(uuid)))))
+        val withoutItsPhoto = goodWalk(uuid).copy(photos = emptyList())
+        emakiImporter().import(buildArchive(tended = true, walks = mapOf("w.json" to json.encodeToString(withoutItsPhoto))))
         assertEquals(listOf("${moon + 1}_a"), emaki.pictures)
         assertEquals(setOf("another's"), emaki.shelf.colors().keys)
     }

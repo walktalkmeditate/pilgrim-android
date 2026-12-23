@@ -26,6 +26,7 @@ import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
 import org.walktalkmeditate.pilgrim.data.entity.Waypoint
 import org.walktalkmeditate.pilgrim.data.honor.WayStore
+import org.walktalkmeditate.pilgrim.data.pilgrim.FakeArchivedWalkRegistry
 import org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository
 import org.walktalkmeditate.pilgrim.di.PilgrimJsonModule
@@ -130,6 +131,7 @@ class PilgrimPackageBuilderWaysTest {
             practicePreferences = FakePracticePreferencesRepository(),
             unitsPreferences = FakeUnitsPreferencesRepository(),
             photoEmbedder = AndroidPilgrimPhotoEmbedder(context),
+            archivedRegistry = FakeArchivedWalkRegistry(),
             json = PilgrimJsonModule.providePilgrimJson(),
             context = context,
         )
