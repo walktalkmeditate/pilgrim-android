@@ -11,7 +11,9 @@
 
 ## Why
 
-Android's seal was a sketch of the iOS one: another hash, evenly spaced straight lines, no hills, no weather, no wobble, no words around the edge. The same walk made two different seals. It now makes the same one.
+Android's seal was a sketch of the iOS one: another hash, evenly spaced straight lines, no hills, no weather, no wobble, no words around the edge. The same walk made two different seals. The same numbers now make the same one.
+
+One case still differs: a walk moved from an iPhone by export. The hash reads distance and times to the last decimal, and the import keeps milliseconds and measures the distance again, so such a walk gets a seal of the same kind with its lines in other places. To keep the very same seal, the import would have to store the numbers the export carries.
 
 ## What decides the shape
 
