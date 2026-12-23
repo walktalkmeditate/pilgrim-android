@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -1487,23 +1488,19 @@ class WalkShareInteractiveTest {
         // the screen would render is wide enough to observe rather than
         // a sub-millisecond one a sampling assertion could skip past.
         val vm = vm(seed.walkId, repairStoreOverride = ShareRepairStore(slowEmptyDataStore(300L), json))
-        val cardsSeenWithALivePage = mutableListOf<ShareCardState>()
-        val watcher = launch(dispatcher) {
-            vm.cachedShare.collect { cached ->
-                if (cached?.isExpiredAt() == false) cardsSeenWithALivePage += vm.shareCardState.value
-            }
+        // Awaited rather than launched and cancelled: on a busy machine
+        // the page can be visible to this test before the watcher has
+        // had its turn to look.
+        val cardWhenThePageAppears = async(dispatcher) {
+            vm.cachedShare.first { it?.isExpiredAt() == false }
+            vm.shareCardState.value
         }
 
         vm.awaitLoaded()
-        vm.awaitCard { it is ShareCardState.Success }
-        awaitReal { vm.cachedShare.first { it != null } }
-        watcher.cancel()
 
-        assertTrue("the screen saw the live page at all", cardsSeenWithALivePage.isNotEmpty())
         assertTrue(
-            "a live cached share must never become visible while the card is still an actionable Idle: " +
-                "$cardsSeenWithALivePage",
-            cardsSeenWithALivePage.none { it == ShareCardState.Idle },
+            "a live cached share must never become visible while the card is still an actionable Idle",
+            awaitReal { cardWhenThePageAppears.await() } is ShareCardState.Success,
         )
     }
 
