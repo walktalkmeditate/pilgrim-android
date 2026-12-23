@@ -17,6 +17,7 @@ import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
 import org.walktalkmeditate.pilgrim.data.entity.WalkPhoto
 import org.walktalkmeditate.pilgrim.data.entity.Waypoint
+import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.WalkEventType
 import org.walktalkmeditate.pilgrim.domain.seek.SeekPersistence
 
@@ -159,6 +160,23 @@ class OwnWalkWayBuilderTest {
         val short = (0 until 10).map { sample(it, lon = -8.54 + it * 0.00005) } // ~40 m end to end
         val way = build(walk().copy(samples = short))
         assertTrue(way.totalDistanceMeters >= OwnWalkWayBuilder.MIN_LENGTH_METERS)
+    }
+
+    @Test
+    fun `a door knows beforehand whether a Way can be made`() {
+        fun east(step: Double, count: Int) = (0 until count).map { sample(it, lon = -8.54 + it * step) }
+        val routes = listOf(emptyList(), east(0.00122, 1), east(0.00001, 3), east(0.0002, 3), east(0.00122, 10))
+
+        val foretold = routes.map { route ->
+            OwnWalkWayBuilder.canMake(walkUuid, route.map { LocationPoint(it.timestamp, it.latitude, it.longitude) })
+        }
+
+        assertEquals(listOf(false, false, false, true, true), foretold)
+        assertEquals(routes.map { make(walk().copy(samples = it)) != null }, foretold)
+        assertFalse(
+            "no uuid",
+            OwnWalkWayBuilder.canMake("", routes.last().map { LocationPoint(it.timestamp, it.latitude, it.longitude) }),
+        )
     }
 
     @Test

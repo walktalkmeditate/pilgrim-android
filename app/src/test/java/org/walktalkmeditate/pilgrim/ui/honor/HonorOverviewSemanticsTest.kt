@@ -232,23 +232,26 @@ class HonorOverviewSemanticsTest {
     // §17.4 — the summary door.
 
     @Test
-    fun `the summary door is a button read walk this again`() {
+    fun `the signpost on the summary map is a button read Walk this again`() {
         var tapped = false
         show { WalkAgainDoor(onClick = { tapped = true }) }
 
-        composeRule.onNodeWithText("walk this again").assertHasClickAction().performClick()
+        composeRule.onNodeWithContentDescription("Walk this again")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertHasClickAction()
+            .performClick()
         assertTrue(tapped)
     }
 
     @Test
-    fun `AE12 - the door needs the flag, a host that can open the overview, and two route points`() {
-        assertTrue(walkAgainDoorShows(honorEnabled = true, hostOffersDoor = true, routePointCount = 2))
-        assertFalse(walkAgainDoorShows(honorEnabled = false, hostOffersDoor = true, routePointCount = 200))
+    fun `AE12 - the door needs the flag, a host that can open the overview, and a route a Way can be made of`() {
+        assertTrue(walkAgainDoorShows(honorEnabled = true, hostOffersDoor = true, makesWay = true))
+        assertFalse(walkAgainDoorShows(honorEnabled = false, hostOffersDoor = true, makesWay = true))
         assertFalse(
-            "the Recordings list offers no door",
-            walkAgainDoorShows(honorEnabled = true, hostOffersDoor = false, routePointCount = 200),
+            "neither a walk just finished nor the Recordings list offers a door",
+            walkAgainDoorShows(honorEnabled = true, hostOffersDoor = false, makesWay = true),
         )
-        assertFalse(walkAgainDoorShows(honorEnabled = true, hostOffersDoor = true, routePointCount = 1))
+        assertFalse(walkAgainDoorShows(honorEnabled = true, hostOffersDoor = true, makesWay = false))
     }
 
     // §17.5 — the overview.

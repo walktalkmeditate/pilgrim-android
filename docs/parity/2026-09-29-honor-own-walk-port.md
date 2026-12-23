@@ -60,6 +60,7 @@ The plan was written before these reads. Where it disagrees with iOS, iOS as shi
 17. **Doors** (F §2–§5). There are two:
     - The Path tab's slot button reads "Honor", not "Choose a way" (renamed in iOS `3e9e67d`). It opens "Choose a way", then "Walk one of yours again", then the "Walk again" picker.
     - "walk this again" on the post-walk and journal summaries, shown when the route has at least two points.
+      **Moved 2026-12-22 (iOS PR #128, `a9bfbe9`):** a signpost in the top corner of the summary's map, on older walks only (journal, Goshuin, widget; no longer a walk just finished), and only when a Way can be made of the route (20 m or more), so the door no longer leads nowhere. Android's circle is 48 dp where iOS's is 44 pt, for Android's touch size.
 
     The picker lists walks whose stored distance is above zero, newest first. A walk it can't use fails on tap into "Can't walk this one again". Begin is not disabled until a Way is chosen, and no "coming soon" state is left on iOS; on Android, "coming soon" survives only as the flag-off state (AE12).
 18. **The overview's framing** (F §9). The card's measured height is the map's bottom inset. Padding is 40 top, 30 left and right, and `40 + min(cardHeight, mapHeight − 240)` at the bottom. The ease takes 0.4 s. `maxZoom` is nil, rotate and pitch are off, and the camera never follows.
