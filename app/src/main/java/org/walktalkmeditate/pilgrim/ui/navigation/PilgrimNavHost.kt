@@ -120,7 +120,7 @@ object Routes {
     const val MEDITATION = "meditation"
     private const val WALK_SUMMARY_PREFIX = "walk_summary"
 
-    /** Whether the summary's host can open the Honor overview, so it shows "walk this again". */
+    /** Whether the summary is of an older walk and its host can open the Honor overview, so it shows "walk this again". */
     const val WALK_SUMMARY_ARG_WALK_AGAIN = "walkAgain"
     const val WALK_SUMMARY_PATTERN =
         "$WALK_SUMMARY_PREFIX/{${WalkSummaryViewModel.ARG_WALK_ID}}" +
@@ -470,7 +470,7 @@ fun PilgrimNavHost(
                     // effective root) so [PATH, walkSummary] is the
                     // resulting stack — Done returns to PATH which is
                     // adjacent to the Journal tab.
-                    navController.navigate(Routes.walkSummary(walkId, walkAgainDoor = honorEnabled)) {
+                    navController.navigate(Routes.walkSummary(walkId)) {
                         popUpTo(Routes.PATH) { inclusive = false }
                         launchSingleTop = true
                     }

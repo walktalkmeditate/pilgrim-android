@@ -19,6 +19,7 @@ import org.walktalkmeditate.pilgrim.data.share.TourBuilder
 import org.walktalkmeditate.pilgrim.data.share.TourRecordingKind
 import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsMath
 import org.walktalkmeditate.pilgrim.data.walk.deriveActivityIntervals
+import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.seek.SeekPersistence
 
 /**
@@ -95,6 +96,17 @@ object OwnWalkWayBuilder {
                 )
             }
         }
+    }
+
+    /**
+     * What [make] asks of a walk, for a screen that already holds the route
+     * and must not read the walk's rows again
+     * (`OwnWalkWayBuilder.swift:15-21@a9bfbe9`). [route] is in time order.
+     */
+    fun canMake(uuid: String?, route: List<LocationPoint>): Boolean {
+        if (uuid.isNullOrEmpty() || route.size < 2) return false
+        val points = route.map { WayPoint(lat = it.latitude, lon = it.longitude, alt = null, t = 0.0) }
+        return WayGeometry(points).totalMeters >= MIN_LENGTH_METERS
     }
 
     /**

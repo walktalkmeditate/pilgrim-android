@@ -1252,7 +1252,7 @@
     <string name="honor_picker_unwalkable_body">This walk doesn\'t have enough of a route to follow. Try another.</string>
     <string name="honor_start_refused_prepare">Pilgrim couldn\'t get this walk ready to follow. Try again.</string>
     <string name="honor_start_refused_gone">This walk isn\'t here to follow anymore. Try another.</string>
-    <string name="honor_walk_this_again">walk this again</string>
+    <string name="honor_walk_this_again">Walk this again</string>
     <string name="honor_overview_quiet_way">a quiet way</string>
     <!-- iOS picks the word by `count == 1`, whatever the phone's plural rules. -->
     <string name="honor_overview_voice_one">%1$s voice</string>

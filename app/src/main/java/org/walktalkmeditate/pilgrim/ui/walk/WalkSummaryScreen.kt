@@ -102,6 +102,7 @@ import org.walktalkmeditate.pilgrim.ui.walk.map.HonorWayLine
 import org.walktalkmeditate.pilgrim.ui.walk.summary.HonorSummaryReplyPlayer
 import org.walktalkmeditate.pilgrim.ui.walk.summary.HonorSummarySection
 import org.walktalkmeditate.pilgrim.ui.walk.summary.SeekSummarySection
+import org.walktalkmeditate.pilgrim.domain.honor.OwnWalkWayBuilder
 import org.walktalkmeditate.pilgrim.ui.honor.WalkAgainDoor
 import org.walktalkmeditate.pilgrim.ui.honor.WalkAgainResult
 import org.walktalkmeditate.pilgrim.ui.honor.WalkAgainViewModel
@@ -174,9 +175,10 @@ fun WalkSummaryScreen(
     onDone: () -> Unit,
     onShareJourney: () -> Unit = {},
     /**
-     * Set by the hosts that can open the Honor overview afterwards (iOS
-     * `onWalkAgain`, `WalkSummaryView.swift:9-11@7c200bf`); the Recordings
-     * list leaves it null. It gets the built-or-not answer for the tap.
+     * Set by the hosts that open an older walk and can open the Honor
+     * overview afterwards (iOS `onWalkAgain`,
+     * `WalkSummaryView.swift:9-12@a9bfbe9`); a walk just finished and the
+     * Recordings list leave it null. It gets the built-or-not answer for the tap.
      */
     onWalkAgain: ((WalkAgainResult) -> Unit)? = null,
     viewModel: WalkSummaryViewModel = hiltViewModel(),
@@ -455,6 +457,14 @@ fun WalkSummaryScreen(
                             s.summary.walkAnnotations +
                                 photoMapAnnotations(reliquaryState, pinnedPhotos)
                         }
+                        val makesWay = remember(s.summary.walk.uuid, s.summary.routePoints) {
+                            OwnWalkWayBuilder.canMake(s.summary.walk.uuid, s.summary.routePoints)
+                        }
+                        val showsDoor = walkAgainDoorShows(
+                            honorEnabled = walkAgainViewModel.honorEnabled,
+                            hostOffersDoor = onWalkAgain != null,
+                            makesWay = makesWay,
+                        )
                         SummaryMap(
                             points = s.summary.routePoints,
                             routeSegments = s.summary.routeSegments,
@@ -466,6 +476,11 @@ fun WalkSummaryScreen(
                             zoomTargetBounds = zoomTargetBounds,
                             honorWay = honorSummary?.ghost,
                             honorArrivalGlyph = viewModel.honorEnabled,
+                            onWalkAgain = if (showsDoor) {
+                                { walkAgainViewModel.walkAgain(s.summary.walk.id) }
+                            } else {
+                                null
+                            },
                         )
                         Spacer(Modifier.height(PilgrimSpacing.normal))
 
@@ -956,22 +971,6 @@ fun WalkSummaryScreen(
                             cachedShare = cachedShare,
                             onCachedShareEngaged = viewModel::markCurrentWalkShared,
                         )
-                        // Last in the column, after the share card, and
-                        // centred by iOS's default VStack alignment (iOS
-                        // `shareCard`, `WalkSummaryView.swift:676-691@7c200bf`).
-                        if (
-                            walkAgainDoorShows(
-                                honorEnabled = walkAgainViewModel.honorEnabled,
-                                hostOffersDoor = onWalkAgain != null,
-                                routePointCount = s.summary.routePoints.size,
-                            )
-                        ) {
-                            Spacer(Modifier.height(PilgrimSpacing.normal))
-                            WalkAgainDoor(
-                                modifier = Modifier.align(Alignment.CenterHorizontally),
-                                onClick = { walkAgainViewModel.walkAgain(s.summary.walk.id) },
-                            )
-                        }
                     }
                 }
 
@@ -1090,6 +1089,7 @@ private fun SummaryMap(
     zoomTargetBounds: MapCameraBounds?,
     honorWay: HonorWayLine?,
     honorArrivalGlyph: Boolean,
+    onWalkAgain: (() -> Unit)?,
 ) {
     // Mapbox MapView renders into a SurfaceView by default — a separate
     // hardware window that punches through Compose graphics layers and
@@ -1156,6 +1156,9 @@ private fun SummaryMap(
                 )
                 drawRect(brush = brush)
             }
+        }
+        if (onWalkAgain != null) {
+            WalkAgainDoor(onClick = onWalkAgain, modifier = Modifier.align(Alignment.TopEnd))
         }
     }
 }
