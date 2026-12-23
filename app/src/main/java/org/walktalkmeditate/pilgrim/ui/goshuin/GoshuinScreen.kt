@@ -66,11 +66,11 @@ import org.walktalkmeditate.pilgrim.ui.walk.WalkFormat
 import org.walktalkmeditate.pilgrim.ui.walk.summary.SealShareBitmapWriter
 
 private val CELL_SEAL_SIZE = 140.dp
-private val CELL_FRAME_SIZE = 148.dp
-private val CELL_HALO_SIZE = 156.dp
+private val CELL_DISC_SIZE = 144.dp
+private val CELL_HALO_SIZE = 148.dp
 private val CELL_HALO_STROKE = 2.dp
 private const val CELL_HALO_ALPHA = 0.5f
-private const val SEAL_FRAME_ALPHA = 0.04f
+private const val SEAL_DISC_ALPHA = 0.04f
 private const val PLACEHOLDER_UUID = "goshuin-empty-placeholder"
 private const val PLACEHOLDER_ALPHA = 0.10f
 
@@ -513,7 +513,7 @@ private fun GoshuinSealCell(
     seal: GoshuinSeal,
     onClick: () -> Unit,
 ) {
-    val frameColor = pilgrimColors.ink.copy(alpha = SEAL_FRAME_ALPHA)
+    val discColor = pilgrimColors.ink.copy(alpha = SEAL_DISC_ALPHA)
     val haloColor = pilgrimColors.dawn.copy(alpha = CELL_HALO_ALPHA)
 
     // Seal ink from the favicon-family palette + turning override (iOS
@@ -545,7 +545,7 @@ private fun GoshuinSealCell(
             contentAlignment = Alignment.Center,
         ) {
             // Stage 4-D milestone halo — outermost ring, only when this
-            // walk hit a milestone. Sits ~4dp outside the inked frame.
+            // walk hit a milestone. It sits just outside the disc.
             if (seal.milestone != null) {
                 Box(
                     modifier = Modifier
@@ -559,18 +559,12 @@ private fun GoshuinSealCell(
                         },
                 )
             }
-            // Thin ink-outline circle behind the seal: the
-            // "stamp-on-paper" frame.
+            // The soft disc of paper the seal is stamped on
+            // (iOS `GoshuinPageView.swift:46-48@6b112a5`).
             Box(
                 modifier = Modifier
-                    .size(CELL_FRAME_SIZE)
-                    .drawBehind {
-                        drawCircle(
-                            color = frameColor,
-                            radius = size.minDimension / 2f,
-                            style = Stroke(width = 1.dp.toPx()),
-                        )
-                    },
+                    .size(CELL_DISC_SIZE)
+                    .drawBehind { drawCircle(color = discColor) },
             )
             SealRenderer(
                 spec = tintedSpec,

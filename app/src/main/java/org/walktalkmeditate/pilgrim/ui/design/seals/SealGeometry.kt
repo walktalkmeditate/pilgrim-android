@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.ui.design.seals
 
+import kotlin.math.cos
+import kotlin.math.sin
+
 /**
- * Pure data struct describing a seal's procedural geometry — ring
- * list, radial lines, arc segments, decorative dots, and the overall
- * rotation. Computed once from a [SealSpec]'s 32-byte hash via
- * [sealGeometry]. All radii and widths are unit-agnostic (fractions
- * of the canvas outer radius or canvas size); the renderer scales
- * them at draw time. Port of iOS's `SealGeometry.swift` but with our
- * FNV-1a-stretched seed instead of SHA-256.
+ * A seal's rings, lines, arcs and dots, worked out from its hash and from
+ * how much of the walk was spent sitting and talking. Port of iOS
+ * `SealGeometry.swift:40-133@6089500`, in iOS's own units: a seal [SIZE]
+ * across, centered on [CENTER]. The renderer scales it.
  */
 internal data class SealGeometry(
     val rotationDeg: Float,
@@ -16,150 +16,106 @@ internal data class SealGeometry(
     val radialLines: List<Radial>,
     val arcs: List<ArcSegment>,
     val dots: List<Dot>,
-)
+) {
+    companion object {
+        const val SIZE = 512f
+        const val CENTER = SIZE / 2f
+        const val OUTER_RADIUS = SIZE * 0.44f
+    }
+}
 
 internal data class Ring(
-    /** Fraction of outer radius, roughly 0.25..1.0. */
-    val radiusFrac: Float,
-    val strokeWidthFrac: Float,
+    val radius: Float,
+    val strokeWidth: Float,
     val opacity: Float,
-    /**
-     * null → solid; non-null → on/off dash lengths as fractions of
-     * the canvas size (so the dash pattern scales with the seal).
-     *
-     * Stored as `List<Float>` (not `FloatArray`) so the enclosing
-     * `data class`'s auto-generated `equals`/`hashCode` uses content
-     * equality. The renderer converts to `FloatArray` at draw time
-     * via `toFloatArray()` for `PathEffect.dashPathEffect`.
-     */
-    val dashPattern: List<Float>?,
+    /** Dash and gap, or null for the solid outer ring. */
+    val dash: List<Float>?,
 )
 
 internal data class Radial(
-    val angleDeg: Float,
-    /** Inner-end radius as fraction of outer radius. 0.25..0.4 typical. */
-    val innerFrac: Float,
-    /** Outer-end radius as fraction of outer radius. 0.85..1.0 typical. */
-    val outerFrac: Float,
-    val strokeWidthFrac: Float,
+    val x1: Float,
+    val y1: Float,
+    val x2: Float,
+    val y2: Float,
+    val strokeWidth: Float,
     val opacity: Float,
 )
 
-internal data class ArcSegment(
-    val startAngleDeg: Float,
-    val sweepDeg: Float,
-    /** Radius as fraction of outer radius. 0.55..0.80 typical. */
-    val radiusFrac: Float,
-    val strokeWidthFrac: Float,
-    val opacity: Float,
-)
+internal data class ArcSegment(val startDeg: Float, val sweepDeg: Float, val radius: Float)
 
-internal data class Dot(
-    val angleDeg: Float,
-    /** Distance from center as fraction of outer radius. 0.3..0.8 typical. */
-    val distanceFrac: Float,
-    /** Dot radius as fraction of canvas size. */
-    val radiusFrac: Float,
-    val opacity: Float,
-)
+internal data class Dot(val x: Float, val y: Float, val radius: Float)
 
-// Bounds from iOS's `SealGeometry.swift`.
-private const val BASE_RING_MIN = 3
-private const val BASE_RING_RANGE = 3           // 3..5 base before ratio bumps
-private const val MAX_RINGS = 8
+internal fun sealGeometry(spec: SealSpec): SealGeometry =
+    sealGeometry(spec.hash, spec.meditateRatio, spec.talkRatio)
 
-private const val BASE_RADIAL_MIN = 4
-private const val BASE_RADIAL_RANGE = 5         // 4..8 base
-private const val MAX_RADIALS = 12
-
-/**
- * Build a full seal geometry from the spec's deterministic seed.
- * Pure function — the renderer calls `remember(spec) { sealGeometry(spec) }`
- * so the structure is computed once per spec and reused across
- * recompositions.
- */
-internal fun sealGeometry(spec: SealSpec): SealGeometry {
-    val b = sealHashBytes(spec)
+internal fun sealGeometry(hash: String, meditateRatio: Double, talkRatio: Double): SealGeometry {
+    val b = sealHashBytes(hash)
     return SealGeometry(
-        // Divide by 256 (not 255) so the 256 distinct byte values map to
-        // the half-open interval [0, 360). Dividing by 255 would produce
-        // exactly 360° for byte=0xFF, which is visually identical to 0°
-        // but violates the [0, 360) contract and would break any future
-        // tightened test.
-        rotationDeg = (b.u(0).toFloat() / 256f) * 360f,
-        rings = buildRings(b),
-        radialLines = buildRadials(b),
-        arcs = buildArcs(b),
-        dots = buildDots(b),
+        rotationDeg = (b.part(0) * 360.0).toFloat(),
+        rings = rings(b, meditateRatio),
+        radialLines = radialLines(b, talkRatio),
+        arcs = arcs(b),
+        dots = dots(b),
     )
 }
 
-private fun buildRings(b: ByteArray): List<Ring> {
-    val count = (BASE_RING_MIN + b.u(1) % BASE_RING_RANGE).coerceAtMost(MAX_RINGS)
+private const val CENTER = 256.0
+private const val OUTER = 512 * 0.44
+private const val MIN_RING_RADIUS = 512 * 0.15
+private const val MAX_RINGS = 8
+private const val MAX_LINES = 12
+
+/** The byte as a share of 255. */
+private fun ByteArray.part(index: Int): Double = u(index) / 255.0
+
+/** Sitting for more than a fifth of the walk adds ripples. */
+private fun rings(b: ByteArray, meditateRatio: Double): List<Ring> {
+    val ripples = if (meditateRatio > 0.2) (meditateRatio * 6).toInt() else 0
+    val count = (3 + b.u(1) % 3 + ripples).coerceAtMost(MAX_RINGS)
     return (0 until count).map { i ->
-        val baseFrac = 1.0f - i * (0.8f / count)
-        val jitter = (b.u(2 + i % 6) / 255f - 0.5f) * 0.08f
+        val dashByte = b.u(6 + i % 6)
         Ring(
-            radiusFrac = (baseFrac + jitter).coerceIn(0.25f, 1.0f),
-            strokeWidthFrac = if (i == 0) 0.004f else 0.0016f + (b.u(6 + i % 4) % 3) * 0.0006f,
-            opacity = (0.9f - i * 0.05f).coerceIn(0.35f, 1.0f),
-            dashPattern = if (i == 0 || b.u(6 + i % 4) % 3 == 0) {
-                null
-            } else {
-                val dashLen = 0.008f + (b.u(8 + i % 4) % 5) * 0.004f
-                val gapLen = 0.004f + (b.u(10 + i % 4) % 4) * 0.003f
-                listOf(dashLen, gapLen)
-            },
+            radius = (OUTER - i * (512 * (0.04 + b.part(2 + i % 6) * 0.08 * 0.02))).toFloat(),
+            strokeWidth = if (i == 0) 2f else (0.8 + b.u(i) % 3 * 0.3).toFloat(),
+            opacity = (0.9 - i * 0.05).toFloat(),
+            dash = if (i == 0) null else listOf(2f + dashByte % 8, 1f + (dashByte shr 4) % 6),
         )
-    }
+    }.takeWhile { it.radius >= MIN_RING_RADIUS }
 }
 
-private fun buildRadials(b: ByteArray): List<Radial> {
-    val count = (BASE_RADIAL_MIN + b.u(8) % BASE_RADIAL_RANGE).coerceAtMost(MAX_RADIALS)
-    val angleStep = 360f / count
+/** Talking for more than a tenth of the walk adds lines. Their angles are uneven on purpose: it is what keeps a seal from looking ruled. */
+private fun radialLines(b: ByteArray, talkRatio: Double): List<Radial> {
+    val spoken = if (talkRatio > 0.1) (talkRatio * 8).toInt() else 0
+    val count = (4 + b.u(8) % 5 + spoken).coerceAtMost(MAX_LINES)
     return (0 until count).map { i ->
-        val angleJitter = (b.u(9 + i % 8) / 255f - 0.5f) * (angleStep * 0.2f)
+        val angle = Math.toRadians(b.part(8 + i % 8) * 360.0 + i * (360.0 / count))
+        val inner = OUTER * (0.25 + b.part(16 + i % 4) * 0.15)
+        val outer = OUTER * (0.85 + b.part(20 + i % 4) * 0.15)
         Radial(
-            angleDeg = (i * angleStep + angleJitter).floorMod(360f),
-            innerFrac = 0.25f + (b.u(16 + i % 8) / 255f) * 0.15f,
-            outerFrac = 0.85f + (b.u(20 + i % 8) / 255f) * 0.15f,
-            strokeWidthFrac = 0.001f + (b.u(i % 8) % 3) * 0.0006f,
-            opacity = 0.5f + (b.u((i + 12) % 32) / 255f) * 0.3f,
+            x1 = (CENTER + cos(angle) * inner).toFloat(),
+            y1 = (CENTER + sin(angle) * inner).toFloat(),
+            x2 = (CENTER + cos(angle) * outer).toFloat(),
+            y2 = (CENTER + sin(angle) * outer).toFloat(),
+            strokeWidth = (0.5 + b.u(i) % 3 * 0.3).toFloat(),
+            opacity = (0.5 + b.part(i + 12) * 0.3).toFloat(),
         )
     }
 }
 
-private fun buildArcs(b: ByteArray): List<ArcSegment> {
-    val count = 2 + b.u(24) % 3    // 2..4
-    return (0 until count).map { i ->
-        ArcSegment(
-            startAngleDeg = (b.u(24 + i % 8) / 255f) * 360f,
-            sweepDeg = 20f + (b.u(26 + i % 6) / 255f) * 60f,
-            radiusFrac = 0.55f + (b.u(28 + i % 4) / 255f) * 0.25f,
-            strokeWidthFrac = 0.0016f,
-            opacity = 0.65f,
-        )
-    }
+private fun arcs(b: ByteArray): List<ArcSegment> = (0 until 2 + b.u(24) % 3).map { i ->
+    ArcSegment(
+        startDeg = (b.part(24 + i) * 360.0).toFloat(),
+        sweepDeg = (20.0 + b.part(26 + i % 2) * 60.0).toFloat(),
+        radius = (OUTER * (0.55 + b.part(28 + i % 2) * 0.25)).toFloat(),
+    )
 }
 
-private fun buildDots(b: ByteArray): List<Dot> {
-    val count = 3 + b.u(28) % 5    // 3..7
-    val angularStep = 47f           // golden-angle-ish spacing from iOS
-    return (0 until count).map { i ->
-        Dot(
-            angleDeg = ((b.u(29) / 255f) * 360f + i * angularStep).floorMod(360f),
-            distanceFrac = 0.3f + (b.u(29 + i % 3) / 255f) * 0.5f,
-            radiusFrac = 0.002f + (b.u(30 + i % 2) % 3) * 0.001f,
-            opacity = 0.6f,
-        )
-    }
-}
-
-/**
- * Kotlin's `%` can return negative values for negative left operands.
- * Angles always want `[0, divisor)`.
- */
-private fun Float.floorMod(divisor: Float): Float {
-    val r = this % divisor
-    return if (r < 0f) r + divisor else r
+private fun dots(b: ByteArray): List<Dot> = (0 until 3 + b.u(28) % 5).map { i ->
+    val angle = Math.toRadians(b.part(28 + i % 4) * 360.0 + i * 47.0)
+    val distance = OUTER * (0.3 + b.part(29 + i % 3) * 0.5)
+    Dot(
+        x = (CENTER + cos(angle) * distance).toFloat(),
+        y = (CENTER + sin(angle) * distance).toFloat(),
+        radius = 1f + b.u(i) % 2,
+    )
 }

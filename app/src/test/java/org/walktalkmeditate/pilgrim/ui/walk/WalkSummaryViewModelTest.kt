@@ -701,8 +701,8 @@ class WalkSummaryViewModelTest {
             assertEquals(walk.uuid, spec.uuid)
             assertEquals(walk.startTimestamp, spec.startMillis)
             assertTrue("distanceMeters=${spec.distanceMeters}", spec.distanceMeters > 0.0)
-            assertTrue("displayDistance should be non-empty", spec.displayDistance.isNotEmpty())
-            assertTrue("unitLabel ${spec.unitLabel} should be m or km", spec.unitLabel in setOf("m", "km"))
+            assertEquals("0.1", spec.displayDistance)
+            assertEquals("KM", spec.unitLabel)
             cancelAndIgnoreRemainingEvents()
         }
     }

@@ -16,11 +16,7 @@ import org.walktalkmeditate.pilgrim.data.entity.WalkFavicon
  * (`SealGenerator.swift:43`).
  *
  * Each [SealColor] carries a light + dark hex; the seal renderer resolves
- * the variant from the active theme. Cross-platform note: the seal
- * *geometry* hash already diverges by design (iOS SHA-256 vs Android
- * FNV/SplitMix — see [sealHashBytes]), so this port matches the color
- * *system* — same family-by-favicon behavior and turning override — not a
- * byte-exact color for a given walk.
+ * the variant from the active theme.
  */
 object SealColorPalette {
 
@@ -101,7 +97,7 @@ object SealColorPalette {
         return sealInk(
             favicon = spec.favicon,
             marker = marker,
-            hashByte = sealHashBytes(spec).u(SEAL_COLOR_HASH_INDEX),
+            hashByte = sealHashBytes(spec.hash).u(SEAL_COLOR_HASH_INDEX),
             isDark = isDark,
         )
     }

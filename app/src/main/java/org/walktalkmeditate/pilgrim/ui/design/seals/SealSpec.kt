@@ -3,17 +3,22 @@ package org.walktalkmeditate.pilgrim.ui.design.seals
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import java.time.ZoneId
+import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.entity.Walk
+import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
 import org.walktalkmeditate.pilgrim.data.entity.WalkFavicon
+import org.walktalkmeditate.pilgrim.data.units.UnitSystem
+import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsMath
+import org.walktalkmeditate.pilgrim.domain.LocationPoint
+import org.walktalkmeditate.pilgrim.domain.honor.Way
+import org.walktalkmeditate.pilgrim.domain.walkDistanceMeters
+import org.walktalkmeditate.pilgrim.ui.theme.seasonal.Hemisphere
 
 /**
- * Per-walk input for the goshuin seal renderer. Same shape as
- * [org.walktalkmeditate.pilgrim.ui.design.calligraphy.CalligraphyStrokeSpec]
- * (uuid + startMillis + distance seed + pre-resolved color), plus a
- * pre-formatted [displayDistance] + [unitLabel] for the seal's
- * center-text layer. The caller resolves [ink] via
- * [org.walktalkmeditate.pilgrim.ui.theme.seasonal.SeasonalColorEngine]
- * at `Intensity.Full`.
+ * Everything one walk's goshuin seal is drawn from (iOS `SealInput` and
+ * `SealRenderer.Input`). [sealSpec] builds it from a finished walk; the
+ * caller resolves [ink] with [SealColorPalette].
  */
 @Immutable
 data class SealSpec(
@@ -24,115 +29,102 @@ data class SealSpec(
     val displayDistance: String,
     val unitLabel: String,
     val ink: Color,
-    /**
-     * The walk's mood tag. Drives the seal-ink color family via
-     * [SealColorPalette] (iOS `SealInput.favicon`). Not part of the
-     * geometry hash. Defaults to null (the neutral family) so existing
-     * call sites and tests compile unchanged.
-     */
+    /** The walk's mood tag, which chooses the ink's family. No part of the hash. */
     val favicon: WalkFavicon? = null,
     /**
-     * Walk-location hemisphere — derived from the walk's FIRST ROUTE
-     * COORDINATE (iOS `SealColorPalette` uses `routePoints.first`), not the
-     * device — so [SealColorPalette] hemisphere-corrects the turning-day
-     * seal color (a December solstice is summer below the equator). Set by
-     * the VMs that build specs; not part of the geometry hash. Defaults to
-     * northern (no route → no coordinate).
+     * Whether the walk began below the equator, by its first route
+     * coordinate (iOS `routePoints.first`), not the device's place: it
+     * turns the turning-day ink over. No part of the hash.
      */
     val southernHemisphere: Boolean = false,
-    /**
-     * The ghost-route watermark, already fitted; null draws none (a walk
-     * with fewer than two route samples). Not part of the geometry hash,
-     * as iOS's hash never reads the Way's points.
-     */
+    /** The ghost route, already fitted; null with fewer than two samples. */
     val watermark: SealWatermark? = null,
+    /** The [sealHash] that decides the seal's shape; by default, that of a walk with no route. */
+    val hash: String = sealHash(emptyList(), distanceMeters, durationSeconds, 0.0, 0.0, startMillis),
+    /** Share of the active time spent sitting. */
+    val meditateRatio: Double = 0.0,
+    /** Share of the active time spent talking. */
+    val talkRatio: Double = 0.0,
+    /** The walk's hills; null leaves the third ring round. */
+    val elevation: SealElevation? = null,
+    /** The walk's stored weather, by [org.walktalkmeditate.pilgrim.data.weather.WeatherCondition.rawValue]. */
+    val weather: String? = null,
+    /** The words around the edge; null writes none. */
+    val writing: SealWriting? = null,
 )
 
 /**
- * FNV-1a 64-bit hash, seeded from the UUID (UTF-16 code units),
- * [SealSpec.startMillis], and integer-meters [SealSpec.distanceMeters].
- * Byte-wise copy of the calligraphy hash — see the Stage 4-A spec
- * for why we don't extract a shared helper yet.
+ * The seal of a finished [walk], as iOS `SealGenerator.generate` prepares
+ * it (`SealGenerator.swift:24-80@6089500`). Every surface builds its seal
+ * here, from the same reads, so a walk has one seal wherever it is shown.
  *
- * NOT byte-identical to the iOS seal hash (iOS uses SHA-256 over
- * route + durations + date). Same divergence story as the calligraphy
- * port: same walk renders differently cross-platform.
+ * iOS saves a finished seal and keeps it. Android draws it anew each
+ * time, from rows that no longer change once a walk is over; what may
+ * change is the unit, which follows the setting.
  */
-internal fun fnv1aHash(spec: SealSpec): Long {
-    val prime: ULong = 1099511628211UL
-    var h: ULong = 14695981039346656037UL
-    spec.uuid.forEach { c ->
-        h = (h xor c.code.toULong()) * prime
-    }
-    h = (h xor spec.startMillis.toULong()) * prime
-    h = (h xor spec.distanceMeters.toLong().toULong()) * prime
-    return (h and 0x7FFFFFFFFFFFFFFFUL).toLong()
-}
+suspend fun WalkRepository.sealSpec(
+    walk: Walk,
+    route: List<LocationPoint>,
+    honoredWay: Way?,
+    units: UnitSystem,
+): SealSpec = sealSpec(
+    walk = walk,
+    route = route,
+    altitudes = altitudeSamplesFor(walk.id).map { it.altitudeMeters },
+    events = eventsFor(walk.id),
+    talkMillis = voiceRecordingsFor(walk.id).sumOf { it.durationMillis },
+    honoredWay = honoredWay,
+    units = units,
+)
 
-/**
- * Stretch the 64-bit FNV-1a hash to 32 deterministic bytes via
- * SplitMix64 iteration. iOS's `SealGeometry` consumes 32 bytes (from
- * SHA-256) across positions 0..31 to drive rotation, ring counts,
- * radial angles, etc. SplitMix64 is the same RNG iOS uses for its
- * seal weather-texture layer.
- */
-internal fun sealHashBytes(spec: SealSpec): ByteArray {
-    var state = fnv1aHash(spec).toULong()
-    val bytes = ByteArray(32)
-    for (i in 0 until 4) {
-        state += 0x9E3779B97F4A7C15UL
-        var z = state
-        z = (z xor (z shr 30)) * 0xBF58476D1CE4E5B9UL
-        z = (z xor (z shr 27)) * 0x94D049BB133111EBUL
-        z = z xor (z shr 31)
-        val longValue = z.toLong()
-        for (b in 0 until 8) {
-            bytes[i * 8 + b] = (longValue shr (b * 8)).toByte()
-        }
-    }
-    return bytes
-}
-
-/** Read a byte as an unsigned int in [0, 255]. */
-internal fun ByteArray.u(index: Int): Int = this[index].toInt() and 0xFF
-
-/**
- * Build a [SealSpec] from a finished [Walk] with caller-supplied
- * distance, color, and distance-label text. The caller is expected
- * to have already computed `distanceMeters` (usually via
- * [org.walktalkmeditate.pilgrim.domain.walkDistanceMeters] over the
- * walk's GPS samples) and locale-formatted the display strings via
- * [org.walktalkmeditate.pilgrim.ui.walk.WalkFormat].
- *
- * Accepts `distanceMeters` as a pre-computed parameter rather than
- * re-running haversine on `samples` here — this guarantees the seal
- * and the rest of the summary UI share a single source of truth for
- * the walk's distance. If a future stage adds a GPS-accuracy filter
- * upstream of `walkDistanceMeters`, both surfaces move together
- * instead of silently diverging.
- */
-fun Walk.toSealSpec(
-    distanceMeters: Double,
-    ink: Color,
-    displayDistance: String,
-    unitLabel: String,
-    southernHemisphere: Boolean = false,
-    watermark: SealWatermark? = null,
+internal fun sealSpec(
+    walk: Walk,
+    route: List<LocationPoint>,
+    altitudes: List<Double>,
+    events: List<WalkEvent>,
+    talkMillis: Long,
+    honoredWay: Way?,
+    units: UnitSystem,
+    zone: ZoneId = ZoneId.systemDefault(),
 ): SealSpec {
-    val endMs = requireNotNull(endTimestamp) {
-        "toSealSpec called on an unfinished walk (uuid=$uuid); filter before calling."
+    val end = requireNotNull(walk.endTimestamp) {
+        "sealSpec called on an unfinished walk (uuid=${walk.uuid}); filter before calling."
     }
-    val durationSec = (endMs - startTimestamp) / 1000.0
+    val distance = walk.distanceMeters ?: walkDistanceMeters(route)
+    val activeMillis = WalkMetricsMath.activeDurationMillis(walk, WalkMetricsMath.pauseSpans(walk, events))
+    val active = activeMillis / 1_000.0
+    val meditate = WalkMetricsMath.computeMeditationSeconds(walk, events).toDouble()
+    val talk = talkMillis.coerceAtMost(activeMillis) / 1_000.0
+    val latitude = route.firstOrNull()?.latitude ?: 0.0
+    val hash = sealHash(
+        route = route.map { SealRoutePoint(it.latitude, it.longitude) },
+        distanceMeters = distance,
+        activeSeconds = active,
+        meditateSeconds = meditate,
+        talkSeconds = talk,
+        startMillis = walk.startTimestamp,
+    )
+    val meditateRatio = if (active > 0) meditate / active else 0.0
+    val talkRatio = if (active > 0) talk / active else 0.0
+    val kilometers = distance / 1_000
     return SealSpec(
-        uuid = uuid,
-        startMillis = startTimestamp,
-        distanceMeters = distanceMeters,
-        durationSeconds = durationSec,
-        displayDistance = displayDistance,
-        unitLabel = unitLabel,
-        ink = ink,
-        favicon = WalkFavicon.fromRawValue(favicon),
-        southernHemisphere = southernHemisphere,
-        watermark = watermark,
+        uuid = walk.uuid,
+        startMillis = walk.startTimestamp,
+        distanceMeters = distance,
+        durationSeconds = (end - walk.startTimestamp) / 1_000.0,
+        displayDistance = sealDecimal(if (units == UnitSystem.Imperial) kilometers * MILES_PER_KM else kilometers, 1),
+        unitLabel = if (units == UnitSystem.Imperial) "MILES" else "KM",
+        ink = Color.Transparent,
+        favicon = WalkFavicon.fromRawValue(walk.favicon),
+        southernHemisphere = Hemisphere.fromLatitude(latitude) == Hemisphere.Southern,
+        watermark = sealWatermark(route, honoredWay),
+        hash = hash,
+        meditateRatio = meditateRatio,
+        talkRatio = talkRatio,
+        elevation = SealElevation.of(altitudes, sealGeometry(hash, meditateRatio, talkRatio)),
+        weather = walk.weatherCondition,
+        writing = SealWriting.of(walk.startTimestamp, latitude, zone),
     )
 }
+
+private const val MILES_PER_KM = 0.621371

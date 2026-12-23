@@ -2,7 +2,6 @@
 package org.walktalkmeditate.pilgrim.ui.home
 
 import android.content.Context
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
@@ -44,14 +43,12 @@ import org.walktalkmeditate.pilgrim.domain.walkDistanceMeters
 import org.walktalkmeditate.pilgrim.honor.HonorWalkRecords
 import org.walktalkmeditate.pilgrim.ui.design.seals.SealColorPalette
 import org.walktalkmeditate.pilgrim.ui.design.seals.SealSpec
-import org.walktalkmeditate.pilgrim.ui.design.seals.sealWatermark
-import org.walktalkmeditate.pilgrim.ui.design.seals.toSealSpec
+import org.walktalkmeditate.pilgrim.ui.design.seals.sealSpec
 import org.walktalkmeditate.pilgrim.ui.etegami.EtegamiSealBitmapRenderer
 import org.walktalkmeditate.pilgrim.ui.goshuin.GoshuinMilestones
 import org.walktalkmeditate.pilgrim.ui.home.scenery.WalkThresholds
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.Hemisphere
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.HemisphereRepository
-import org.walktalkmeditate.pilgrim.ui.walk.WalkFormat
 
 /**
  * Stage 14 rewrite — observes the full walk list, share cache, units, and
@@ -392,7 +389,7 @@ class HomeViewModel internal constructor(
         units: UnitSystem,
         honorWalkIds: Set<Long>,
     ) {
-        // Filter to FINISHED walks before pickup — Walk.toSealSpec
+        // Filter to FINISHED walks before pickup — sealSpec
         // requires non-null endTimestamp. An in-progress walk at the
         // top of `walks` would throw, the catch silently swallows,
         // and the FAB stays on the compass fallback. iOS GoshuinFAB
@@ -404,8 +401,6 @@ class HomeViewModel internal constructor(
             _latestSealBitmap.value = null
             return
         }
-        val distance = newest.distanceMeters ?: 0.0
-        val label = WalkFormat.distanceLabel(distance, units)
         // iOS GoshuinFAB renders the seal thumbnail via SealGenerator →
         // the favicon-family palette + turning override (SealColorPalette).
         // The walk-location hemisphere comes from its first route coordinate
@@ -422,15 +417,7 @@ class HomeViewModel internal constructor(
         } else {
             null
         }
-        val firstLat = route.firstOrNull()?.latitude ?: 0.0
-        val spec0 = newest.toSealSpec(
-            distanceMeters = distance,
-            ink = Color.Transparent,
-            displayDistance = label.value,
-            unitLabel = label.unit,
-            southernHemisphere = Hemisphere.fromLatitude(firstLat) == Hemisphere.Southern,
-            watermark = sealWatermark(route, honoredWay),
-        )
+        val spec0 = repository.sealSpec(newest, route, honoredWay, units)
         val ink = SealColorPalette.sealInk(spec0, _fabSealDark.value)
         val spec = spec0.copy(ink = ink)
         _latestSealSpec.value = spec
