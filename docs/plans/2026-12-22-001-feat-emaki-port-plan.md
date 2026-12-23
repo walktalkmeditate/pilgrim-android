@@ -1,7 +1,7 @@
 ---
 title: "feat: Emaki, a painting for every moon, iOS PR #127 port (Android 2.2.0)"
 type: feat
-status: draft, waiting for the owner
+status: approved 2026-12-22, part 1 in progress
 date: 2026-12-22
 origin: ../pilgrim-ios/docs/superpowers/specs/2026-12-21-emaki-design.md
 ---
@@ -16,7 +16,7 @@ origin: ../pilgrim-ios/docs/superpowers/specs/2026-12-21-emaki-design.md
 
 **Tech stack:** Kotlin, `android.graphics` on a scratch bitmap, Room (read only), Hilt, Compose, JUnit 4, Robolectric with native graphics. No new dependency.
 
-**Authority:** (1) the iOS code at the pin, (2) the spec named above, (3) this plan. Pin: iOS `main` at `05bcc43` plus PR #129 (the crash fix).
+**Authority:** (1) the iOS code at the pin, (2) the spec named above, (3) this plan. Pin: iOS `main` at `6b112a5`.
 
 **Paths:** `P/` is `app/src/main/java/org/walktalkmeditate/pilgrim/`, `T/` is `app/src/test/java/org/walktalkmeditate/pilgrim/`, `I/` is `Pilgrim/` in pilgrim-ios.
 
@@ -42,7 +42,6 @@ origin: ../pilgrim-ios/docs/superpowers/specs/2026-12-21-emaki-design.md
 | Photos | Photos library ids | the `content://` addresses already kept with a walk |
 | Weather | WeatherKit | Open-Meteo, same condition names |
 | Scroll's home | second page of the Goshuin sheet | second page of the Goshuin screen |
-| Missing on Android | – | the eclipse, supermoon and meteor tables |
 
 A painting on Android will look the same but not match iOS pixel for pixel, because the two systems smooth edges differently. iOS and the original study already differ that way, and the same tolerance is used.
 
@@ -65,7 +64,7 @@ Values in, picture out. Nothing visible in the app yet.
 
 Real walks in, decisions out.
 
-- [ ] **9. Sky tables.** `AstronomicalEvents` in `P/core/celestial/`: eclipses, supermoons and meteor showers for 2026–2100, generated from the Swift file so nothing is typed by hand, and compared entry by entry.
+- [ ] **9. Sky tables.** `AstronomicalEvents` in `P/core/celestial/` came with the Light Reading port (PR #303). Part 2 needs that merged first.
 - [ ] **10. Lines and places.** `EmakiLine`, `EmakiTrail`, `EmakiPlaces`: loops, streams, and which walks share one place.
 - [ ] **11. Choices.** `EmakiAlmanac`, `EmakiSceneChoice`, `EmakiVisitorChoice`, `EmakiAccent`. One test per scene, visitor and rule-break, as on iOS.
 - [ ] **12. Ledger and book.** `EmakiLedger`, `EmakiBook`: every past moon is decided once, oldest first, and later walks never change a finished one.
@@ -97,4 +96,3 @@ What the walker sees.
 ## Not in this plan
 
 - Anything iOS left for later: a film of the painting, a widget, one scroll for a whole pilgrimage.
-- Eclipses, supermoons and meteors in Android's Light Reading. iOS has them and Android doesn't. Task 9 brings the tables, so that becomes a small change of its own.
