@@ -23,6 +23,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
+import org.walktalkmeditate.pilgrim.data.entity.SealNumbers
 import org.walktalkmeditate.pilgrim.data.honor.HonorCardStateEntity
 import org.walktalkmeditate.pilgrim.data.honor.HonorFinishKind
 import org.walktalkmeditate.pilgrim.data.honor.HonorMomentStateEntity
@@ -48,7 +49,7 @@ import org.walktalkmeditate.pilgrim.domain.seek.SeekEnginePhase
  * can't find the exported schema JSON (the helper is designed for
  * on-device `androidTest` runs).
  *
- * The 8→9, 9→10, 10→11, 11→12, and 12→13 tests, and the chains from 6, 7, and 8, build the starting version
+ * The 8→9, 9→10, 10→11, 11→12, 12→13, and 13→14 tests, and the chains from 6, 7, and 8, build the starting version
  * from its exported schema
  * with [MigrationTestDatabases] and open it through `Room.databaseBuilder`
  * with the production [PilgrimDatabase.MIGRATIONS], so Room's schema
@@ -1234,6 +1235,44 @@ class PilgrimDatabaseMigrationTest {
         }
     }
 
+    /** Schema 13 shipped in Android 2.1.0 (code 947), so its export is frozen as schema 12's is. */
+    @Test
+    fun `schema 13's export is byte for byte the one 2_1_0 shipped`() {
+        val export = listOf(File(SCHEMA_13_PATH), File("app", SCHEMA_13_PATH)).first { it.isFile }
+        val sha256 = MessageDigest.getInstance("SHA-256").digest(export.readBytes())
+            .joinToString("") { "%02x".format(it) }
+
+        assertEquals(SCHEMA_13_SHA256, sha256)
+        assertEquals(SCHEMA_13_IDENTITY_HASH, MigrationTestDatabases.identityHash(13))
+    }
+
+    // ---- 13 → 14: the numbers an imported walk's seal is drawn from ----
+
+    @Test
+    fun `a v13 database migrates to 14 with every walk kept and no seal numbers made up`() {
+        MigrationTestDatabases.createAtVersion(context, dbName, version = 13) { db -> seedV8World(db) }
+
+        val room = MigrationTestDatabases.openWithProductionMigrations(context, dbName)
+        try {
+            val db = room.openHelper.writableDatabase
+            assertEquals(
+                MigrationTestDatabases.identityHash(LATEST_VERSION),
+                db.stringQuery("SELECT identity_hash FROM room_master_table WHERE id = 42"),
+            )
+            runBlocking {
+                val walks = room.walkDao().getAll()
+                assertEquals(WORLD_WALK_COUNT, walks.size.toLong())
+                assertTrue(walks.all { it.sealNumbers == null })
+
+                val numbers = SealNumbers(distance = 5_432.123456789, active = 3_600.7071, meditate = 0.0, talk = 12.25)
+                room.walkDao().update(walks.first().copy(sealNumbers = numbers))
+                assertEquals(numbers, room.walkDao().getById(walks.first().id)!!.sealNumbers)
+            }
+        } finally {
+            room.close()
+        }
+    }
+
     // ---- 8 → 13: the path every 1.5.0 install takes to 2.1.0 ----
 
     @Test
@@ -1481,7 +1520,7 @@ class PilgrimDatabaseMigrationTest {
 
         val CANONICAL_UUID = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
-        const val LATEST_VERSION = 13
+        const val LATEST_VERSION = 14
 
         val HONOR_TABLES =
             listOf("honor_sessions", "honor_moment_states", "honor_card_states", "honor_walk_markers", "honor_notices")
@@ -1493,6 +1532,10 @@ class PilgrimDatabaseMigrationTest {
         const val SCHEMA_12_PATH = "schemas/org.walktalkmeditate.pilgrim.data.PilgrimDatabase/12.json"
         const val SCHEMA_12_SHA256 = "59bf5c4ce0f9eb35981a1baf10abf699ca3bfa778a6d647743e78fc59c9a5aeb"
         const val SCHEMA_12_IDENTITY_HASH = "6b5cb42e6e0b92d704bdd83b718cf6fd"
+
+        const val SCHEMA_13_PATH = "schemas/org.walktalkmeditate.pilgrim.data.PilgrimDatabase/13.json"
+        const val SCHEMA_13_SHA256 = "420f6790ad06ba5a5ceaabe5f7a53b2402b54fdb9079c6e15504a635e88b4001"
+        const val SCHEMA_13_IDENTITY_HASH = "b1dd7a46053585f64f07c3222e117efd"
 
         val HONOR_SCHEMA_SQL =
             "SELECT group_concat(sql, ';') FROM (SELECT sql FROM sqlite_master " +

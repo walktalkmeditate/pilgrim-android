@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.data.walk
 
+import org.walktalkmeditate.pilgrim.data.entity.SealNumbers
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
 import org.walktalkmeditate.pilgrim.domain.WalkEventType
@@ -35,6 +36,23 @@ internal object WalkMetricsMath {
         val rawSeconds = sittings.sumOf { it.endTimestamp - it.startTimestamp } / 1_000L
         val activeDurationSeconds = computeActiveDurationSeconds(walk, events)
         return rawSeconds.coerceAtMost(activeDurationSeconds).coerceAtLeast(0L)
+    }
+
+    /**
+     * What a finished walk's seal is drawn from: the numbers it was imported
+     * with, or else those its rows give. The seal and the export both read
+     * them here, so the phone a walk moves to draws the seal this one does.
+     * Talking is clamped to the active time, as on iOS (`NewWalk.swift:38`).
+     */
+    fun sealNumbers(walk: Walk, events: List<WalkEvent>, distanceMeters: Double, talkMillis: Long): SealNumbers {
+        walk.sealNumbers?.let { return it }
+        val activeMillis = activeDurationMillis(walk, pauseSpans(walk, events))
+        return SealNumbers(
+            distance = distanceMeters,
+            active = activeMillis / 1_000.0,
+            meditate = (walk.meditationSeconds ?: computeMeditationSeconds(walk, events)).toDouble(),
+            talk = talkMillis.coerceAtMost(activeMillis) / 1_000.0,
+        )
     }
 
     /** [activeDurationMillis] in whole seconds. */

@@ -265,7 +265,9 @@ class PilgrimPackageImporter @Inject constructor(
      *    inside the same transaction. Counts as `replaced`. iOS parity
      *    v1.6.0 — the web editor already applied modifications to the per-walk
      *    JSON payload, so on import we honor those edits by replacing in place.
-     *  - Otherwise, skip if uuid already in DB (idempotent re-import).
+     *  - Otherwise, skip if uuid already in DB (idempotent re-import). One
+     *    thing is still taken from an iPhone's file: the seal numbers of a
+     *    walk imported before Android kept them.
      *  - Insert walk row (Room returns the autogen id).
      *  - Bulk-insert child entities with `walkId = newId`. A package's
      *    "meditation" activities arrive as MEDITATION_START/END events
@@ -304,6 +306,11 @@ class PilgrimPackageImporter @Inject constructor(
             val alreadyPresent = pilgrimWalk.id in existingUuids
             if (alreadyPresent && !overwriteByUuid) {
                 Log.d(TAG, "Skipping duplicate walk uuid=${pilgrimWalk.id}")
+                if (pilgrimWalk.isFromIphone()) {
+                    PilgrimPackageConverter.sealNumbers(pilgrimWalk)?.let {
+                        walkDao.fillSealNumbers(pilgrimWalk.id, it.distance, it.active, it.meditate, it.talk)
+                    }
+                }
                 continue
             }
             val isReplacement = alreadyPresent && overwriteByUuid
@@ -464,6 +471,14 @@ class PilgrimPackageImporter @Inject constructor(
         return toMark.size
     }
 
+    /**
+     * An iPhone writes times as fine as its clock reads them; Android keeps
+     * whole milliseconds. A walk recorded here is thus never taken for an
+     * iPhone's, and its seal stays with its rows.
+     */
+    private fun PilgrimWalk.isFromIphone(): Boolean =
+        listOf(startDate, endDate).any { it.nano % NANOS_PER_MILLI != 0 }
+
     private suspend fun insertChildEntities(
         pending: PendingImport,
         newWalkId: Long,
@@ -511,6 +526,7 @@ class PilgrimPackageImporter @Inject constructor(
     private companion object {
         const val TAG = "PilgrimPackageImporter"
         const val COPY_BUFFER_BYTES = 8 * 1024
+        const val NANOS_PER_MILLI = 1_000_000
     }
 }
 

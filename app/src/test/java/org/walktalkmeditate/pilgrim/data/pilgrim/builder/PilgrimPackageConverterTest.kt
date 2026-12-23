@@ -10,6 +10,7 @@ import org.junit.Test
 import org.walktalkmeditate.pilgrim.data.entity.ActivityInterval
 import org.walktalkmeditate.pilgrim.data.entity.AltitudeSample
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
+import org.walktalkmeditate.pilgrim.data.entity.SealNumbers
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
@@ -17,6 +18,7 @@ import org.walktalkmeditate.pilgrim.data.entity.Waypoint
 import org.walktalkmeditate.pilgrim.data.pilgrim.GeoJsonCoordinates
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.data.walk.WalkDistanceCalculator
+import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsMath
 import org.walktalkmeditate.pilgrim.data.walk.deriveActivityIntervals
 import org.walktalkmeditate.pilgrim.domain.ActivityType
 import org.walktalkmeditate.pilgrim.domain.WalkEventType
@@ -59,7 +61,7 @@ class PilgrimPackageConverterTest {
         assertEquals(10.0, walk.stats.ascent, 0.001)
         assertEquals(0.0, walk.stats.descent, 0.001)
         assertEquals(600.0, walk.stats.meditateDuration, 0.001)
-        assertEquals(100.0, walk.stats.talkDuration, 0.001)
+        assertEquals(0.0, walk.stats.talkDuration, 0.001)
         assertEquals("calm", walk.intention)
         assertNull(walk.photos)
         assertNull(walk.weather)
@@ -159,7 +161,7 @@ class PilgrimPackageConverterTest {
     }
 
     @Test
-    fun `talking activity maps to unknown wire type but counts toward talkDuration`() {
+    fun `talking activity maps to unknown wire type`() {
         val bundle = emptyBundle().copy(
             walk = Walk(id = 1, uuid = UUID.randomUUID().toString(), startTimestamp = 1_000, endTimestamp = 100_000),
             activityIntervals = listOf(
@@ -169,7 +171,86 @@ class PilgrimPackageConverterTest {
         val walk = PilgrimPackageConverter.convert(bundle, includePhotos = false).walk
         assertEquals(1, walk.activities.size)
         assertEquals("unknown", walk.activities[0].type)
-        assertEquals(60.0, walk.stats.talkDuration, 0.001)
+    }
+
+    @Test
+    fun `talkDuration is the recordings' time, never more than the walk's active time`() {
+        fun talk(vararg durations: Long): Double {
+            val bundle = emptyBundle().copy(voiceRecordings = durations.map { recording(it) })
+            return PilgrimPackageConverter.convert(bundle, includePhotos = false).walk.stats.talkDuration
+        }
+        assertEquals(30.5, talk(10_250, 20_250), 0.0)
+        assertEquals(99.0, talk(80_000, 80_000), 0.0)
+    }
+
+    @Test
+    fun `an iPhone walk keeps its seal numbers to the last digit, in and out again`() {
+        val numbers = SealNumbers(distance = 5_432.123456789, active = 98.7654321, meditate = 12.3456789, talk = 7.0000001)
+        val fromIphone = synthesizePilgrimWalk().let {
+            it.copy(
+                stats = it.stats.copy(
+                    distance = numbers.distance, activeDuration = numbers.active,
+                    meditateDuration = numbers.meditate, talkDuration = numbers.talk,
+                ),
+            )
+        }
+        assertEquals(numbers, PilgrimPackageConverter.convertToImport(fromIphone).walk.sealNumbers)
+
+        val again = roundTrip(fromIphone).stats
+        assertEquals(
+            numbers,
+            SealNumbers(again.distance, again.activeDuration, again.meditateDuration, again.talkDuration),
+        )
+    }
+
+    @Test
+    fun `an older Android file, which wrote no talking time, leaves the seal to the rows`() {
+        val walk = synthesizePilgrimWalk(
+            voiceRecordings = listOf(
+                org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimVoiceRecording(
+                    startDate = Instant.ofEpochMilli(10_000), endDate = Instant.ofEpochMilli(20_000),
+                    duration = 10.0, isEnhanced = false,
+                ),
+            ),
+        )
+        assertNull(PilgrimPackageConverter.convertToImport(walk).walk.sealNumbers)
+    }
+
+    @Test
+    fun `a walk not yet over, or one with a number no walk can have, stores no seal numbers`() {
+        val walk = synthesizePilgrimWalk()
+        assertNull(PilgrimPackageConverter.convertToImport(walk.copy(finishedRecording = false)).walk.sealNumbers)
+        for (wrong in listOf(-1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            val broken = walk.copy(stats = walk.stats.copy(distance = wrong))
+            assertNull("$wrong", PilgrimPackageConverter.convertToImport(broken).walk.sealNumbers)
+        }
+    }
+
+    @Test
+    fun `a walk recorded here has the same seal numbers after a backup and restore`() {
+        val bundle = emptyBundle().copy(
+            walk = Walk(id = 1, uuid = "w", startTimestamp = 1_700_000_000_123, endTimestamp = 1_700_003_600_457),
+            routeSamples = listOf(
+                sample(1, 1_700_000_000_123, 0.0, 0.0), sample(1, 1_700_000_900_000, 0.0123456789, 0.0),
+            ),
+            walkEvents = listOf(
+                WalkEvent(walkId = 1, timestamp = 1_700_000_100_001, eventType = WalkEventType.PAUSED),
+                WalkEvent(walkId = 1, timestamp = 1_700_000_200_334, eventType = WalkEventType.RESUMED),
+            ),
+            voiceRecordings = listOf(recording(10_667)),
+        )
+        val wire = pilgrimJson.encodeToString(PilgrimPackageConverter.convert(bundle, includePhotos = false).walk)
+        val restored = PilgrimPackageConverter.convertToImport(pilgrimJson.decodeFromString(wire)).walk
+
+        assertEquals(1_700_000_000_123, restored.startTimestamp)
+        assertEquals(1_700_003_600_457, restored.endTimestamp)
+        assertEquals(
+            WalkMetricsMath.sealNumbers(
+                bundle.walk, bundle.walkEvents,
+                distanceMeters = WalkDistanceCalculator.computeDistanceMeters(bundle.routeSamples), talkMillis = 10_667,
+            ),
+            restored.sealNumbers,
+        )
     }
 
     @Test
@@ -640,7 +721,7 @@ class PilgrimPackageConverterTest {
             activity("unknown", 45_000, 50_000),
             activity("meditation", 60_000, 90_000),
         )
-        val exported = roundTrip(synthesizePilgrimWalk(activities = iosActivities))
+        val exported = roundTrip(synthesizePilgrimWalk(activities = iosActivities, meditateDuration = 60.0))
         assertEquals(iosActivities, exported.activities)
         assertEquals(60.0, exported.stats.meditateDuration, 0.0)
     }
@@ -648,14 +729,16 @@ class PilgrimPackageConverterTest {
     @Test
     fun `overlapping imported sittings merge into one on the round trip`() {
         // iOS sums overlaps before its clamp; Android's single source
-        // counts their union (a recorded gate row, not a defect).
+        // counts their union (a recorded gate row, not a defect). The
+        // total goes back out as the iPhone wrote it, for the seal's sake.
         val exported = roundTrip(
             synthesizePilgrimWalk(
                 activities = listOf(activity("meditation", 10_000, 40_000), activity("meditation", 30_000, 60_000)),
+                meditateDuration = 60.0,
             ),
         )
         assertEquals(listOf(activity("meditation", 10_000, 60_000)), exported.activities)
-        assertEquals(50.0, exported.stats.meditateDuration, 0.0)
+        assertEquals(60.0, exported.stats.meditateDuration, 0.0)
     }
 
     // MARK: - Seek persistence vocabulary (U4, iOS SeekPersistenceTests.swift@c1745e8)
@@ -948,6 +1031,7 @@ class PilgrimPackageConverterTest {
         voiceRecordings: List<org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimVoiceRecording> = emptyList(),
         activities: List<org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimActivity> = emptyList(),
         workoutEvents: List<org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimWorkoutEvent> = emptyList(),
+        meditateDuration: Double = 0.0,
     ) = org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimWalk(
         schemaVersion = "1.0",
         id = uuid,
@@ -956,7 +1040,7 @@ class PilgrimPackageConverterTest {
         endDate = Instant.ofEpochMilli(100_000),
         stats = org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimStats(
             distance = 0.0, activeDuration = 0.0, pauseDuration = 0.0,
-            ascent = 0.0, descent = 0.0, talkDuration = 0.0, meditateDuration = 0.0,
+            ascent = 0.0, descent = 0.0, talkDuration = 0.0, meditateDuration = meditateDuration,
         ),
         weather = null,
         route = org.walktalkmeditate.pilgrim.data.pilgrim.GeoJsonFeatureCollection(features = routeFeatures),
@@ -976,6 +1060,11 @@ class PilgrimPackageConverterTest {
 
     private fun sample(walkId: Long, timestamp: Long, lat: Double, lng: Double) = RouteDataSample(
         walkId = walkId, timestamp = timestamp, latitude = lat, longitude = lng,
+    )
+
+    private fun recording(durationMillis: Long) = VoiceRecording(
+        walkId = 1, startTimestamp = 2_000, endTimestamp = 2_000 + durationMillis,
+        durationMillis = durationMillis, fileRelativePath = "",
     )
 
     private fun emptyBundle() = WalkExportBundle(
