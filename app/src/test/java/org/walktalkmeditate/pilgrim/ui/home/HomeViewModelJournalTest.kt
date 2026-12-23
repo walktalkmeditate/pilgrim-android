@@ -37,6 +37,7 @@ import org.walktalkmeditate.pilgrim.data.FakePreferencesDataStore
 import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.entity.Walk
+import org.walktalkmeditate.pilgrim.data.entity.SealNumbers
 import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
 import org.walktalkmeditate.pilgrim.data.entity.Waypoint
 import org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository
@@ -126,6 +127,28 @@ class HomeViewModelJournalTest {
             assertEquals(1, item.snapshots.size)
             assertEquals(walk.id, item.snapshots[0].id)
             assertTrue(item.snapshots[0].walkOnlyDurationSec >= 0L)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `an archived walk keeps the walking time it was archived with`() = runTest(dispatcher) {
+        val numbers = SealNumbers(distance = 2_000.0, active = 480.5, meditate = 60.0, talk = 0.0)
+        runBlocking {
+            db.walkDao().insert(
+                Walk(
+                    uuid = "released", startTimestamp = 5_000_000L, endTimestamp = 5_600_000L,
+                    distanceMeters = 2_000.0, meditationSeconds = 60L, sealNumbers = numbers,
+                ),
+            )
+        }
+        val v = newVm(archived = mapOf("released" to 1.0))
+        vm = v
+        v.journalState.test(timeout = 10.seconds) {
+            var item = awaitItem()
+            while (item !is JournalUiState.Loaded || !item.snapshots[0].isArchived) item = awaitItem()
+            assertEquals(480.0, item.snapshots[0].durationSec, 0.0)
+            assertEquals(2_000.0, item.snapshots[0].distanceM, 0.0)
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -449,6 +472,7 @@ class HomeViewModelJournalTest {
         repository: WalkRepository = repo,
         honorEnabled: Boolean = false,
         wayStore: org.walktalkmeditate.pilgrim.data.honor.WayStore? = null,
+        archived: Map<String, Double> = emptyMap(),
     ): HomeViewModel {
         val clock = object : Clock {
             override fun now(): Long = 10_000_000L
@@ -465,7 +489,7 @@ class HomeViewModelJournalTest {
             unitsPreferences = FakeUnitsPreferencesRepository(),
             cachedShareStore = cachedShareStore,
             practicePreferences = FakePracticePreferencesRepository(),
-            archivedRegistry = org.walktalkmeditate.pilgrim.data.pilgrim.FakeArchivedWalkRegistry(),
+            archivedRegistry = org.walktalkmeditate.pilgrim.data.pilgrim.FakeArchivedWalkRegistry(archived),
             releaseFlags = org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags(honor = honorEnabled),
             honorWalkRecords = if (wayStore != null) {
                 org.walktalkmeditate.pilgrim.honor.honorWalkRecordsForTests(db, context, wayStore)

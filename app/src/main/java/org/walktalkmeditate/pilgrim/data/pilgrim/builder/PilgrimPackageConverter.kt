@@ -17,6 +17,7 @@ import org.walktalkmeditate.pilgrim.data.pilgrim.GeoJsonFeatureCollection
 import org.walktalkmeditate.pilgrim.data.pilgrim.GeoJsonGeometry
 import org.walktalkmeditate.pilgrim.data.pilgrim.GeoJsonProperties
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimActivity
+import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimArchivedWalk
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimCustomPromptStyle
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimEvent
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimManifest
@@ -241,6 +242,7 @@ object PilgrimPackageConverter {
         zodiacSystem: String,
         beginWithIntention: Boolean,
         exportInstant: Instant = Instant.now(),
+        archived: List<PilgrimArchivedWalk> = emptyList(),
     ): PilgrimManifest {
         val (distanceUnit, altitudeUnit, speedUnit) = when (distanceUnits) {
             UnitSystem.Metric -> Triple("km", "m", "km/h")
@@ -263,10 +265,60 @@ object PilgrimPackageConverter {
             customPromptStyles = emptyList<PilgrimCustomPromptStyle>(),
             intentions = emptyList<String>(),
             events = emptyList<PilgrimEvent>(),
+            archived = archived.takeIf { it.isNotEmpty() },
+        )
+    }
+
+    /** What a backup says of a walk archived at [archivedAt]: the few numbers it kept. */
+    fun archivedEntry(walk: Walk, archivedAt: Double): PilgrimArchivedWalk {
+        val numbers = WalkMetricsMath.sealNumbers(walk, events = emptyList(), walk.distanceMeters ?: 0.0, talkMillis = 0L)
+        return PilgrimArchivedWalk(
+            id = walk.uuid,
+            startDate = walk.startTimestamp / 1_000.0,
+            endDate = (walk.endTimestamp ?: walk.startTimestamp) / 1_000.0,
+            archivedAt = archivedAt,
+            stats = PilgrimArchivedWalk.Stats(
+                distance = numbers.distance,
+                activeDuration = numbers.active,
+                talkDuration = numbers.talk,
+                meditateDuration = numbers.meditate,
+                steps = walk.steps,
+            ),
         )
     }
 
     // MARK: - Reverse Conversion (Import)
+
+    /**
+     * The row of an archived walk this phone never had (iOS
+     * `PilgrimPackageImporter.createStubWalk`). The active and talking time
+     * have no column of their own and no children to come from, so they are
+     * kept in [Walk.sealNumbers].
+     */
+    fun archivedWalk(entry: PilgrimArchivedWalk): Walk {
+        val start = millis(entry.startDate)
+        val stats = entry.stats
+        return Walk(
+            uuid = entry.id,
+            startTimestamp = start,
+            endTimestamp = millis(entry.endDate).coerceAtLeast(start),
+            distanceMeters = stats.distance.takeIf(::isPossible) ?: 0.0,
+            meditationSeconds = stats.meditateDuration.takeIf(::isPossible)?.toLong() ?: 0L,
+            steps = stats.steps,
+            sealNumbers = SealNumbers(
+                distance = stats.distance,
+                active = stats.activeDuration,
+                meditate = stats.meditateDuration,
+                talk = stats.talkDuration,
+            ).takeIf { it.isPossible() },
+        )
+    }
+
+    private fun millis(epochSeconds: Double): Long = Math.round(epochSeconds * 1_000)
+
+    private fun SealNumbers.isPossible(): Boolean = listOf(distance, active, meditate, talk).all(::isPossible)
+
+    private fun isPossible(value: Double): Boolean = value.isFinite() && value >= 0
 
     /**
      * The numbers [pilgrim]'s seal was drawn from, as its file carries them.
@@ -283,7 +335,7 @@ object PilgrimPackageConverter {
             active = stats.activeDuration,
             meditate = stats.meditateDuration,
             talk = stats.talkDuration,
-        ).takeIf { listOf(it.distance, it.active, it.meditate, it.talk).all { n -> n.isFinite() && n >= 0 } }
+        ).takeIf { it.isPossible() }
     }
 
     /**

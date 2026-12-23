@@ -35,6 +35,7 @@ import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimManifest
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimSchema
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimWalk
 import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsCaching
+import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsMath
 import org.walktalkmeditate.pilgrim.di.PilgrimJson
 import org.walktalkmeditate.pilgrim.walk.honor.HonorFinalizeOutcome
 
@@ -265,6 +266,11 @@ class PilgrimPackageImporter @Inject constructor(
      *    inside the same transaction. Counts as `replaced`. iOS parity
      *    v1.6.0 — the web editor already applied modifications to the per-walk
      *    JSON payload, so on import we honor those edits by replacing in place.
+     *    What only this phone holds is carried over: where each recording's
+     *    audio is, without which the orphan sweep would delete it, and
+     *    the pinned photos when the file was made without any.
+     *  - A walk archived here stays as it is, whatever an older file still has
+     *    of it (iOS `filterLocallyArchived`).
      *  - Otherwise, skip if uuid already in DB (idempotent re-import). One
      *    thing is still taken from an iPhone's file: the seal numbers of a
      *    walk imported before Android kept them.
@@ -291,6 +297,7 @@ class PilgrimPackageImporter @Inject constructor(
         // earlier in THIS archive (so a malformed archive listing the same
         // uuid twice is handled once, not double-replaced).
         val existingUuids = walkDao.getAllUuids().toHashSet()
+        val archivedHere = archivedRegistry.current().keys
         val processedInBatch = HashSet<String>()
         val importedRecordingUuids = mutableListOf<String>()
 
@@ -311,6 +318,10 @@ class PilgrimPackageImporter @Inject constructor(
                         walkDao.fillSealNumbers(pilgrimWalk.id, it.distance, it.active, it.meditate, it.talk)
                     }
                 }
+                continue
+            }
+            if (alreadyPresent && pilgrimWalk.id in archivedHere) {
+                Log.d(TAG, "Skipping walk archived here uuid=${pilgrimWalk.id}")
                 continue
             }
             val isReplacement = alreadyPresent && overwriteByUuid
@@ -343,6 +354,8 @@ class PilgrimPackageImporter @Inject constructor(
                     } else {
                         null
                     }
+                    val audioPaths = before?.let { voiceDao.getForWalk(it.id) }.orEmpty()
+                        .associate { it.startTimestamp to it.fileRelativePath }
                     if (isReplacement) {
                         // Editor applied edits to the JSON payload; delete the
                         // stale Room row(s) so child entities cascade away, then
@@ -367,7 +380,11 @@ class PilgrimPackageImporter @Inject constructor(
                         "walkDao.insert returned $newWalkId for uuid=${pilgrimWalk.id}"
                     }
                     insertChildEntities(
-                        pending = pending,
+                        pending = pending.copy(
+                            voiceRecordings = pending.voiceRecordings.map {
+                                it.copy(fileRelativePath = audioPaths[it.startTimestamp].orEmpty())
+                            },
+                        ),
                         newWalkId = newWalkId,
                         routeDao = routeDao,
                         waypointDao = waypointDao,
@@ -376,6 +393,9 @@ class PilgrimPackageImporter @Inject constructor(
                         voiceDao = voiceDao,
                         photoDao = photoDao,
                     )
+                    if (pilgrimWalk.photos == null && photosBefore.isNotEmpty()) {
+                        photoDao.insertAll(photosBefore.map { it.copy(id = 0, walkId = newWalkId) })
+                    }
                     pendingHonorSession?.let { database.honorDao().insertSession(it.copy(walkId = newWalkId)) }
                     true
                 }
@@ -415,6 +435,8 @@ class PilgrimPackageImporter @Inject constructor(
      *    this transaction; otherwise the backfill later recomputes them
      *    from nothing and caches 0 for good. Closes the NULL-cache half of
      *    #238.
+     *  - The active and talking time come from those children too, so they
+     *    are kept in [Walk.sealNumbers] before the strip.
      *  - If no matching Walk exists, create a stub Walk row with the
      *    archived surface stats so the user still sees a dot on the
      *    journey (matches iOS — the walk happened, it just lives in
@@ -450,10 +472,16 @@ class PilgrimPackageImporter @Inject constructor(
                     // destroys the children they come from. The cache's DAO
                     // calls join this open transaction.
                     walkMetricsCache.computeAndPersist(existing.id)
+                    keepSealNumbers(existing.uuid)
                     stripped += existing to database.walkPhotoDao().getForWalk(existing.id)
                     val stepPending = existing.uuid in honorStepPending
                     walkRepository.stripArchivedWalk(existing.id, keepLiveHonorRows = stepPending)
                     if (!stepPending) stagingToDiscard += existing.uuid
+                } else {
+                    val stub = PilgrimPackageConverter.archivedWalk(entry)
+                    walkDao.insert(stub)
+                    // Until it is marked below, a painting may take it for a whole walk.
+                    stripped += stub to emptyList()
                 }
                 toMark += entry.id to entry.archivedAt
             }
@@ -469,6 +497,17 @@ class PilgrimPackageImporter @Inject constructor(
             runCatching { archivedRegistry.markArchived(uuid, archivedAt) }
         }
         return toMark.size
+    }
+
+    private suspend fun keepSealNumbers(uuid: String) {
+        val walk = database.walkDao().getByUuid(uuid) ?: return
+        val numbers = WalkMetricsMath.sealNumbers(
+            walk = walk,
+            events = database.walkEventDao().getForWalk(walk.id),
+            distanceMeters = walk.distanceMeters ?: 0.0,
+            talkMillis = database.voiceRecordingDao().getForWalk(walk.id).sumOf { it.durationMillis },
+        )
+        database.walkDao().fillSealNumbers(uuid, numbers.distance, numbers.active, numbers.meditate, numbers.talk)
     }
 
     /**
