@@ -79,7 +79,10 @@ class EmakiScreensTest {
     }
 
     @After
-    fun tearDown() = scope.cancel()
+    fun tearDown() {
+        fakes.rest()
+        scope.cancel()
+    }
 
     private fun show(content: @Composable () -> Unit) = compose.setContent {
         PilgrimTheme { Box(Modifier.size(360.dp, 700.dp)) { content() } }

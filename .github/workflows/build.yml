@@ -125,8 +125,29 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
+      # Robolectric fetches its Android jars (about 500 MB) from Maven
+      # Central itself, into ~/.m2, where setup-gradle's cache doesn't
+      # reach. Fetched fresh every run, one 429 from Maven Central fails
+      # every Robolectric class. PR builds only read this cache, for the
+      # same reason they only read Gradle's.
+      - name: Restore Robolectric's Android jars
+        id: robolectric-jars
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-
+
       - name: Unit tests
         run: ./gradlew testDebugUnitTest
+
+      - name: Save Robolectric's Android jars
+        if: github.event_name != 'pull_request' && steps.robolectric-jars.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
 
       - name: Upload test report
         if: always()

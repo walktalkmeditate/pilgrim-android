@@ -5,7 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import java.io.File
 import java.util.concurrent.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 /** A shelf in a folder of its own. */
 internal class EmakiSampleShelf(private val root: File) {
@@ -49,6 +52,7 @@ internal class EmakiStudioFakes(root: File) {
         private set
     val painted = mutableListOf<EmakiComposition>()
     val known = mutableListOf<Int>()
+    private val dispatcher = Dispatchers.Default.limitedParallelism(1)
 
     fun studio() = EmakiStudio(
         shelf,
@@ -79,5 +83,16 @@ internal class EmakiStudioFakes(root: File) {
             },
             resting = resting,
         ),
+        dispatcher,
     )
+
+    /**
+     * For the end of a test that leaves a screen painting. The temporary
+     * folder is deleted next, and a picture still being kept would find its
+     * files gone from under it.
+     */
+    fun rest() {
+        resting.value = true
+        runBlocking { withContext(dispatcher) {} }
+    }
 }
