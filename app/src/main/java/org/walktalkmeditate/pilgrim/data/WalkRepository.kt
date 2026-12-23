@@ -3,12 +3,14 @@ package org.walktalkmeditate.pilgrim.data
 
 import android.util.Log
 import androidx.room.withTransaction
+import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiShelf
 import org.walktalkmeditate.pilgrim.core.threads.TranscriptContextStore
 import org.walktalkmeditate.pilgrim.data.dao.ActivityIntervalDao
 import org.walktalkmeditate.pilgrim.data.dao.AltitudeSampleDao
@@ -64,6 +66,8 @@ open class WalkRepository @Inject constructor(
     private val wayStore: WayStore? = null,
     /** Nullable + defaulted likewise: `null` means "no Honor finalize step". */
     private val honorFinalizer: HonorFinalizer? = null,
+    /** Nullable + defaulted likewise: `null` means "no paintings to forget". */
+    private val emakiShelf: EmakiShelf? = null,
 ) {
     fun observeAllWalks(): Flow<List<Walk>> = walkDao.observeAll()
 
@@ -389,10 +393,14 @@ open class WalkRepository @Inject constructor(
         val removed = database.withTransaction {
             val walk = walkDao.getById(walkId) ?: return@withTransaction null
             val recordingUuids = voiceRecordingDao.getForWalk(walkId).map { it.uuid }
+            val photos = walkPhotoDao.getForWalk(walkId).map { it.photoUri }
             walkDao.deleteById(walkId)
-            walk.uuid to recordingUuids
+            Triple(walk, recordingUuids, photos)
         } ?: return
-        val (walkUuid, recordingUuids) = removed
+        val (walk, recordingUuids, photos) = removed
+        val walkUuid = walk.uuid
+        // A walk discarded before its end is in no painting.
+        if (walk.endTimestamp != null) forgetPaintings(listOf(walk.startTimestamp), photos)
         if (recordingUuids.isNotEmpty()) {
             transcriptContextStore?.delete(recordingUuids)
         }
@@ -423,6 +431,21 @@ open class WalkRepository @Inject constructor(
         walkPhotoDao.deleteByWalkId(walkId)
         database.seekDao().deleteSession(walkId)
         if (!keepLiveHonorRows) database.honorDao().deleteLiveRows(walkId)
+    }
+
+    /**
+     * Removes every saved painting that shows a walk whose shape has left the
+     * database. Call it after the commit, and for an archived walk after it is
+     * marked as such: a painting begun earlier would show the walk as it was.
+     * [starts] are the walks' start timestamps, and [photos] the URIs they
+     * held. A photo another walk still has keeps its colors.
+     */
+    suspend fun forgetPaintings(starts: Collection<Long>, photos: Collection<String>) {
+        val shelf = emakiShelf ?: return
+        withContext(Dispatchers.IO) {
+            val gone = photos.toSet().filterTo(HashSet()) { walkPhotoDao.countByPhotoUri(it) == 0 }
+            shelf.forget(starts.map(Instant::ofEpochMilli), gone)
+        }
     }
 
     /**

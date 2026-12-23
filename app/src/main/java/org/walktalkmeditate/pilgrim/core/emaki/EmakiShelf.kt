@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.walktalkmeditate.pilgrim.core.emaki
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.util.Log
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import java.time.Instant
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import org.walktalkmeditate.pilgrim.core.threads.LunationCalendar
+
+/**
+ * Keeps pictures, photo colors and the ledger on disk, and forgets them when
+ * a walk goes. A picture holds the shapes of routes, so it is as private as
+ * they are.
+ *
+ * Ported from `Pilgrim/Models/Emaki/EmakiShelf.swift:8-196@6b112a5`. Android
+ * has no way to delete every walk at once, so there is no way to forget
+ * everything either.
+ */
+class EmakiShelf internal constructor(internal val folder: File, private val ledgerFile: EmakiLedgerFile) {
+    private val lock = Any()
+
+    @Volatile
+    private var forgettings = 0
+    private val forgetting = MutableStateFlow(0)
+
+    /** Goes up whenever something is forgotten. Work begun in an earlier edition may still hold it, so it is not kept. */
+    internal val edition: Int get() = forgettings
+
+    /** The [edition], but only once the files are gone. Whoever shows a painting follows it. */
+    internal val forgotten: StateFlow<Int> = forgetting.asStateFlow()
+
+    // Pictures
+
+    internal fun painting(moon: Int, key: String): EmakiPainting? {
+        val bytes = try {
+            file(moon, key).readBytes()
+        } catch (_: IOException) {
+            return null
+        }
+        if (bytes.size <= EmakiOwnerMap.BYTE_COUNT) return null
+        val owners = EmakiOwnerMap.from(bytes.copyOf(EmakiOwnerMap.BYTE_COUNT)) ?: return null
+        val image = try {
+            BitmapFactory.decodeByteArray(bytes, EmakiOwnerMap.BYTE_COUNT, bytes.size - EmakiOwnerMap.BYTE_COUNT)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+        return image?.let { EmakiPainting(it, owners) }
+    }
+
+    internal fun keep(painting: EmakiPainting, moon: Int, key: String, edition: Int) {
+        val picture = encoded(painting.image) ?: return
+        write(painting.owners.bytes() + picture, file(moon, key), edition) { removePictures(setOf(moon)) }
+    }
+
+    private fun file(moon: Int, key: String) = File(folder, "${moon}_$key")
+
+    private fun encoded(image: Bitmap): ByteArray? {
+        @Suppress("DEPRECATION")
+        val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
+        val out = ByteArrayOutputStream()
+        return if (image.compress(format, QUALITY, out)) out.toByteArray() else null
+    }
+
+    // Photo colors
+
+    private val colorsFile = File(folder, "colors.json")
+
+    /** By photo. Kept because a photo that has moved to the cloud may not be readable again. */
+    internal fun colors(): Map<String, List<List<Double>>> = try {
+        Json.decodeFromString(colorsFormat, colorsFile.readText())
+    } catch (_: IOException) {
+        emptyMap()
+    } catch (_: IllegalArgumentException) {
+        emptyMap()
+    }
+
+    internal fun keep(colors: Map<String, List<List<Double>>>, edition: Int) {
+        write(Json.encodeToString(colorsFormat, colors).toByteArray(), colorsFile, edition)
+    }
+
+    // Pictures to share
+
+    /** Where a picture waits for the share sheet, so that it is forgotten with the others. Null when it could not be written. */
+    internal fun share(png: ByteArray, name: String, edition: Int): File? {
+        val file = File(folder, "$SHARED/$name.png")
+        return file.takeIf { write(png, it, edition) }
+    }
+
+    // Ledger
+
+    internal fun ledger(): EmakiLedger = ledgerFile.read()
+
+    internal fun keep(ledger: EmakiLedger, edition: Int) {
+        synchronized(lock) {
+            if (edition == forgettings) attempt { ledgerFile.write(ledger) }
+        }
+    }
+
+    // Forgetting
+
+    /**
+     * Call it once the database no longer has what these walks held, and an
+     * archived walk is marked as such. [dates] are when they began, and
+     * [photos] those that went with them.
+     */
+    fun forget(dates: Collection<Instant>, photos: Set<String> = emptySet()) {
+        if (dates.isEmpty()) return
+        synchronized(lock) {
+            forgettings += 1
+            removePictures(dates.mapTo(HashSet()) { LunationCalendar.lunationContaining(it).index })
+            val before = colors()
+            val left = before - photos
+            if (left != before) {
+                remove(colorsFile)
+                attempt { colorsFile.writeWhole(Json.encodeToString(colorsFormat, left).toByteArray()) }
+            }
+            remove(File(folder, SHARED))
+            forgetting.value = forgettings
+        }
+    }
+
+    private fun removePictures(moons: Set<Int>) {
+        folder.list().orEmpty().filter { it.substringBefore('_').toIntOrNull() in moons }.forEach { remove(File(folder, it)) }
+    }
+
+    // Disk
+
+    private fun write(bytes: ByteArray, file: File, edition: Int, before: () -> Unit = {}): Boolean = synchronized(lock) {
+        if (edition != forgettings) return false
+        before()
+        attempt { file.writeWhole(bytes) }
+    }
+
+    private fun remove(file: File) {
+        if (!file.deleteRecursively()) Log.w(TAG, "Could not remove ${file.name}")
+    }
+
+    private fun attempt(work: () -> Unit): Boolean = try {
+        work()
+        true
+    } catch (e: IOException) {
+        Log.w(TAG, "Could not write", e)
+        false
+    }
+
+    internal companion object {
+        private const val TAG = "EmakiShelf"
+        private const val QUALITY = 90
+
+        /** Also in `res/xml/file_paths.xml`. */
+        const val FOLDER = "emaki"
+        const val SHARED = "shared"
+
+        private val colorsFormat = MapSerializer(String.serializer(), ListSerializer(ListSerializer(Double.serializer())))
+
+        /** Changes with anything that would change the picture. Null when the composition cannot be painted. */
+        fun key(composition: EmakiComposition, brush: Int): String? {
+            val text = try {
+                Json.encodeToString(EmakiComposition.serializer(), composition)
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+            val hash = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+            return "$brush-" + hash.take(12).joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+        }
+    }
+}

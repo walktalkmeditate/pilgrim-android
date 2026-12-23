@@ -20,11 +20,15 @@
                      Without this entry, FileProvider.getUriForFile
                      throws IllegalArgumentException and the share
                      intent silently no-ops.
+  - emaki/shared/    A moon's painting waiting for the share sheet
+                     (EmakiShelf). Deleted whenever a walk is archived,
+                     deleted or replaced. The paintings beside it stay private.
 -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="etegami_cache" path="etegami/" />
     <cache-path name="recordings_export" path="recordings_export/" />
     <cache-path name="pilgrim_export" path="pilgrim_export/" />
     <cache-path name="seals_cache" path="seals/" />
+    <cache-path name="emaki_shared" path="emaki/shared/" />
     <cache-path name="journey_editor_saves" path="journey-editor-saves/" />
 </paths>

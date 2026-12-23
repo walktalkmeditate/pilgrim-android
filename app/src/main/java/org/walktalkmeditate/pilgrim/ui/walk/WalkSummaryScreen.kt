@@ -55,6 +55,7 @@ import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.data.walk.RouteSegment
 import org.walktalkmeditate.pilgrim.data.walk.WalkMapAnnotation
 import org.walktalkmeditate.pilgrim.data.weather.WeatherCondition
+import org.walktalkmeditate.pilgrim.ui.emaki.EmakiCard
 import org.walktalkmeditate.pilgrim.ui.etegami.EtegamiBitmapRenderer
 import org.walktalkmeditate.pilgrim.ui.etegami.EtegamiSealBitmapRenderer
 import org.walktalkmeditate.pilgrim.ui.etegami.share.EtegamiFilename
@@ -181,6 +182,13 @@ fun WalkSummaryScreen(
      * Recordings list leave it null. It gets the built-or-not answer for the tap.
      */
     onWalkAgain: ((WalkAgainResult) -> Unit)? = null,
+    /** Just walked, so its moon's painting inks itself in (iOS `isNew`). */
+    isNew: Boolean = false,
+    /**
+     * Opens the scroll at a moon. Null hides the card: a summary opened from the
+     * scroll has none, or the two could open each other without end.
+     */
+    onOpenEmaki: ((moon: Int) -> Unit)? = null,
     viewModel: WalkSummaryViewModel = hiltViewModel(),
     modelDownloadViewModel: ModelDownloadViewModel = hiltViewModel(),
     walkAgainViewModel: WalkAgainViewModel = hiltViewModel(),
@@ -828,6 +836,17 @@ fun WalkSummaryScreen(
                         if (s.summary.totalPausedMillis > 0L) {
                             Spacer(Modifier.height(PilgrimSpacing.normal))
                             WalkSummaryDetailsCard(pausedMillis = s.summary.totalPausedMillis)
+                        }
+
+                        // This moon's painting (`WalkSummaryView.swift:136-140@6b112a5`).
+                        if (onOpenEmaki != null && revealPhase == RevealPhase.Revealed) {
+                            EmakiCard(
+                                walkId = s.summary.walk.id,
+                                walk = s.summary.walk.uuid,
+                                isNew = isNew,
+                                onOpen = onOpenEmaki,
+                                modifier = Modifier.padding(top = PilgrimSpacing.normal),
+                            )
                         }
 
                         // 19. Light Reading card (iOS body line 86 parity).

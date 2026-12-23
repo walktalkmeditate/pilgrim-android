@@ -4,9 +4,11 @@ package org.walktalkmeditate.pilgrim.ui.goshuin
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -103,7 +105,7 @@ class GoshuinScreenTest {
         composeRule.onRoot().assertExists()
     }
 
-    @Test fun `title is shown in header`() {
+    @Test fun `the header leads from the seals to the paintings and back`() {
         composeRule.setContent {
             PilgrimTheme {
                 Box(Modifier.size(400.dp, 800.dp)) {
@@ -111,12 +113,18 @@ class GoshuinScreenTest {
                         uiState = GoshuinUiState.Empty,
                         onBack = {},
                         onSealTap = {},
+                        emaki = { Text("the scroll") },
                     )
                 }
             }
         }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Goshuin").assertIsDisplayed()
+        composeRule.onNodeWithText("Seals").assertIsSelected()
+        composeRule.onNodeWithText("the scroll").assertDoesNotExist()
+        composeRule.onNodeWithText("Emaki").performClick().assertIsSelected()
+        composeRule.onNodeWithText("the scroll").assertIsDisplayed()
+        composeRule.onNodeWithText("Your goshuin will fill as you walk").assertDoesNotExist()
+        composeRule.onNodeWithText("Seals").performClick()
+        composeRule.onNodeWithText("Your goshuin will fill as you walk").assertIsDisplayed()
     }
 
     @Test fun `back button click fires onBack`() {

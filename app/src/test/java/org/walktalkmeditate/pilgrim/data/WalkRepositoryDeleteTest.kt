@@ -18,8 +18,10 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiSampleShelf
 import org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags
 import org.walktalkmeditate.pilgrim.data.entity.Walk
+import org.walktalkmeditate.pilgrim.data.entity.WalkPhoto
 import org.walktalkmeditate.pilgrim.data.honor.HonorWalkState
 import org.walktalkmeditate.pilgrim.data.honor.WayStore
 import org.walktalkmeditate.pilgrim.domain.Clock
@@ -43,6 +45,7 @@ class WalkRepositoryDeleteTest {
     private lateinit var store: WayStore
     private lateinit var repository: WalkRepository
     private lateinit var honor: HonorWalkState
+    private val shelf by lazy { EmakiSampleShelf(File(folder.root, "emaki")).shelf }
 
     @Before
     fun setUp() {
@@ -62,6 +65,7 @@ class WalkRepositoryDeleteTest {
             voiceRecordingDao = db.voiceRecordingDao(),
             walkPhotoDao = db.walkPhotoDao(),
             wayStore = store,
+            emakiShelf = shelf,
         )
         honor = HonorWalkState(db, store)
     }
@@ -95,6 +99,29 @@ class WalkRepositoryDeleteTest {
 
         assertNull(repository.getWalk(walk.id))
         honor.assertReleased(walk.id, walk.uuid)
+    }
+
+    /** `UnitTests/Emaki/EmakiForgettingTests.swift:50@6b112a5` */
+    @Test
+    fun `deleting a walk forgets its painting and the colors of its photos`() = runTest {
+        val color = listOf(listOf(1.0, 2.0, 3.0))
+        val walkId = db.walkDao().insert(Walk(startTimestamp = 1_000L, endTimestamp = 2_000L))
+        val other = db.walkDao().insert(Walk(startTimestamp = 3_000L, endTimestamp = 4_000L))
+        for ((walk, photo) in listOf(walkId to "its own", walkId to "shared", other to "shared")) {
+            db.walkPhotoDao().insert(WalkPhoto(walkId = walk, photoUri = photo, pinnedAt = 1L))
+        }
+        shelf.keep(mapOf("its own" to color, "shared" to color), edition = 0)
+
+        repository.deleteWalkById(walkId)
+
+        assertEquals(1, shelf.edition)
+        assertEquals(setOf("shared"), shelf.colors().keys)
+    }
+
+    @Test
+    fun `a walk discarded before its end is in no painting, so nothing is forgotten`() = runTest {
+        repository.deleteWalkById(repository.startWalk(startTimestamp = 1_000L).id)
+        assertEquals(0, shelf.edition)
     }
 
     @Test
