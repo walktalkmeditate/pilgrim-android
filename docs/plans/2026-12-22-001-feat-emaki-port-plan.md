@@ -51,14 +51,14 @@ A painting on Android will look the same but not match iOS pixel for pixel, beca
 
 Values in, picture out. Nothing visible in the app yet.
 
-- [ ] **1. Fixtures.** Copy `UnitTests/Fixtures/Emaki/` (85 cases, `probes.json`, 85 small pictures) to `app/src/test/resources/emaki/`. Port `EmakiFixtures` and `EmakiPictureComparison`.
-- [ ] **2. Numbers.** `EmakiMath`, random, noise, `EmakiPalette`, `EmakiSVGPath`. Every value in `probes.json` matches.
-- [ ] **3. Paper.** `EmakiCanvas`, `EmakiCanvas+Land`, `EmakiOwnerMap`, `EmakiPart`. Tests: owner map round trip, an unwanted painting gives nothing.
-- [ ] **4. First scene, then speed.** `EmakiMonth`, `EmakiStage`, strokes, trees, marks, High range. **Stop and time it** in an optimized build on an emulator. The goal is under 2 seconds on a modest phone. If it misses, fix the slow loop here, before eleven more scenes rest on it.
-- [ ] **5. Water.** Lakes, the returning lake and its seven stages, river, places. Scenes: Lake country, River valley, Still water, One great tree.
-- [ ] **6. Weather and night.** Lanterns, Reeds, Rain, Snow.
-- [ ] **7. The rest.** Meadow, Gates, Flock, the twelve visitors, stars, and the three rule-breaking moons.
-- [ ] **8. Proof.** All 85 pictures within iOS's tolerance. Edges: no walks, one walk, sixty walks, absurd numbers. A contact sheet, Android beside iOS, for the owner to look at.
+- [x] **1. Fixtures.** Copy `UnitTests/Fixtures/Emaki/` (85 cases, `probes.json`, 85 small pictures) to `app/src/test/resources/emaki/`. Port `EmakiFixtures` and `EmakiPictureComparison`.
+- [x] **2. Numbers.** `EmakiMath`, random, noise, `EmakiPalette`, `EmakiSVGPath`. Every value in `probes.json` matches.
+- [x] **3. Paper.** `EmakiCanvas`, `EmakiCanvas+Land`, `EmakiOwnerMap`, `EmakiPart`. Tests: owner map round trip, an unwanted painting gives nothing.
+- [x] **4. First scene, then speed.** `EmakiMonth`, `EmakiStage`, strokes, trees, marks, High range. **Stop and time it** in an optimized build on an emulator. The goal is under 2 seconds on a modest phone. If it misses, fix the slow loop here, before eleven more scenes rest on it. *Measured on the arm64 emulator, release dex, no warm-up: slowest first painting 0.25 s (Meadow), most about 0.1 s, sixty lakes 0.57 s. Still to be timed on a real phone, in part 3.*
+- [x] **5. Water.** Lakes, the returning lake and its seven stages, river, places. Scenes: Lake country, River valley, Still water, One great tree.
+- [x] **6. Weather and night.** Lanterns, Reeds, Rain, Snow.
+- [x] **7. The rest.** Meadow, Gates, Flock, the twelve visitors, stars, and the three rule-breaking moons.
+- [x] **8. Proof.** All 85 pictures within iOS's tolerance. Edges: no walks, one walk, sixty walks, absurd numbers. A contact sheet, Android beside iOS, for the owner to look at.
 
 ## Part 2: the month (`feat/emaki-2-month`)
 
