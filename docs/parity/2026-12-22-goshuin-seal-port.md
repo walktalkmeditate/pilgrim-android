@@ -13,7 +13,7 @@
 
 Android's seal was a sketch of the iOS one: another hash, evenly spaced straight lines, no hills, no weather, no wobble, no words around the edge. The same walk made two different seals. The same numbers now make the same one.
 
-One case still differs: a walk moved from an iPhone by export. The hash reads distance and times to the last decimal, and the import keeps milliseconds and measures the distance again, so such a walk gets a seal of the same kind with its lines in other places. To keep the very same seal, the import would have to store the numbers the export carries.
+That holds for a walk moved from an iPhone by export, too. The hash reads distance and times to the last decimal, while the import keeps milliseconds and measures the distance again, so the import stores the four numbers the file carries (`walks.seal_*`, schema 14) and the seal is drawn from them. Walks imported by an earlier version have none; importing the iPhone's file again fills them in.
 
 ## What decides the shape
 

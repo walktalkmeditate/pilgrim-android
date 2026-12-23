@@ -2,6 +2,7 @@
 package org.walktalkmeditate.pilgrim.data.entity
 
 import androidx.room.ColumnInfo
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -51,4 +52,12 @@ data class Walk(
      */
     @ColumnInfo(name = "steps")
     val steps: Int? = null,
+    /**
+     * What an imported walk's seal was drawn from on the phone that recorded
+     * it. The import keeps whole milliseconds and measures the distance
+     * again, so the rows can't give these numbers back. Null for a walk
+     * recorded here, whose rows can.
+     */
+    @Embedded(prefix = "seal_")
+    val sealNumbers: SealNumbers? = null,
 )

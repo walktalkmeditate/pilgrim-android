@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.walktalkmeditate.pilgrim.data.entity.SealNumbers
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
 import org.walktalkmeditate.pilgrim.domain.WalkEventType
@@ -77,5 +78,24 @@ class SealSpecTest {
     @Test fun `a walk not yet measured has the seal it keeps once it is`() {
         val measured = org.walktalkmeditate.pilgrim.domain.walkDistanceMeters(route)
         assertEquals(spec(walk = walk.copy(distanceMeters = measured)).hash, spec(walk = walk.copy(distanceMeters = null)).hash)
+    }
+
+    @Test fun `an imported walk's seal is drawn from the numbers it came with, not from its rows`() {
+        val numbers = SealNumbers(distance = 12_345.678901234, active = 900.1234567, meditate = 300.7654321, talk = 450.5)
+        val seal = spec(
+            walk = walk.copy(sealNumbers = numbers),
+            events = listOf(event(400, WalkEventType.MEDITATION_START), event(410, WalkEventType.MEDITATION_END)),
+            talkMillis = 1_000,
+        )
+        assertEquals(
+            sealHash(
+                route.map { SealRoutePoint(it.latitude, it.longitude) },
+                12_345.678901234, 900.1234567, 300.7654321, 450.5, start,
+            ),
+            seal.hash,
+        )
+        assertEquals("12.3", seal.displayDistance)
+        assertEquals(300.7654321 / 900.1234567, seal.meditateRatio, 0.0)
+        assertEquals(450.5 / 900.1234567, seal.talkRatio, 0.0)
     }
 }

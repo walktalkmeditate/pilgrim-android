@@ -103,6 +103,14 @@ interface WalkDao {
     @Query("UPDATE walks SET steps = :steps WHERE id = :id")
     suspend fun updateSteps(id: Long, steps: Int?)
 
+    /** Gives a finished walk the numbers its seal was drawn from, unless it has them. */
+    @Query(
+        "UPDATE walks SET seal_distance = :distance, seal_active = :active, " +
+            "seal_meditate = :meditate, seal_talk = :talk WHERE uuid = :uuid " +
+            "AND seal_distance IS NULL AND end_timestamp IS NOT NULL",
+    )
+    suspend fun fillSealNumbers(uuid: String, distance: Double, active: Double, meditate: Double, talk: Double)
+
     @Query("SELECT * FROM walks WHERE id = :id")
     suspend fun getById(id: Long): Walk?
 

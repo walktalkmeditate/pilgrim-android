@@ -38,6 +38,21 @@ class PilgrimDateCodingTest {
         )
     }
 
+    /** A Double of today's epoch seconds steps by about 240 ns, so a whole millisecond can land just under itself. */
+    @Test
+    fun `every whole millisecond comes back as itself`() {
+        for (millis in 1_700_000_000_000L until 1_700_000_001_000L) {
+            val encoded = json.encodeToString(Wrapper.serializer(), Wrapper(Instant.ofEpochMilli(millis)))
+            assertEquals(Instant.ofEpochMilli(millis), json.decodeFromString(Wrapper.serializer(), encoded).instant)
+        }
+    }
+
+    @Test
+    fun `a time just before a second stays in it`() {
+        val decoded = json.decodeFromString(Wrapper.serializer(), """{"instant":1700000000.9999998}""").instant
+        assertEquals(1_700_000_000, decoded.epochSecond)
+    }
+
     @Test
     fun `epoch zero encodes as 0`() {
         val encoded = json.encodeToString(Wrapper.serializer(), Wrapper(Instant.EPOCH))

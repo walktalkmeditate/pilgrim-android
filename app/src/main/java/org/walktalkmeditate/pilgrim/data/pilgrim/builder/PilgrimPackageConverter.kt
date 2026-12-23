@@ -5,6 +5,7 @@ import android.util.Log
 import java.time.Instant
 import org.walktalkmeditate.pilgrim.data.entity.ActivityInterval
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
+import org.walktalkmeditate.pilgrim.data.entity.SealNumbers
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
@@ -78,23 +79,22 @@ object PilgrimPackageConverter {
 
         val pauses = computePauses(bundle.walkEvents, walkEnd = endInstant)
         val pauseDurationSec = pauses.sumOf { (it.endDate.toEpochMilli() - it.startDate.toEpochMilli()) / 1000.0 }
-        val activeDurationSec = ((endTimestamp - walk.startTimestamp) / 1000.0 - pauseDurationSec).coerceAtLeast(0.0)
 
         val (ascent, descent) = AltitudeCalculator.computeAscentDescent(bundle.altitudeSamples)
 
-        val talkSec = sumActivityDuration(bundle.activityIntervals, ActivityType.TALKING)
         // Stage 11-A: cache-first reads for distance + meditation. The
         // fallback path for meditation runs the same iOS-faithful clamp
         // ([WalkMetricsMath.computeMeditationSeconds]) the cache writer
         // applies, so cleared-cache and populated-cache exports match
         // byte-for-byte and corrupt walks (e.g. a 50-min sitting on an
         // 18-min active wall clock) cap at activeDuration.
-        val distanceMeters = walk.distanceMeters
-            ?: WalkDistanceCalculator.computeDistanceMeters(bundle.routeSamples)
-        val meditateSec = (
-            walk.meditationSeconds
-                ?: WalkMetricsMath.computeMeditationSeconds(walk, bundle.walkEvents)
-            ).toDouble()
+        val numbers = WalkMetricsMath.sealNumbers(
+            walk = walk,
+            events = bundle.walkEvents,
+            distanceMeters = walk.distanceMeters
+                ?: WalkDistanceCalculator.computeDistanceMeters(bundle.routeSamples),
+            talkMillis = bundle.voiceRecordings.sumOf { it.durationMillis },
+        )
         // MEDITATING rows left in `activity_intervals` (pre-9 iOS imports,
         // repaired into events by MIGRATION_8_9) are skipped, so no
         // sitting is emitted twice.
@@ -134,15 +134,15 @@ object PilgrimPackageConverter {
             startDate = startInstant,
             endDate = endInstant,
             stats = PilgrimStats(
-                distance = distanceMeters,
+                distance = numbers.distance,
                 steps = null,
-                activeDuration = activeDurationSec,
+                activeDuration = numbers.active,
                 pauseDuration = pauseDurationSec,
                 ascent = ascent,
                 descent = descent,
                 burnedEnergy = null,
-                talkDuration = talkSec,
-                meditateDuration = meditateSec,
+                talkDuration = numbers.talk,
+                meditateDuration = numbers.meditate,
             ),
             weather = weather,
             route = buildRouteGeoJson(bundle.routeSamples, bundle.waypoints),
@@ -269,6 +269,24 @@ object PilgrimPackageConverter {
     // MARK: - Reverse Conversion (Import)
 
     /**
+     * The numbers [pilgrim]'s seal was drawn from, as its file carries them.
+     * Null leaves the seal to the rows: for a walk not yet over, for numbers
+     * no walk can have, and for a file from before Android 2.2.0, which wrote
+     * a talking time of 0 whatever was recorded.
+     */
+    fun sealNumbers(pilgrim: PilgrimWalk): SealNumbers? {
+        if (!pilgrim.finishedRecording) return null
+        val stats = pilgrim.stats
+        if (stats.talkDuration == 0.0 && pilgrim.voiceRecordings.isNotEmpty()) return null
+        return SealNumbers(
+            distance = stats.distance,
+            active = stats.activeDuration,
+            meditate = stats.meditateDuration,
+            talk = stats.talkDuration,
+        ).takeIf { listOf(it.distance, it.active, it.meditate, it.talk).all { n -> n.isFinite() && n >= 0 } }
+    }
+
+    /**
      * Decode an imported [PilgrimWalk] into a [PendingImport] bundle.
      * Caller (importer) runs the actual Room inserts inside a
      * `database.withTransaction { ... }` block, captures the
@@ -311,6 +329,7 @@ object PilgrimPackageConverter {
             weatherTemperature = pilgrim.weather?.temperature,
             weatherHumidity = pilgrim.weather?.humidity,
             weatherWindSpeed = pilgrim.weather?.windSpeed,
+            sealNumbers = sealNumbers(pilgrim),
         )
 
         val (routeSamples, waypoints) = decomposeRoute(pilgrim.route, walkStart = pilgrim.startDate)
@@ -490,10 +509,6 @@ object PilgrimPackageConverter {
         }
         return pauses
     }
-
-    private fun sumActivityDuration(intervals: List<ActivityInterval>, type: ActivityType): Double =
-        intervals.filter { it.activityType == type }
-            .sumOf { (it.endTimestamp - it.startTimestamp) / 1000.0 }
 
     private fun ActivityInterval.toPilgrimActivity(): PilgrimActivity {
         val type = when (activityType) {

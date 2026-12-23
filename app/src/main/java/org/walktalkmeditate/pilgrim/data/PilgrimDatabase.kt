@@ -50,7 +50,7 @@ import org.walktalkmeditate.pilgrim.data.seek.SeekSessionEntity
         SeekSessionEntity::class,
         HonorNoticeEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
@@ -431,6 +431,23 @@ abstract class PilgrimDatabase : RoomDatabase() {
         }
 
         /**
+         * The numbers an imported walk's seal was drawn from
+         * ([org.walktalkmeditate.pilgrim.data.entity.SealNumbers]). Existing
+         * walks keep NULL and draw from their rows; importing the iPhone's
+         * file again fills them in.
+         *
+         * Schema 13 shipped in 2.1.0, so it is never edited.
+         */
+        val MIGRATION_13_14: Migration = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `walks` ADD COLUMN `seal_distance` REAL")
+                db.execSQL("ALTER TABLE `walks` ADD COLUMN `seal_active` REAL")
+                db.execSQL("ALTER TABLE `walks` ADD COLUMN `seal_meditate` REAL")
+                db.execSQL("ALTER TABLE `walks` ADD COLUMN `seal_talk` REAL")
+            }
+        }
+
+        /**
          * Every manual migration, in order — the one list the production
          * builder ([org.walktalkmeditate.pilgrim.di.DatabaseModule]) and the
          * migration tests register. 1→2 is the AutoMigration declared on
@@ -450,6 +467,7 @@ abstract class PilgrimDatabase : RoomDatabase() {
                 MIGRATION_10_11,
                 MIGRATION_11_12,
                 MIGRATION_12_13,
+                MIGRATION_13_14,
             )
     }
 }

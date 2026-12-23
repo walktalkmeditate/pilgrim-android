@@ -51,6 +51,7 @@ import org.walktalkmeditate.pilgrim.core.threads.TranscriptContextStore
 import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
+import org.walktalkmeditate.pilgrim.data.entity.SealNumbers
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
 import org.walktalkmeditate.pilgrim.data.entity.WalkPhoto
@@ -286,6 +287,66 @@ class PilgrimPackageImporterTest {
         assertEquals(0, summary.replaced)
         assertEquals(0, summary.skipped)
         assertEquals("non-tended import must not overwrite", "original", db.walkDao().getByUuid(uuid)!!.intention)
+    }
+
+    @Test
+    fun `importing an iPhone's file again gives its walks their seal numbers and changes nothing else`() = runBlocking {
+        val uuid = UUID.randomUUID().toString()
+        val before = Walk(uuid = uuid, startTimestamp = 1_000L, endTimestamp = 100_000L, intention = "original")
+        val id = db.walkDao().insert(before)
+
+        val summary = importer.import(archiveOf(iphoneWalk(uuid)))
+
+        assertEquals(listOf(0, 0, 0), listOf(summary.added, summary.replaced, summary.skipped))
+        assertEquals(before.copy(id = id, sealNumbers = IPHONE_NUMBERS), db.walkDao().getByUuid(uuid))
+    }
+
+    @Test
+    fun `importing an iPhone's file again keeps the seal numbers a walk already has`() = runBlocking {
+        val uuid = UUID.randomUUID().toString()
+        val own = SealNumbers(distance = 1.0, active = 2.0, meditate = 0.0, talk = 0.0)
+        db.walkDao().insert(Walk(uuid = uuid, startTimestamp = 1_000L, endTimestamp = 100_000L, sealNumbers = own))
+
+        importer.import(archiveOf(iphoneWalk(uuid)))
+
+        assertEquals(own, db.walkDao().getByUuid(uuid)!!.sealNumbers)
+    }
+
+    @Test
+    fun `importing an Android file again leaves a walk recorded here to its own rows`() = runBlocking {
+        val uuid = UUID.randomUUID().toString()
+        db.walkDao().insert(Walk(uuid = uuid, startTimestamp = 1_700_000_000_123L, endTimestamp = 1_700_000_900_457L))
+        val fromAndroid = goodWalk(uuid).copy(
+            startDate = Instant.ofEpochMilli(1_700_000_000_123L), endDate = Instant.ofEpochMilli(1_700_000_900_457L),
+        )
+
+        importer.import(archiveOf(fromAndroid))
+
+        assertNull(db.walkDao().getByUuid(uuid)!!.sealNumbers)
+    }
+
+    @Test
+    fun `a walk imported for the first time has its seal numbers`() = runBlocking {
+        val uuid = UUID.randomUUID().toString()
+
+        importer.import(archiveOf(iphoneWalk(uuid)))
+
+        assertEquals(IPHONE_NUMBERS, db.walkDao().getByUuid(uuid)!!.sealNumbers)
+    }
+
+    private fun archiveOf(walk: PilgrimWalk) =
+        buildArchive(tended = false, walks = mapOf("walk.json" to json.encodeToString(walk)))
+
+    /** An iPhone's times are finer than a millisecond. */
+    private fun iphoneWalk(uuid: String) = goodWalk(uuid, intention = "edited").let {
+        it.copy(
+            startDate = Instant.ofEpochSecond(1, 234_567_000),
+            endDate = Instant.ofEpochSecond(100, 765_432_000),
+            stats = it.stats.copy(
+                distance = IPHONE_NUMBERS.distance, activeDuration = IPHONE_NUMBERS.active,
+                meditateDuration = IPHONE_NUMBERS.meditate, talkDuration = IPHONE_NUMBERS.talk,
+            ),
+        )
     }
 
     // Happy-path tended replace: a SUCCESSFUL tended re-import replaces the
@@ -1075,3 +1136,6 @@ class PilgrimPackageImporterTest {
         return uri
     }
 }
+
+private val IPHONE_NUMBERS =
+    SealNumbers(distance = 5_432.123456789, active = 98.7654321, meditate = 12.3456789, talk = 7.0000001)
