@@ -107,7 +107,7 @@ Both: finish a walk → reveal → summary. For map rows use a walk with a route
 | summary.loaded | open a finished walk | WalkSummaryView.swift | all stats laid out | L/D/C | ☐ |
 | summary.map | walk w/ route + pins | WalkSummaryView+Map.swift | annotations: start/end/med/voice/photo/waypoint/whisper/cairn (Mapbox≠MapKit — judge *structure*, not pixels) | L/D/C | ☐ |
 | summary.map.no-token | (Android no-token build) | WalkSummaryView+Map.swift | "Map unavailable" fallback — intentional stub | L/D/C | ☐ |
-| summary.lightreading | finished walk | Views/WalkLightReadingCard.swift | koan/moon/celestial card | L/D/C | ☐ |
+| summary.lightreading | finished walk | Views/WalkLightReadingCard.swift | one sentence about the walk's sky, after a share | L/D/C | ☐ |
 | summary.timeline | walk w/ activities | ActivityTimelineBar.swift | timeline bar + tap-to-zoom | L/D/C | ☐ |
 | summary.activitylist | walk w/ activities | ActivityListView.swift | activity list | L/D/C | ☐ |
 | summary.insights | walk w/ activities | ActivityInsightsView.swift | insights | L/D/C | ☐ |

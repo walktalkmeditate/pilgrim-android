@@ -54,6 +54,7 @@ import org.walktalkmeditate.pilgrim.data.collective.routes.CollectiveRouteCatalo
 import org.walktalkmeditate.pilgrim.data.collective.routes.bootstrapRouteCatalogService
 import org.walktalkmeditate.pilgrim.data.collective.routes.inMemoryContributionLedger
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
+import org.walktalkmeditate.pilgrim.core.celestial.LightReading
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
@@ -728,15 +729,14 @@ class WalkSummaryViewModelTest {
 
     @Test
     fun `Loaded state carries a LightReading computed from first location`() = runTest(dispatcher) {
-        // Stage 6-B: the VM wraps LightReading.from in runCatching, so a
-        // regression that breaks the factory would silently set
-        // lightReading = null. Assert non-null on a walk with a real
-        // GPS sample — sun should also populate since we have lat/lon.
-        val walk = repository.startWalk(startTimestamp = 5_000_000L)
+        // A failure to make the reading is swallowed, so only this test
+        // would see it. Daylight can only be told of a
+        // walk whose place is known.
+        val walk = repository.startWalk(startTimestamp = 50_000_000L)
         repository.recordLocation(
-            RouteDataSample(walkId = walk.id, timestamp = 5_100_000L, latitude = 48.8566, longitude = 2.3522),
+            RouteDataSample(walkId = walk.id, timestamp = 50_100_000L, latitude = 48.8566, longitude = 2.3522),
         )
-        repository.finishWalk(walk, endTimestamp = 5_600_000L)
+        repository.finishWalk(walk, endTimestamp = 50_600_000L)
 
         val vm = newViewModel(walkId = walk.id)
 
@@ -746,10 +746,7 @@ class WalkSummaryViewModelTest {
             val loaded = item as WalkSummaryUiState.Loaded
             val reading = loaded.summary.lightReading
             assertNotNull("LightReading should be computed for a walk with GPS samples", reading)
-            assertNotNull("moon should be populated", reading!!.moon)
-            assertNotNull("sun should be populated when location is present", reading.sun)
-            assertNotNull("planetaryHour should be populated", reading.planetaryHour)
-            assertTrue("koan text should be non-blank", reading.koan.text.isNotBlank())
+            assertEquals(LightReading.Tier.Daylight, reading?.tier)
             cancelAndIgnoreRemainingEvents()
         }
     }

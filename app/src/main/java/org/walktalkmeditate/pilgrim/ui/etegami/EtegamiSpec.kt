@@ -4,7 +4,7 @@ package org.walktalkmeditate.pilgrim.ui.etegami
 import androidx.compose.runtime.Immutable
 import java.time.Instant
 import java.time.ZoneId
-import org.walktalkmeditate.pilgrim.core.celestial.LightReading
+import org.walktalkmeditate.pilgrim.core.celestial.MoonCalc
 import org.walktalkmeditate.pilgrim.core.celestial.MoonPhase
 import org.walktalkmeditate.pilgrim.data.entity.ActivityInterval
 import org.walktalkmeditate.pilgrim.data.entity.AltitudeSample
@@ -76,7 +76,6 @@ internal fun composeEtegamiSpec(
     walk: Walk,
     routePoints: List<LocationPoint>,
     sealSpec: SealSpec,
-    lightReading: LightReading?,
     distanceMeters: Double,
     durationMillis: Long,
     altitudeSamples: List<AltitudeSample>,
@@ -101,7 +100,7 @@ internal fun composeEtegamiSpec(
         hourOfDay = hourOfDay,
         routePoints = routePoints,
         sealSpec = sealSpec,
-        moonPhase = lightReading?.moon,
+        moonPhase = MoonCalc.moonPhase(Instant.ofEpochMilli(walk.startTimestamp)),
         distanceMeters = distanceMeters,
         durationMillis = durationMillis,
         elevationGainMeters = elevationGain(altitudeSamples),
