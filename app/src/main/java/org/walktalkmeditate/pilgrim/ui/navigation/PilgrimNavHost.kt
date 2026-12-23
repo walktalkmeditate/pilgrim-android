@@ -21,7 +21,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import kotlinx.coroutines.launch
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -76,7 +75,7 @@ import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.walk.ActiveWalkScreen
 import org.walktalkmeditate.pilgrim.ui.walk.WalkSummaryScreen
 import org.walktalkmeditate.pilgrim.ui.walk.WalkSummaryViewModel
-import org.walktalkmeditate.pilgrim.ui.walk.summary.RemembersThroughPage
+import org.walktalkmeditate.pilgrim.ui.walk.summary.SummarySheet
 
 /**
  * App-wide HazeState for backdrop blur on the floating pill bar AND
@@ -594,7 +593,6 @@ fun PilgrimNavHost(
                 skipPartiallyExpanded = true,
             )
             val sheetScope = rememberCoroutineScope()
-            val pageRegistry = LocalSaveableStateRegistry.current
             // Done-tap previously popped the back stack while the sheet
             // was still fully expanded — Material3 then tore the sheet
             // down abruptly, a visible "tap … nothing … jump" delay.
@@ -611,48 +609,36 @@ fun PilgrimNavHost(
                 }
             }
             @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-            androidx.compose.material3.ModalBottomSheet(
-                onDismissRequest = onDone,
-                sheetState = sheetState,
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(
-                    topStart = 20.dp,
-                    topEnd = 20.dp,
-                ),
-                dragHandle = null,
-                containerColor = org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors.parchmentSecondary,
-                contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0) },
-            ) {
-                RemembersThroughPage(pageRegistry) {
-                    WalkSummaryScreen(
-                        onDone = dismissAndDone,
-                        onShareJourney = {
-                            navController.navigate(Routes.walkShare(walkId)) {
-                                launchSingleTop = true
-                            }
-                        },
-                        onWalkAgain = if (hostOffersWalkAgain) {
-                            { result ->
-                                summaryWalkAgain(
-                                    result,
-                                    openOverview = { sourceWalkId ->
-                                        sheetScope.launch { sheetState.hide() }.invokeOnCompletion {
-                                            navController.openHonorOverviewFromSummary(sourceWalkId)
-                                        }
-                                    },
-                                    closeSummary = dismissAndDone,
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        isNew = entry.arguments?.getBoolean(Routes.WALK_SUMMARY_ARG_NEW) == true,
-                        onOpenEmaki = if (entry.arguments?.getBoolean(Routes.WALK_SUMMARY_ARG_FROM_EMAKI) == true) {
-                            null
-                        } else {
-                            { moon -> navController.navigate(Routes.emaki(moon, walkId)) { launchSingleTop = true } }
-                        },
-                    )
-                }
+            SummarySheet(onDismiss = onDone, sheetState = sheetState) {
+                WalkSummaryScreen(
+                    onDone = dismissAndDone,
+                    onShareJourney = {
+                        navController.navigate(Routes.walkShare(walkId)) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onWalkAgain = if (hostOffersWalkAgain) {
+                        { result ->
+                            summaryWalkAgain(
+                                result,
+                                openOverview = { sourceWalkId ->
+                                    sheetScope.launch { sheetState.hide() }.invokeOnCompletion {
+                                        navController.openHonorOverviewFromSummary(sourceWalkId)
+                                    }
+                                },
+                                closeSummary = dismissAndDone,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    isNew = entry.arguments?.getBoolean(Routes.WALK_SUMMARY_ARG_NEW) == true,
+                    onOpenEmaki = if (entry.arguments?.getBoolean(Routes.WALK_SUMMARY_ARG_FROM_EMAKI) == true) {
+                        null
+                    } else {
+                        { moon -> navController.navigate(Routes.emaki(moon, walkId)) { launchSingleTop = true } }
+                    },
+                )
             }
         }
         composable(

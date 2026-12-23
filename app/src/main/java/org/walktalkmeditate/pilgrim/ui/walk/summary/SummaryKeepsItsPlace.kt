@@ -1,32 +1,52 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.ui.walk.summary
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
-import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
 
 /**
- * Lets a sheet remember through the page that opened it.
+ * The sheet a walk's summary stands in (iOS's own `.sheet`).
  *
- * A bottom sheet is its own window with its own saved state, and that is
- * dropped when another screen takes the page's place, so a walk's summary
- * would come back from the scroll of moons at its top and opening afresh.
- * On iOS the scroll is a sheet over the summary, which never leaves. Read
- * [pageRegistry] (`LocalSaveableStateRegistry.current`) outside the sheet.
+ * A bottom sheet is its own window, and what it remembers is dropped when
+ * another screen takes the page's place: the summary would come back from the
+ * scroll of moons at its top and opening afresh. On iOS the scroll is a sheet
+ * over the summary, which never leaves. So the page remembers for it, through
+ * a holder that also keeps it when the phone is turned, which takes the sheet
+ * down before the page saves.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RemembersThroughPage(
-    pageRegistry: SaveableStateRegistry?,
+internal fun SummarySheet(
+    onDismiss: () -> Unit,
+    sheetState: SheetState,
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalSaveableStateRegistry provides pageRegistry, content = content)
+    val memory = rememberSaveableStateHolder()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        dragHandle = null,
+        containerColor = pilgrimColors.parchmentSecondary,
+        contentWindowInsets = { WindowInsets(0) },
+    ) {
+        memory.SaveableStateProvider(SHEET, content)
+    }
 }
+
+private const val SHEET = "sheet"
 
 /**
  * Where a summary is in its opening (iOS `startRevealSequence`,

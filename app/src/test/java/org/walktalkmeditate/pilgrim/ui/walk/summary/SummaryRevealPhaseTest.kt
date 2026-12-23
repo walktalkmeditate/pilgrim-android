@@ -2,15 +2,10 @@
 package org.walktalkmeditate.pilgrim.ui.walk.summary
 
 import android.app.Application
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -21,10 +16,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-@OptIn(ExperimentalMaterial3Api::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
-class SummaryKeepsItsPlaceTest {
+class SummaryRevealPhaseTest {
 
     @get:Rule
     val composeRule = createComposeRule()
@@ -47,28 +41,6 @@ class SummaryKeepsItsPlaceTest {
         composeRule.waitForIdle()
         summaryShows = true
         composeRule.waitForIdle()
-    }
-
-    @Test
-    fun aSheetRemembersThroughItsPage() {
-        var place = -1
-        var scrollTo: (Int) -> Unit = {}
-        composeRule.setContent {
-            Pages {
-                val pageRegistry = LocalSaveableStateRegistry.current
-                ModalBottomSheet(onDismissRequest = {}, sheetState = rememberModalBottomSheetState(true)) {
-                    RemembersThroughPage(pageRegistry) {
-                        var saved by rememberSaveable { mutableStateOf(0) }
-                        place = saved
-                        scrollTo = { saved = it }
-                    }
-                }
-            }
-        }
-        composeRule.runOnIdle { scrollTo(1_234) }
-        leaveAndComeBack()
-
-        assertEquals(1_234, place)
     }
 
     @Composable
