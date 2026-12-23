@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.ui.goshuin
 
-import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -28,11 +27,8 @@ import org.walktalkmeditate.pilgrim.data.units.UnitsPreferencesRepository
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.walkDistanceMeters
 import org.walktalkmeditate.pilgrim.honor.HonorWalkRecords
-import org.walktalkmeditate.pilgrim.ui.design.seals.SealWatermark
-import org.walktalkmeditate.pilgrim.ui.design.seals.sealWatermark
-import org.walktalkmeditate.pilgrim.ui.design.seals.toSealSpec
-import org.walktalkmeditate.pilgrim.ui.theme.seasonal.Hemisphere
-import org.walktalkmeditate.pilgrim.ui.walk.WalkFormat
+import org.walktalkmeditate.pilgrim.ui.design.seals.SealSpec
+import org.walktalkmeditate.pilgrim.ui.design.seals.sealSpec
 
 /**
  * Backing VM for the goshuin collection grid. Observes all walks,
@@ -79,8 +75,9 @@ class GoshuinViewModel internal constructor(
     val uiState: StateFlow<GoshuinUiState> = combine(
         repository.observeAllWalks(),
         honorWalkRecords.wayDeletions,
-    ) { walks, _ -> walks }
-        .map { walks ->
+        unitsPreferences.distanceUnits,
+    ) { walks, _, units -> walks to units }
+        .map { (walks, units) ->
             // iOS parity v1.6.0: archived walks are filtered from
             // `selectSeals` candidates so they don't receive individual
             // seals in the Goshuin share renderer. computeStats
@@ -102,19 +99,19 @@ class GoshuinViewModel internal constructor(
                 val honorWalkIds = if (releaseFlags.honor) repository.honorWalkIds() else emptySet()
                 val honoredWays = honorWalkRecords.honoredWays(finished.filter { it.id in honorWalkIds })
                 // Load each finished walk's GPS samples once, derive its
-                // distance, first-coordinate latitude, and fitted watermark,
+                // distance, first-coordinate latitude, and seal,
                 // and drop the sample list (don't retain every walk's samples
                 // in memory at once). iOS keys the seal color, milestone
                 // season, and share off `routeData.first`, not the device
                 // hemisphere.
                 val distances = HashMap<Long, Double>(finished.size)
                 val firstLats = HashMap<Long, Double>(finished.size)
-                val watermarks = HashMap<Long, SealWatermark?>(finished.size)
+                val sealSpecs = HashMap<Long, SealSpec>(finished.size)
                 finished.forEach { walk ->
                     val samples = samplesFor(walk.id)
                     distances[walk.id] = walkDistanceMeters(samples)
                     firstLats[walk.id] = samples.firstOrNull()?.latitude ?: 0.0
-                    watermarks[walk.id] = sealWatermark(samples, honoredWays[walk.id])
+                    sealSpecs[walk.id] = repository.sealSpec(walk, samples, honoredWays[walk.id], units)
                 }
                 // One waypoint pass for the whole book (iOS GoshuinView
                 // computes arrivalCounts once at construction; seal
@@ -144,7 +141,7 @@ class GoshuinViewModel internal constructor(
                         walk = walk,
                         distance = distances.getValue(walk.id),
                         firstRouteLatitude = firstLats.getValue(walk.id),
-                        watermark = watermarks[walk.id],
+                        sealSpec = sealSpecs.getValue(walk.id),
                         milestone = GoshuinMilestones.detect(
                             walkIndex = index,
                             walk = milestoneInputs[index],
@@ -187,38 +184,16 @@ class GoshuinViewModel internal constructor(
             )
         }
 
-    /**
-     * Stage 10-C: passthrough of the units preference.
-     *
-     * NOTE: only the surrounding card text on the goshuin grid responds
-     * to this — the seal artwork itself bakes [WalkFormat.distanceLabel]
-     * at metric below, intentionally. The seal is treated as a permanent
-     * artifact of the walk locked to the unit at generation time;
-     * re-rendering the cached seal on toggle is a separate stage of
-     * work (TODO stage 10-Z). Same call-site policy as
-     * [org.walktalkmeditate.pilgrim.ui.walk.WalkSummaryViewModel.buildState].
-     */
+    /** The setting the card's text and the seals themselves are written in. */
     val distanceUnits: StateFlow<UnitSystem> = unitsPreferences.distanceUnits
 
     private fun mapToSeal(
         walk: Walk,
         distance: Double,
         firstRouteLatitude: Double,
-        watermark: SealWatermark?,
+        sealSpec: SealSpec,
         milestone: GoshuinMilestone?,
     ): GoshuinSeal {
-        // Seal artwork stays metric (TODO stage 10-Z; see [distanceUnits]).
-        val distanceLabel = WalkFormat.distanceLabel(distance, UnitSystem.Metric)
-        val sealSpec = walk.toSealSpec(
-            distanceMeters = distance,
-            ink = Color.Transparent,
-            displayDistance = distanceLabel.value,
-            unitLabel = distanceLabel.unit,
-            // Walk-location hemisphere from the first route coordinate (iOS
-            // SealColorPalette uses `routePoints.first`), not the device.
-            southernHemisphere = Hemisphere.fromLatitude(firstRouteLatitude) == Hemisphere.Southern,
-            watermark = watermark,
-        )
         val walkDate = Instant.ofEpochMilli(walk.startTimestamp)
             .atZone(ZoneId.systemDefault())
             .toLocalDate()

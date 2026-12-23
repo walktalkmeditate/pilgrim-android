@@ -164,7 +164,7 @@ class SealWatermarkTest {
         )
         val marked = spec.copy(watermark = SealWatermark.of(listOf(p(0.0, 0.0), p(0.0, 0.01)), null))
         assertNotNull(marked.watermark)
-        assertEquals(fnv1aHash(spec), fnv1aHash(marked))
+        assertEquals(spec.hash, marked.hash)
         assertEquals(sealGeometry(spec).rotationDeg, sealGeometry(marked).rotationDeg, 0f)
     }
 }

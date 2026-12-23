@@ -86,8 +86,7 @@ import org.walktalkmeditate.pilgrim.honor.HonorWalkRecords
 import org.walktalkmeditate.pilgrim.walk.honor.HonorMediaFiles
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.ui.design.seals.SealSpec
-import org.walktalkmeditate.pilgrim.ui.design.seals.sealWatermark
-import org.walktalkmeditate.pilgrim.ui.design.seals.toSealSpec
+import org.walktalkmeditate.pilgrim.ui.design.seals.sealSpec
 import org.walktalkmeditate.pilgrim.ui.etegami.EtegamiBitmapRenderer
 import org.walktalkmeditate.pilgrim.ui.etegami.EtegamiSpec
 import org.walktalkmeditate.pilgrim.data.seal.SealRevealStore
@@ -336,9 +335,8 @@ class WalkSummaryViewModel @Inject constructor(
     /**
      * Stage 10-C: passthrough of the units preference. The summary
      * stats card and stats sheet read this to format distance / pace
-     * in the user's chosen unit system. The seal artwork itself
-     * (built once into [WalkSummary.sealSpec]) currently bakes the
-     * metric label at generation time — see TODO in [buildState].
+     * in the user's chosen unit system. The seal ([WalkSummary.sealSpec])
+     * is written in the unit of the moment the summary loads.
      */
     val distanceUnits: StateFlow<UnitSystem> = unitsPreferences.distanceUnits
 
@@ -1915,13 +1913,6 @@ class WalkSummaryViewModel @Inject constructor(
             null
         }
 
-        // TODO(stage 10-Z): Goshuin seal artwork stays metric for now —
-        // the seal is treated as a permanent record of the walk; re-
-        // rendering on a unit-toggle is a separate concern (cached
-        // bitmaps, share-sheet asset reuse). The surrounding card text
-        // (e.g. WalkSummaryScreen's `walk_stat_distance` row) DOES flip
-        // with [distanceUnits].
-        val distanceLabel = WalkFormat.distanceLabel(distance, UnitSystem.Metric)
         val eventTypes = events.map { it.eventType }
         val isHonorWalk = HonorSummaryModel.isHonorWalk(eventTypes, releaseFlags.honor)
         val honorArrived = HonorSummaryModel.arrived(eventTypes)
@@ -1931,28 +1922,11 @@ class WalkSummaryViewModel @Inject constructor(
         // when the link does (owner decision 3). The same read gives the
         // Honor section its first frame.
         val honorRecord = if (isHonorWalk) honorWalkRecords.record(walkId, walk.uuid) else null
-        val (watermark, honorSummary) = withContext(Dispatchers.Default) {
-            sealWatermark(points, honorRecord?.way) to honorRecord?.let {
+        val (sealSpec, honorSummary) = withContext(Dispatchers.Default) {
+            repository.sealSpec(walk, points, honorRecord?.way, distanceUnits.value) to honorRecord?.let {
                 HonorSummaryModel.summaryState(it, honorArrived, honorMediaFiles::recordingFile)
             }
         }
-        val sealSpec = walk.toSealSpec(
-            // Reuse the haversine sum computed above — `toSealSpec`
-            // takes the distance directly so both the seal's center
-            // text and the summary stats share a single source of
-            // truth (future accuracy-filter changes apply uniformly).
-            distanceMeters = distance,
-            // Placeholder — resolved to the favicon-family palette ink in
-            // the @Composable layer (SealColorPalette).
-            ink = Color.Transparent,
-            displayDistance = distanceLabel.value,
-            unitLabel = distanceLabel.unit,
-            // Walk-location hemisphere from the first route coordinate (iOS
-            // SealColorPalette uses `routePoints.first`), not the device.
-            southernHemisphere =
-                Hemisphere.fromLatitude(points.firstOrNull()?.latitude ?: 0.0) == Hemisphere.Southern,
-            watermark = watermark,
-        )
 
         // Stage 4-D: detect milestone for THIS walk against the user's
         // entire finished-walk history. Reuses the cached `distance`
