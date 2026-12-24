@@ -1453,9 +1453,7 @@ class WalkShareViewModel @Inject constructor(
             talkDurationSeconds = talkSeconds,
             elevationAscentMeters = ascent,
             elevationDescentMeters = descent,
-            // Steps not yet tracked on Android (Phase 1/2 scope gap);
-            // always null for 8-A. Backend accepts null.
-            steps = null,
+            steps = walk.steps,
             pinnedPhotos = pinnedPhotos,
             // Phase 19: the payload's `pauses`. WalkMetricsMath.PauseSpan
             // is field-identical to the share layer's own (startMs +

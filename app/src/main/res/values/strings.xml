@@ -57,6 +57,8 @@
     <string name="permission_notification_title">A quiet notification</string>
     <string name="permission_notification_rationale">Android needs to see an ongoing notification to keep the walk recording reliably when the screen is off. It shows your time and distance.</string>
 
+    <string name="permission_notification_needs_settings">Notifications are blocked. Open settings and allow them for Pilgrim to continue.</string>
+
     <string name="permission_activity_title">To count your steps</string>
     <string name="permission_activity_rationale">Measure steps as you move</string>
 
