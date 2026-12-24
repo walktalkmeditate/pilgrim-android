@@ -2013,7 +2013,7 @@ class WalkViewModel @Inject constructor(
                 // proximity banner on their own placement.
                 proximityService.suppressTarget(
                     org.walktalkmeditate.pilgrim.data.proximity
-                        .ProximityTarget.whisperId(whisper.id),
+                        .ProximityTarget.whisperId(placeResult.id),
                 )
                 // iOS parity `ActiveWalkView.swift:826-833` — append the
                 // just-placed whisper to the geo cache so its map marker
