@@ -24,8 +24,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * `pilgrim_prefs` is shared by the UI and `:tracker` processes. One JVM can't hold two processes, so
- * this pins the file: the settings an earlier version saved are still there.
+ * `pilgrim_prefs` and `geo_cache` are shared by the UI and `:tracker` processes. One JVM can't hold
+ * two processes, so this pins the files: what an earlier version saved is still there.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -66,6 +66,20 @@ class DataStoreModuleTest {
 
         assertEquals("rain", read[soundscape])
         assertEquals(false, read[sounds])
+    }
+
+    @Test
+    fun `stones queued by an earlier version are kept`() = runBlocking {
+        val pending = stringPreferencesKey("pendingPlacements")
+        withStore({ scope ->
+            PreferenceDataStoreFactory.create(scope = scope) { context.preferencesDataStoreFile("geo_cache") }
+        }) { store -> store.edit { it[pending] = "[]" } }
+
+        val read = withStore({
+            DataStoreModule.multiProcessPreferences(context, it, DataStoreModule.GEO_CACHE_NAME)
+        }) { it.data.first() }
+
+        assertEquals("[]", read[pending])
     }
 
     @Test

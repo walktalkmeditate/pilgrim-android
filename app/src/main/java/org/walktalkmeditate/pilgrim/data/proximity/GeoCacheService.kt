@@ -7,9 +7,11 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
+import java.nio.channels.OverlappingFileLockException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
@@ -18,6 +20,7 @@ import kotlin.math.cos
 import kotlin.math.sqrt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +44,7 @@ import okhttp3.Response
 import org.walktalkmeditate.pilgrim.data.cairn.CachedCairn
 import org.walktalkmeditate.pilgrim.data.share.DeviceTokenSource
 import org.walktalkmeditate.pilgrim.data.whisper.CachedWhisper
+import org.walktalkmeditate.pilgrim.di.GeoCacheDataStore
 import org.walktalkmeditate.pilgrim.domain.Clock
 
 /**
@@ -62,12 +66,14 @@ import org.walktalkmeditate.pilgrim.domain.Clock
 @Singleton
 open class GeoCacheService @Inject constructor(
     @ApplicationContext private val context: Context,
+    @GeoCacheDataStore private val store: DataStore<Preferences>,
     private val httpClient: OkHttpClient,
     private val deviceTokenStore: DeviceTokenSource,
     private val json: Json,
     private val clock: Clock,
 ) {
     private val mutex = Mutex()
+    private val replayMutex = Mutex()
 
     private val _whispers = MutableStateFlow<List<CachedWhisper>>(emptyList())
     open val whispers: StateFlow<List<CachedWhisper>> = _whispers.asStateFlow()
@@ -128,7 +134,7 @@ open class GeoCacheService @Inject constructor(
         // subsequent calls short-circuit.
         if (hydrated) return
         runCatching {
-            val prefs = context.geoCacheStore.data.first()
+            val prefs = store.data.first()
             prefs[KEY_WHISPERS]?.let { raw ->
                 _whispers.value = json.decodeFromString(
                     ListSerializer(CachedWhisper.serializer()),
@@ -224,7 +230,7 @@ open class GeoCacheService @Inject constructor(
                 )
                 _whispers.value = decoded
                 response.header("ETag")?.let { whispersEtag = it }
-                context.geoCacheStore.edit { prefs -> prefs[KEY_WHISPERS] = bodyStr }
+                store.edit { prefs -> prefs[KEY_WHISPERS] = bodyStr }
                 true
             }
         } catch (e: CancellationException) {
@@ -258,7 +264,7 @@ open class GeoCacheService @Inject constructor(
                 )
                 _cairns.value = decoded
                 response.header("ETag")?.let { cairnsEtag = it }
-                context.geoCacheStore.edit { prefs -> prefs[KEY_CAIRNS] = bodyStr }
+                store.edit { prefs -> prefs[KEY_CAIRNS] = bodyStr }
                 true
             }
         } catch (e: CancellationException) {
@@ -278,16 +284,8 @@ open class GeoCacheService @Inject constructor(
      * append the new placement. Persisted JSON array.
      */
     open suspend fun enqueuePending(placement: PendingPlacement) {
-        val now = clock.now()
-        context.geoCacheStore.edit { prefs ->
-            val current = readPending(prefs[KEY_PENDING])
-            val pruned = current.filter { now - it.timestampMs < PendingPlacement.TTL_MS }
-            if (pruned.size >= PendingPlacement.MAX_QUEUE) return@edit
-            val updated = pruned + placement
-            prefs[KEY_PENDING] = json.encodeToString(
-                ListSerializer(PendingPlacement.serializer()),
-                updated,
-            )
+        updatePending { fresh ->
+            if (fresh.size >= PendingPlacement.MAX_QUEUE) fresh else fresh + placement
         }
     }
 
@@ -298,32 +296,57 @@ open class GeoCacheService @Inject constructor(
      * client-side — a POST that succeeded but lost its response will
      * replay and create a duplicate. iOS accepts this and so does
      * Android (per parity).
+     *
+     * Unlike iOS, two processes replay this queue, and the walker can
+     * add to it meanwhile. So each placement leaves the stored queue as
+     * soon as it is posted, instead of the queue being written back at
+     * the end from a copy read before the first POST.
      */
-    suspend fun syncPendingPlacements() {
+    suspend fun syncPendingPlacements() = unlessReplaying {
+        for (placement in updatePending { it }) {
+            if (!replayPlacement(placement)) continue
+            withContext(NonCancellable) { updatePending { it - placement } }
+        }
+    }
+
+    /** Applies [change] to the placements young enough to send, stores the result and returns it. */
+    private suspend fun updatePending(
+        change: (List<PendingPlacement>) -> List<PendingPlacement>,
+    ): List<PendingPlacement> {
         val now = clock.now()
-        val surviving: List<PendingPlacement>
-        context.geoCacheStore.data.first().let { prefs ->
-            val current = readPending(prefs[KEY_PENDING])
-            surviving = current.filter { now - it.timestampMs < PendingPlacement.TTL_MS }
-        }
-        if (surviving.isEmpty()) {
-            // Write back the pruned-empty state so stale entries don't
-            // linger across process restarts.
-            context.geoCacheStore.edit { prefs -> prefs.remove(KEY_PENDING) }
-            return
-        }
-        val stillPending = mutableListOf<PendingPlacement>()
-        for (placement in surviving) {
-            val ok = withContext(Dispatchers.IO) { replayPlacement(placement) }
-            if (!ok) stillPending += placement
-        }
-        context.geoCacheStore.edit { prefs ->
-            if (stillPending.isEmpty()) prefs.remove(KEY_PENDING) else {
-                prefs[KEY_PENDING] = json.encodeToString(
-                    ListSerializer(PendingPlacement.serializer()),
-                    stillPending,
-                )
+        var updated = emptyList<PendingPlacement>()
+        store.edit { prefs ->
+            updated = change(readPending(prefs[KEY_PENDING]).filter { now - it.timestampMs < PendingPlacement.TTL_MS })
+            if (updated.isEmpty()) {
+                prefs.remove(KEY_PENDING)
+            } else {
+                prefs[KEY_PENDING] = json.encodeToString(ListSerializer(PendingPlacement.serializer()), updated)
             }
+        }
+        return updated
+    }
+
+    /**
+     * Runs [replay] unless this process or the other one is replaying the
+     * queue already. The system frees the file lock if its process dies.
+     */
+    private suspend fun unlessReplaying(replay: suspend () -> Unit) {
+        if (!replayMutex.tryLock()) return
+        try {
+            withContext(Dispatchers.IO) {
+                RandomAccessFile(File(context.filesDir, REPLAY_LOCK_FILE), "rw").use { file ->
+                    val lock = try {
+                        file.channel.tryLock()
+                    } catch (e: OverlappingFileLockException) {
+                        null
+                    }
+                    lock?.use { replay() }
+                }
+            }
+        } catch (e: IOException) {
+            Log.w(TAG, "placement replay stopped: ${e.message}")
+        } finally {
+            replayMutex.unlock()
         }
     }
 
@@ -416,13 +439,10 @@ open class GeoCacheService @Inject constructor(
         const val REFETCH_THRESHOLD_M = 10_000.0
         private const val METERS_PER_DEGREE_LAT = 111_000.0
         private const val TAG = "GeoCacheService"
+        private const val REPLAY_LOCK_FILE = "geo_cache_replay.lock"
         private val KEY_WHISPERS = stringPreferencesKey("geoCachedWhispers")
         private val KEY_CAIRNS = stringPreferencesKey("geoCachedCairns")
         private val KEY_PENDING = stringPreferencesKey("pendingPlacements")
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }
-
-private val Context.geoCacheStore: DataStore<Preferences> by preferencesDataStore(
-    name = "geo_cache",
-)

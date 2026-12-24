@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
+import org.walktalkmeditate.pilgrim.data.FakePreferencesDataStore
 import org.walktalkmeditate.pilgrim.data.cairn.CachedCairn
 import org.walktalkmeditate.pilgrim.data.share.DeviceTokenSource
 import org.walktalkmeditate.pilgrim.data.whisper.CachedWhisper
@@ -23,6 +24,7 @@ open class FakeGeoCacheService(
     clock: Clock = Clock { 0L },
 ) : GeoCacheService(
     context = context,
+    store = FakePreferencesDataStore(),
     httpClient = OkHttpClient(),
     deviceTokenStore = object : DeviceTokenSource {
         override suspend fun getToken(): String = "fake-token"

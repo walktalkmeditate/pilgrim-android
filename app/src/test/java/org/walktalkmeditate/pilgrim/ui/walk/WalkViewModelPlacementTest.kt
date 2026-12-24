@@ -31,6 +31,10 @@ import org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags
 import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.cairn.FakeCairnService
+import org.walktalkmeditate.pilgrim.data.proximity.FakeGeoCacheService
+import org.walktalkmeditate.pilgrim.data.proximity.FakeProximityDetectionService
+import org.walktalkmeditate.pilgrim.data.proximity.ProximityTarget
+import org.walktalkmeditate.pilgrim.data.whisper.CachedWhisper
 import org.walktalkmeditate.pilgrim.data.whisper.FakeWhisperManifestService
 import org.walktalkmeditate.pilgrim.data.whisper.FakeWhisperService
 import org.walktalkmeditate.pilgrim.data.whisper.WhisperCategory
@@ -61,6 +65,8 @@ class WalkViewModelPlacementTest {
     private lateinit var fakeWhisperService: FakeWhisperService
     private lateinit var fakeCairnService: FakeCairnService
     private lateinit var viewModel: WalkViewModel
+    private lateinit var geoCacheService: PlacedWhisperGeoCacheService
+    private val proximityService = FakeProximityDetectionService()
     private val dispatcher = UnconfinedTestDispatcher()
 
     @Before
@@ -90,6 +96,7 @@ class WalkViewModelPlacementTest {
         voiceRecorder = VoiceRecorder(context, fakeAudioCapture, audioFocus, clock)
         fakeWhisperService = FakeWhisperService()
         fakeCairnService = FakeCairnService()
+        geoCacheService = PlacedWhisperGeoCacheService()
         viewModel = WalkViewModel(
             context, controller, repository, clock, voiceRecorder, FakeLocationSource(),
             org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
@@ -100,8 +107,8 @@ class WalkViewModelPlacementTest {
             whisperService = fakeWhisperService,
             cairnService = fakeCairnService,
             whisperManifestService = FakeWhisperManifestService(),
-            geoCacheService = org.walktalkmeditate.pilgrim.data.proximity.FakeGeoCacheService(),
-            proximityService = org.walktalkmeditate.pilgrim.data.proximity.FakeProximityDetectionService(),
+            geoCacheService = geoCacheService,
+            proximityService = proximityService,
             whisperPlayer = org.walktalkmeditate.pilgrim.data.whisper.FakeWhisperPlayer(),
             stonePlayer = org.walktalkmeditate.pilgrim.data.cairn.FakeStonePlayer(),
             intentionHistory = org.walktalkmeditate.pilgrim.data.intention.FakeIntentionHistoryRepository(),
@@ -137,6 +144,19 @@ class WalkViewModelPlacementTest {
         }
         assertEquals(1, viewModel.whispersPlacedThisWalk.value)
         assertEquals(1, fakeWhisperService.placeCalls)
+    }
+
+    @Test
+    fun `the whisper just left is not announced as one nearby`() = runTest(dispatcher) {
+        controller.startWalk(intention = null)
+        controller.recordLocation(
+            LocationPoint(timestamp = 1_100L, latitude = 47.6, longitude = -122.3),
+        )
+
+        viewModel.placeWhisper(WhisperCategory.Presence)
+
+        val placed = geoCacheService.placed.single()
+        assertEquals(listOf(ProximityTarget.whisperId(placed.id)), proximityService.suppressedTargets)
     }
 
     @Test
@@ -241,6 +261,14 @@ class WalkViewModelPlacementTest {
             assertEquals(false, awaitItem())
             cancelAndIgnoreRemainingEvents()
         }
+    }
+}
+
+private class PlacedWhisperGeoCacheService : FakeGeoCacheService() {
+    val placed = mutableListOf<CachedWhisper>()
+
+    override fun addPlacedWhisper(whisper: CachedWhisper) {
+        placed += whisper
     }
 }
 
