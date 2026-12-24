@@ -185,6 +185,15 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
+      # Read only: unit-tests saves this cache, and explains why it exists.
+      - name: Restore Robolectric's Android jars
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-
+
       - name: Release unit tests compile, and release contents check
         run: ./gradlew compileReleaseUnitTestKotlin testReleaseUnitTest --tests 'org.walktalkmeditate.pilgrim.core.flags.*'
 
