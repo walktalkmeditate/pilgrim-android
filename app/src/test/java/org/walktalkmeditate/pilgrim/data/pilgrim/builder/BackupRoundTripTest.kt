@@ -178,6 +178,20 @@ class BackupRoundTripTest {
         assertEquals(emptyList<Any>(), phone.db.routeDataSampleDao().getForWalk(walk.id))
     }
 
+    // ---- Whole walks ----
+
+    @Test
+    fun `a walk's steps go from phone to phone`() = runBlocking {
+        val first = Phone()
+        val walkId = first.walk(LOCAL)
+        first.db.walkDao().update(first.db.walkDao().getById(walkId)!!.copy(steps = 812))
+        val second = Phone()
+
+        second.import(first.export())
+
+        assertEquals(812, second.db.walkDao().getByUuid(LOCAL)!!.steps)
+    }
+
     // ---- What only this phone holds, when an edited file replaces a walk ----
 
     @Test

@@ -136,7 +136,7 @@ object PilgrimPackageConverter {
             endDate = endInstant,
             stats = PilgrimStats(
                 distance = numbers.distance,
-                steps = null,
+                steps = walk.steps,
                 activeDuration = numbers.active,
                 pauseDuration = pauseDurationSec,
                 ascent = ascent,
@@ -322,12 +322,11 @@ object PilgrimPackageConverter {
 
     /**
      * The numbers [pilgrim]'s seal was drawn from, as its file carries them.
-     * Null leaves the seal to the rows: for a walk not yet over, for numbers
-     * no walk can have, and for a file from before Android 2.2.0, which wrote
-     * a talking time of 0 whatever was recorded.
+     * Null leaves the seal to the rows: for numbers no walk can have, and for
+     * a file from before Android 2.2.0, which wrote a talking time of 0
+     * whatever was recorded.
      */
     fun sealNumbers(pilgrim: PilgrimWalk): SealNumbers? {
-        if (!pilgrim.finishedRecording) return null
         val stats = pilgrim.stats
         if (stats.talkDuration == 0.0 && pilgrim.voiceRecordings.isNotEmpty()) return null
         return SealNumbers(
@@ -365,13 +364,18 @@ object PilgrimPackageConverter {
      * events, clamped, in whole seconds.
      *
      * Weather (4 cols since Stage 12) rides through unchanged.
+     *
+     * The walk is over whatever `finishedRecording` says: iOS writes false
+     * for a walk it recovered after a crash, and a row with no end is the
+     * walk being recorded now.
      */
     fun convertToImport(pilgrim: PilgrimWalk): PendingImport {
         val walk = Walk(
             id = 0L,
             uuid = pilgrim.id,
             startTimestamp = pilgrim.startDate.toEpochMilli(),
-            endTimestamp = if (pilgrim.finishedRecording) pilgrim.endDate.toEpochMilli() else null,
+            endTimestamp = pilgrim.endDate.toEpochMilli(),
+            steps = pilgrim.stats.steps,
             intention = pilgrim.intention,
             favicon = pilgrim.favicon,
             // iOS v1.6.0 — round-trip reflection.text → walk.notes so

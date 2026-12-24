@@ -4,6 +4,7 @@ package org.walktalkmeditate.pilgrim.data.pilgrim.builder
 import java.time.Instant
 import java.util.UUID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -217,9 +218,8 @@ class PilgrimPackageConverterTest {
     }
 
     @Test
-    fun `a walk not yet over, or one with a number no walk can have, stores no seal numbers`() {
+    fun `a walk with a number no walk can have stores no seal numbers`() {
         val walk = synthesizePilgrimWalk()
-        assertNull(PilgrimPackageConverter.convertToImport(walk.copy(finishedRecording = false)).walk.sealNumbers)
         for (wrong in listOf(-1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
             val broken = walk.copy(stats = walk.stats.copy(distance = wrong))
             assertNull("$wrong", PilgrimPackageConverter.convertToImport(broken).walk.sealNumbers)
@@ -400,19 +400,15 @@ class PilgrimPackageConverterTest {
         assertEquals("", pending.voiceRecordings[0].fileRelativePath)
     }
 
+    // iOS saves a walk recovered after a crash with finishedRecording false. A walk with no end is the live one here.
     @Test
-    fun `convertToImport respects finishedRecording false`() {
-        val pilgrimWalk = synthesizePilgrimWalk(uuid = UUID.randomUUID().toString())
-            .copy(finishedRecording = false)
-        val pending = PilgrimPackageConverter.convertToImport(pilgrimWalk)
-        assertNull(pending.walk.endTimestamp)
-    }
-
-    @Test
-    fun `convertToImport sets endTimestamp when finishedRecording true`() {
-        val pilgrimWalk = synthesizePilgrimWalk(uuid = UUID.randomUUID().toString())
-        val pending = PilgrimPackageConverter.convertToImport(pilgrimWalk)
-        assertEquals(pilgrimWalk.endDate.toEpochMilli(), pending.walk.endTimestamp)
+    fun `an imported walk is over, finished on the iPhone or not`() {
+        for (finished in listOf(true, false)) {
+            val pilgrimWalk = synthesizePilgrimWalk(uuid = UUID.randomUUID().toString()).copy(finishedRecording = finished)
+            val walk = PilgrimPackageConverter.convertToImport(pilgrimWalk).walk
+            assertEquals(pilgrimWalk.endDate.toEpochMilli(), walk.endTimestamp)
+            assertNotNull(walk.sealNumbers)
+        }
     }
 
     @Test
