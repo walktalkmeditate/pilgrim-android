@@ -113,6 +113,23 @@ internal fun circleLongPressAction(): SoundscapeGestureAction =
     SoundscapeGestureAction.OpenRhythmSheet
 
 /**
+ * After Done ([endedHere]) the screen stays for the closing ceremony. A
+ * meditation ended elsewhere (the notification's End or Finish) has none,
+ * so it closes at once. Idle alone is not an ending: a restored process
+ * reads Idle until Room answers.
+ */
+internal fun meditationScreenShouldClose(
+    state: WalkState,
+    hasSeenMeditating: Boolean,
+    endedHere: Boolean,
+    ceremonyComplete: Boolean,
+): Boolean = when {
+    !hasSeenMeditating || state is WalkState.Meditating -> false
+    endedHere -> ceremonyComplete
+    else -> state !is WalkState.Idle
+}
+
+/**
  * Stage 5-A: contemplative meditation surface. Entered from
  * `ActiveWalkScreen` when the walk state transitions to
  * [WalkState.Meditating]. Breathing circle + session timer + Done
@@ -202,17 +219,13 @@ fun MeditationScreen(
     // `mutableIntStateOf` used for `elapsedSeconds` above.
     var hasSeenMeditating by rememberSaveable { mutableStateOf(false) }
     // Ceremony-complete latch: dispatched once the 6.5s closing
-    // animation finishes. The state observer below gates `onEnded` on
-    // BOTH `hasSeenMeditating` AND `ceremonyComplete` so we dispatch
-    // `endMeditation` immediately on Done (stops voice guide + fires
-    // end bell) while the visual ceremony stays mounted until the
-    // outro finishes.
+    // animation finishes. Done dispatches `endMeditation` immediately
+    // (stops voice guide + fires end bell) while the visual ceremony
+    // stays mounted until the outro finishes.
     var ceremonyComplete by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(navWalkState::class, ceremonyComplete) {
-        when {
-            navWalkState is WalkState.Meditating -> hasSeenMeditating = true
-            hasSeenMeditating && ceremonyComplete -> currentOnEnded()
-        }
+        if (navWalkState is WalkState.Meditating) hasSeenMeditating = true
+        if (meditationScreenShouldClose(navWalkState, hasSeenMeditating, didEnd, ceremonyComplete)) currentOnEnded()
     }
 
     // FLAG_KEEP_SCREEN_ON for the duration of the composable.

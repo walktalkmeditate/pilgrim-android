@@ -89,7 +89,7 @@ Inbound app links (honor host only, manifest `autoVerify`): `https://honor.pilgr
 ## Long-session reliability
 
 The hardest part of this app is surviving a 45-90 minute walk with screen off, battery saver on, and the device in a backpack. Design the tracking pipeline with explicit teardown:
-- Foreground service returning `START_REDELIVER_INTENT` (after a kill every delivered start replays, and the service never calls `stopSelf(startId)`), with an ongoing notification that updates live stats.
+- Foreground service returning `START_REDELIVER_INTENT` (after a kill every delivered start replays, so a replayed walk command is never applied), with an ongoing notification that updates live stats.
 - Battery-optimization exemption request flow with clear "why" copy.
 - Structured concurrency scoped to the service's lifecycle.
 - Flush writes to Room on every significant sample, not only on walk finish.
