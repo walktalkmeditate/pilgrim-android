@@ -6,6 +6,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -120,7 +121,8 @@ class CollectiveRepository @Inject constructor(
 
     /**
      * Fire-and-forget on the repo's long-lived scope. Returns
-     * immediately. Iff opted-in, accumulates the snapshot into pending
+     * immediately; the job ends once the walk is posted or left
+     * pending. Iff opted-in, accumulates the snapshot into pending
      * and POSTs the running total. On Success, subtracts the merged
      * total back to (typically) zero and triggers a forceFetch so the
      * UI sees the increment without waiting for the 216s TTL.
@@ -135,7 +137,7 @@ class CollectiveRepository @Inject constructor(
      * that would silently lose contributions on transient network
      * failures.
      */
-    fun recordWalk(snapshot: CollectiveWalkSnapshot) {
+    fun recordWalk(snapshot: CollectiveWalkSnapshot): Job =
         scope.launch {
             // Suspend-read DataStore (vs `optIn.value`) so a process
             // cold-start race — Eagerly stateIn collector hasn't
@@ -241,7 +243,6 @@ class CollectiveRepository @Inject constructor(
             // concurrent callers are safe.
             if (postOk) forceFetch()
         }
-    }
 
     /**
      * iOS parity `CollectiveCounterService.recordWalk@9a418e4`: past
