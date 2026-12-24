@@ -241,24 +241,20 @@ internal fun shouldForceDismissInWalkSheets(
     walkState !is WalkState.Paused
 
 /**
- * iOS parity `MainCoordinatorView.cancelWalk()` — Leave does state
- * cleanup (`discardWalk`) AND direct dismissal (`onDiscarded`),
- * UNCONDITIONALLY, regardless of the current walk state.
+ * What confirming Leave does (iOS `MainCoordinatorView.cancelWalk()`).
  *
- * The `LaunchedEffect` Idle-observer branch is gated on a
- * `hasSeenInProgress` latch so it only fires the discard-nav on the
- * in-walk path. On the pre-walk surface (Idle, or the post-summary
- * Finished the @Singleton controller stays in) the walk was never in
- * progress, so relying solely on that branch left Leave doing nothing.
- * Calling `onDiscarded()` here is safe to double-invoke: it resolves to
- * `popBackStack(PATH, inclusive = false)` which is idempotent.
+ * Before a walk (Idle, or the Finished the last walk left behind) there is
+ * nothing to discard, and the discard would stay in the tracking service's
+ * redelivery queue. During a walk the screen leaves once the walk is gone,
+ * through the state observer's Idle branch: leaving sooner lands on Path
+ * with the walk still live, and Path opens the walk screen again.
  */
 internal fun performLeaveWalk(
+    walkInProgress: Boolean,
     discardWalk: () -> Unit,
-    onDiscarded: () -> Unit,
+    leaveScreen: () -> Unit,
 ) {
-    discardWalk()
-    onDiscarded()
+    if (walkInProgress) discardWalk() else leaveScreen()
 }
 
 @Composable
@@ -1003,11 +999,10 @@ fun ActiveWalkScreen(
             LeaveWalkDialog(
                 onConfirm = {
                     showLeaveConfirm = false
-                    // iOS parity `MainCoordinatorView.cancelWalk()` — see
-                    // [performLeaveWalk] kdoc.
                     performLeaveWalk(
+                        walkInProgress = navWalkState.isInProgress,
                         discardWalk = viewModel::discardWalk,
-                        onDiscarded = onDiscarded,
+                        leaveScreen = onDiscarded,
                     )
                 },
                 onDismiss = { showLeaveConfirm = false },

@@ -46,6 +46,7 @@ import org.walktalkmeditate.pilgrim.data.units.UnitsPreferencesRepository
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.domain.WalkState
+import org.walktalkmeditate.pilgrim.domain.isInProgress
 import org.walktalkmeditate.pilgrim.domain.seek.SeekChainCodec
 import org.walktalkmeditate.pilgrim.domain.seek.SeekDirectionHint
 import org.walktalkmeditate.pilgrim.domain.seek.SeekGlanceState
@@ -159,7 +160,12 @@ class WalkTrackingService : Service() {
             ACTION_MARK_WAYPOINT,
             ACTION_FINISH,
             ACTION_DISCARD,
-            ACTION_SET_INTENTION -> handleControllerAction(action, intent)
+            ACTION_SET_INTENTION -> handleControllerAction(
+                action,
+                intent,
+                startId,
+                redelivered = flags and START_FLAG_REDELIVERY != 0,
+            )
             ACTION_SET_SOUNDSCAPE,
             ACTION_SELECT_SOUNDSCAPE,
             ACTION_CLEAR_SOUNDSCAPE_SELECTION -> handleSoundscapeAction(action, intent)
@@ -170,10 +176,9 @@ class WalkTrackingService : Service() {
             ACTION_SEEK_PREFERENCES,
             ACTION_SEEK_SESSION -> handleSeekIntent(action, intent, redelivered = flags and START_FLAG_REDELIVERY != 0)
             null -> {
-                // START_REDELIVER_INTENT redelivers the LAST delivered
-                // intent (the original ACTION_START), so a null intent
-                // here is not the revival path — it only happens on a
-                // genuinely malformed start. We have no tracking pipeline
+                // START_REDELIVER_INTENT replays real intents, so a null
+                // intent here is not the revival path — it only happens on
+                // a genuinely malformed start. We have no tracking pipeline
                 // and would crash on the API 31+
                 // ForegroundServiceDidNotStartInTimeException timer. Bail.
                 stopSelf()
@@ -183,9 +188,10 @@ class WalkTrackingService : Service() {
         // (OEM power manager force-kill after the screen has been off for
         // ~30-40 min — the OnePlus/OxygenOS failure that ended long
         // backgrounded walks), the system revives the service AND
-        // redelivers the last ACTION_START intent. onStartCommand then
-        // receives ACTION_START again → startTracking() rebuilds the
-        // location pipeline against the still-unfinished Room walk. The
+        // redelivers every start it was ever delivered, in order: the
+        // ACTION_START, and each command sent after or before it (see
+        // decideWalkCommandAction). ACTION_START → startTracking() rebuilds
+        // the location pipeline against the still-unfinished Room walk. The
         // old START_NOT_STICKY rejected START_STICKY because that revives
         // with a NULL intent (no pipeline + API 31+ FGS-start-timeout
         // crash); START_REDELIVER_INTENT sidesteps both — the redelivered
@@ -639,7 +645,7 @@ class WalkTrackingService : Service() {
         null
     }
 
-    private fun handleControllerAction(action: String, intent: Intent?) {
+    private fun handleControllerAction(action: String, intent: Intent?, startId: Int, redelivered: Boolean) {
         scope.launch {
             // Robustness path: if service was destroyed
             // (locationJob inactive) but a UI action or
@@ -651,22 +657,33 @@ class WalkTrackingService : Service() {
             // process remains and Room still holds the active walk —
             // ACTION_FINISH on such a recreated service used to no-
             // op and the walk would never get its end_timestamp set.
-            if (locationJob?.isActive != true) {
-                val restored = runCatching { controller.restoreActiveWalk() }
-                    .onFailure { Log.w(TAG, "restoreActiveWalk in action handler failed", it) }
-                    .getOrNull()
-                if (restored == null && controller.state.value is WalkState.Idle) {
-                    Log.w(TAG, "no active walk to apply $action to — bailing")
+            if (!redelivered && !isPipelineActive()) {
+                try {
+                    controller.restoreActiveWalk()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(TAG, "restoreActiveWalk in action handler failed", t)
+                }
+            }
+            when (decideWalkCommandAction(redelivered, isPipelineActive(), controller.state.value.isInProgress)) {
+                WalkCommandAction.Ignore -> {
+                    Log.i(TAG, "ignoring replayed $action")
+                    return@launch
+                }
+                WalkCommandAction.Stop -> {
+                    Log.w(TAG, "no walk to apply $action to (replayed=$redelivered) — bailing")
                     // Clear any orphan notification posted by a prior
                     // process instance (FGS notifications are normally
                     // cleared on service-destroy, but a stale
                     // notification can outlive abnormal process
                     // termination).
                     getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
-                    stopSelf()
+                    stopSelf(startId)
                     return@launch
                 }
-                Log.i(TAG, "applying $action on restored walk (service was inactive)")
+                WalkCommandAction.Apply ->
+                    if (!isPipelineActive()) Log.i(TAG, "applying $action on restored walk (service was inactive)")
             }
             try {
                 when (action) {
@@ -707,8 +724,12 @@ class WalkTrackingService : Service() {
                 // collector + notification observer) survive.
                 Log.w(TAG, "controller action $action failed", t)
             }
+            // Only the pipeline's state observer stops the service when a walk ends.
+            if (!isPipelineActive() && !controller.state.value.isInProgress) stopSelf(startId)
         }
     }
+
+    private fun isPipelineActive(): Boolean = locationJob?.isActive == true
 
     private fun hasRequiredPermissions(): Boolean {
         val ctx = applicationContext
@@ -942,6 +963,9 @@ class WalkTrackingService : Service() {
     internal enum class SeekIntentAction { StopNoPipeline, Ignore, Apply }
 
     internal enum class UiAudioGateAction { StopNoPipeline, Ignore, Apply }
+
+    /** What a walk command (pause, finish, discard, …) does on arrival. */
+    internal enum class WalkCommandAction { Stop, Ignore, Apply }
 
     companion object {
         /**
@@ -1312,6 +1336,23 @@ class WalkTrackingService : Service() {
             walkWithUuid != null -> FreshStartAction.StopFinished
             hasHonorMarker -> FreshStartAction.StopFinished
             else -> FreshStartAction.Insert
+        }
+
+        /**
+         * A redelivered command is never applied: it was meant for the walk
+         * that was live when it was sent, and the one live now can be a later
+         * one (issue #256). [WalkCommandAction.Stop] ends only the starts up to
+         * its own (`stopSelf(startId)`), so an ACTION_START queued behind it
+         * still revives the walk.
+         */
+        internal fun decideWalkCommandAction(
+            redelivered: Boolean,
+            pipelineActive: Boolean,
+            walkInProgress: Boolean,
+        ): WalkCommandAction = when {
+            redelivered -> if (pipelineActive) WalkCommandAction.Ignore else WalkCommandAction.Stop
+            pipelineActive || walkInProgress -> WalkCommandAction.Apply
+            else -> WalkCommandAction.Stop
         }
 
         /** An honor walk in progress gets its session; anything else ends the one a cached process holds. */
