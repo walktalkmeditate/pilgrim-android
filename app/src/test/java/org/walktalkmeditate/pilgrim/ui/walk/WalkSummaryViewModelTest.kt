@@ -26,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -322,6 +323,7 @@ class WalkSummaryViewModelTest {
                 context = context,
             ),
             transcriptionScheduler = transcriptionSchedulerOverride,
+            recordingFiles = org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem(context),
             waveformCache = org.walktalkmeditate.pilgrim.audio.WaveformCache(
                 fileSystem = org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem(context),
             ),
@@ -2274,6 +2276,96 @@ class WalkSummaryViewModelTest {
             assertNull(repository.getVoiceRecording(recId)?.transcription)
         }
 
+    // --- Recordings whose audio is gone ----------------------------------
+
+    @Test
+    fun `retranscribeRecording leaves the transcript alone when the audio is gone`() = runTest(dispatcher) {
+        installLegacyTiny()
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val withoutAudio =
+            insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L, writeAudio = false)
+        val withAudio = insertVoiceRecording(walk.id, startOffset = 10_000L, durationMillis = 5_000L)
+        repository.updateVoiceRecordingTranscription(withoutAudio, "the only copy")
+        repository.updateVoiceRecordingTranscription(withAudio, "old transcription")
+
+        val vm = newViewModel(walkId = walk.id, transcriptionSchedulerOverride = scheduler)
+        awaitRetranscribeEnabled(vm)
+        vm.retranscribeRecording(withoutAudio)
+        vm.retranscribeRecording(withAudio)
+        awaitManualTranscribing(vm, setOf(withAudio))
+
+        assertEquals("the only copy", repository.getVoiceRecording(withoutAudio)?.transcription)
+    }
+
+    @Test
+    fun `transcribePendingRecordings only marks rows that have audio`() = runTest(dispatcher) {
+        installLegacyTiny()
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L, writeAudio = false)
+        val withAudio = insertVoiceRecording(walk.id, startOffset = 10_000L, durationMillis = 5_000L)
+
+        val vm = newViewModel(walkId = walk.id, transcriptionSchedulerOverride = scheduler)
+        awaitRetranscribeEnabled(vm)
+        vm.transcribePendingRecordings()
+
+        awaitManualTranscribing(vm, setOf(withAudio))
+    }
+
+    @Test
+    fun `unavailableRecordingIds names the recordings whose audio is gone`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val withoutAudio =
+            insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L, writeAudio = false)
+        insertVoiceRecording(walk.id, startOffset = 10_000L, durationMillis = 5_000L)
+        val vm = newViewModel(walkId = walk.id)
+
+        val ids = withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) { vm.unavailableRecordingIds.first { it.isNotEmpty() } }
+        }
+
+        assertEquals(setOf(withoutAudio), ids)
+    }
+
+    // --- Waveform tap ----------------------------------------------------
+
+    @Test
+    fun `seeking an idle recording plays it and seeks once the player is ready`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val recording = repository.getVoiceRecording(
+            insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L),
+        )!!
+        val vm = newViewModel(walkId = walk.id)
+
+        vm.seekRecording(recording, 0.5f)
+        runCurrent()
+
+        assertEquals(listOf(recording.id), playback.playCalls)
+        assertTrue("a seek before the player loads is dropped", playback.seekCalls.isEmpty())
+        advanceTimeBy(101L)
+        assertEquals(listOf(0.5f), playback.seekCalls)
+    }
+
+    @Test
+    fun `seeking the playing recording seeks at once`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val recording = repository.getVoiceRecording(
+            insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L),
+        )!!
+        val vm = newViewModel(walkId = walk.id)
+        playback.play(recording)
+
+        vm.seekRecording(recording, 0.25f)
+        runCurrent()
+
+        assertEquals(listOf(recording.id), playback.playCalls)
+        assertEquals(listOf(0.25f), playback.seekCalls)
+    }
+
     // --- Post-press "Transcribing…" feedback (v1.3.0 QA finding) --------
 
     @Test
@@ -2454,6 +2546,7 @@ class WalkSummaryViewModelTest {
         walkId: Long,
         startOffset: Long,
         durationMillis: Long,
+        writeAudio: Boolean = true,
     ): Long {
         val walk = repository.getWalk(walkId)!!
         val rec = VoiceRecording(
@@ -2464,6 +2557,11 @@ class WalkSummaryViewModelTest {
             fileRelativePath = "recordings/${walk.uuid}/rec-$startOffset.wav",
             transcription = null,
         )
+        if (writeAudio) {
+            val audio = java.io.File(context.filesDir, rec.fileRelativePath)
+            audio.parentFile?.mkdirs()
+            audio.writeBytes(ByteArray(64))
+        }
         return repository.recordVoice(rec)
     }
 

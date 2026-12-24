@@ -24,8 +24,12 @@ import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
  * case.
  *
  * Five cases are handled (best-effort, log-and-continue on failure):
- *  - (a) WAV file on disk with no matching Room row → delete file.
- *  - (b) Row whose `fileRelativePath` points to a missing WAV → delete row.
+ *  - (a) WAV file on disk with no matching Room row → delete file, once
+ *        it is older than [FRESH_FILE_MILLIS]: finishing a walk while
+ *        recording writes the file before its row.
+ *  - (b) Row whose audio is missing → keep it. "Delete recording files"
+ *        and an import both leave such rows on purpose: the row still
+ *        holds the transcript and the walk's talk time.
  *  - (c) Row with `transcription == null` AND WAV `dataSize == 0` →
  *        delete both row and file (mid-capture process kill).
  *  - (d) Row with `transcription == null` AND WAV `dataSize > 0` →
@@ -58,7 +62,6 @@ class OrphanRecordingSweeper @Inject constructor(
         val walkDir = recordingsRoot.resolve(walk.uuid)
 
         var orphanFilesDeleted = 0
-        var orphanRowsDeleted = 0
         var zombieRowsDeleted = 0
         var rescheduled = false
 
@@ -70,7 +73,7 @@ class OrphanRecordingSweeper @Inject constructor(
                     stream.collect(Collectors.toList())
                 }
                 for (file in diskFiles) {
-                    if (file.name in rowFilenames) continue
+                    if (file.name in rowFilenames || isFresh(file)) continue
                     if (safeDeleteOrphanFile(file)) orphanFilesDeleted++
                 }
             } catch (t: Throwable) {
@@ -78,15 +81,10 @@ class OrphanRecordingSweeper @Inject constructor(
             }
         }
 
-        // Cases (b)/(c)/(d) per row.
+        // Cases (c)/(d) per row.
         for (row in rows) {
             val absolute = context.filesDir.toPath().resolve(row.fileRelativePath)
-            val exists = Files.exists(absolute)
-            if (!exists) {
-                if (safeDeleteRow(row)) orphanRowsDeleted++
-                continue
-            }
-            if (row.transcription != null) continue
+            if (row.transcription != null || !Files.isRegularFile(absolute)) continue
             val dataSize = wavDataSizeOrNull(absolute)
             if (dataSize == 0L) {
                 if (safeDeleteZombie(row, absolute)) zombieRowsDeleted++
@@ -107,7 +105,6 @@ class OrphanRecordingSweeper @Inject constructor(
 
         return SweepResult(
             orphanFilesDeleted = orphanFilesDeleted,
-            orphanRowsDeleted = orphanRowsDeleted,
             zombieRowsDeleted = zombieRowsDeleted,
             rescheduledWalks = if (rescheduled) 1 else 0,
         )
@@ -238,15 +235,8 @@ class OrphanRecordingSweeper @Inject constructor(
         }
     }
 
-    private suspend fun safeDeleteRow(row: VoiceRecording): Boolean {
-        return try {
-            repository.deleteVoiceRecording(row)
-            true
-        } catch (t: Throwable) {
-            Log.w(TAG, "case (b) delete row ${row.id} failed", t)
-            false
-        }
-    }
+    private fun isFresh(file: Path): Boolean =
+        System.currentTimeMillis() - file.toFile().lastModified() < FRESH_FILE_MILLIS
 
     private suspend fun safeDeleteZombie(row: VoiceRecording, file: Path): Boolean {
         return try {
@@ -283,6 +273,7 @@ class OrphanRecordingSweeper @Inject constructor(
         // is a uint32 little-endian at offset 40 (data chunk header is
         // 8 bytes: 4 for "data" + 4 for size).
         const val WAV_DATA_SIZE_OFFSET = 40L
+        const val FRESH_FILE_MILLIS = 5 * 60_000L
         // Lowercase canonical UUID string (matches VoiceRecorder's
         // `UUID_STRING_REGEX`); rejects anything that isn't a real
         // walk-uuid directory before we consider deletion.
@@ -293,14 +284,12 @@ class OrphanRecordingSweeper @Inject constructor(
 
 data class SweepResult(
     val orphanFilesDeleted: Int = 0,
-    val orphanRowsDeleted: Int = 0,
     val zombieRowsDeleted: Int = 0,
     val rescheduledWalks: Int = 0,
     val orphanDirsDeleted: Int = 0,
 ) {
     operator fun plus(other: SweepResult) = SweepResult(
         orphanFilesDeleted = orphanFilesDeleted + other.orphanFilesDeleted,
-        orphanRowsDeleted = orphanRowsDeleted + other.orphanRowsDeleted,
         zombieRowsDeleted = zombieRowsDeleted + other.zombieRowsDeleted,
         rescheduledWalks = rescheduledWalks + other.rescheduledWalks,
         orphanDirsDeleted = orphanDirsDeleted + other.orphanDirsDeleted,

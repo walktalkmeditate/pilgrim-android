@@ -188,6 +188,9 @@ class ModelUpgradePathTest {
             fileRelativePath = "recordings/upgrade-$start.wav",
             transcription = null,
         )
+        val audio = File(context.filesDir, recording.fileRelativePath)
+        audio.parentFile?.mkdirs()
+        audio.writeBytes(ByteArray(64))
         val id = repository.recordVoice(recording)
         return recording.copy(id = id)
     }

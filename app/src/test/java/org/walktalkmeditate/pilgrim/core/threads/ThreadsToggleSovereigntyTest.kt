@@ -241,6 +241,8 @@ class ThreadsToggleSovereigntyTest {
         )
 
         val walk = repository.startWalk(startTimestamp = 0L)
+        writeAudio("voice/r1.opus")
+        writeAudio("voice/r2.opus")
         repository.recordVoice(
             VoiceRecording(
                 walkId = walk.id, startTimestamp = 1_000L, endTimestamp = 2_000L, durationMillis = 1_000L,
@@ -318,5 +320,11 @@ class ThreadsToggleSovereigntyTest {
             emptyList<String>(),
             after,
         )
+    }
+
+    private fun writeAudio(relativePath: String) {
+        val audio = File(context.filesDir, relativePath)
+        audio.parentFile?.mkdirs()
+        audio.writeBytes(ByteArray(64))
     }
 }

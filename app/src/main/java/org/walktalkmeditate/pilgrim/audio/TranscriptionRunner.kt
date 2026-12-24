@@ -4,6 +4,7 @@ package org.walktalkmeditate.pilgrim.audio
 import android.content.Context
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.nio.file.Files
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -62,8 +63,9 @@ class TranscriptionRunner @Inject constructor(
         val filesRoot = context.filesDir.toPath().toAbsolutePath().normalize()
         var count = 0
         // Recordings that actually reached the engine. A row skipped for a
-        // data-integrity reason (blank/escaping path) is NOT an attempt, so
-        // it must not make an all-skipped batch look like an all-failed one.
+        // data-integrity reason (blank/escaping path) or for missing audio is
+        // NOT an attempt, so it must not make an all-skipped batch look like
+        // an all-failed one.
         var attempted = 0
         try {
             for (recording in pending) {
@@ -83,12 +85,17 @@ class TranscriptionRunner @Inject constructor(
                     Log.w(TAG, "skipping recording ${recording.id}: path escapes filesDir")
                     continue
                 }
+                if (!Files.isRegularFile(absolute)) {
+                    Log.i(TAG, "skipping recording ${recording.id}: its audio is gone")
+                    continue
+                }
                 attempted++
                 val outcome = engine.transcribeWithSegments(absolute)
                 outcome.fold(
                     onSuccess = { result ->
-                        val noSpeech = result.text.isBlank()
-                        val text = if (noSpeech) VoiceRecording.NO_SPEECH_PLACEHOLDER else result.text
+                        val spoken = withoutSilenceTags(result.text)
+                        val noSpeech = spoken.isBlank()
+                        val text = if (noSpeech) VoiceRecording.NO_SPEECH_PLACEHOLDER else spoken
                         val wpm = if (noSpeech) null else computeWpm(text, recording.durationMillis)
                         val persisted = persistWithRetry(recording, text, wpm)
                         if (persisted) count++
@@ -98,7 +105,7 @@ class TranscriptionRunner @Inject constructor(
                         // work entirely when the feature is off; analyzeAndStore itself
                         // re-checks the toggle too (defense in depth, not trust).
                         if (persisted && !noSpeech && threadsPreferences.threadsAfterWalks.value) {
-                            analyzeThreadsSafely(recording.id, recording.uuid, result)
+                            analyzeThreadsSafely(recording.id, recording.uuid, spoken, result.segments)
                         }
                     },
                     onFailure = { error ->
@@ -173,24 +180,27 @@ class TranscriptionRunner @Inject constructor(
      * and swallowed, `CancellationException` re-thrown. The recording's
      * transcription is already durably committed by the time this runs.
      */
-    private suspend fun analyzeThreadsSafely(recordingId: Long, uuid: String, result: TranscriptionResult) {
+    private suspend fun analyzeThreadsSafely(
+        recordingId: Long,
+        uuid: String,
+        transcript: String,
+        segments: List<WhisperSegment>,
+    ) {
         try {
-            // Trimmed to match result.text's own trim (the engine joins
-            // segments raw, then trims ONCE at the very ends) — an
-            // untrimmed fragment from a leading-space FIRST segment would
-            // never be found inside the trimmed transcript, leaving that
-            // segment's flag unscrubbed. Empty-after-trim fragments are
+            // Cleaned the way the transcript was: an untrimmed or tagged
+            // fragment would never be found inside it, leaving that
+            // segment's flag unscrubbed. Fragments that end up empty are
             // dropped so a whitespace-only flagged segment never becomes a
             // no-op search that still costs a full transcript scan.
-            val flaggedFragments = result.segments.filter { it.isFlagged() }
-                .map { it.text.trim() }
+            val flaggedFragments = segments.filter { it.isFlagged() }
+                .map { withoutSilenceTags(it.text) }
                 .filter { it.isNotEmpty() }
-            val flaggedRanges = TranscriptContextAnalyzer.flaggedRanges(result.text, flaggedFragments)
-            val language = threadsAnalyzer.detectLanguage(result.text)
+            val flaggedRanges = TranscriptContextAnalyzer.flaggedRanges(transcript, flaggedFragments)
+            val language = threadsAnalyzer.detectLanguage(transcript)
             // Decision only — never the language code or transcript text.
             val decision = if (language == ENGLISH) "proceeding" else "skipped (non-English)"
             Log.d(TAG, "recording $recordingId: threads analysis $decision")
-            threadsAnalyzer.analyzeAndStore(uuid, result.text, flaggedRanges)
+            threadsAnalyzer.analyzeAndStore(uuid, transcript, flaggedRanges)
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -205,6 +215,14 @@ class TranscriptionRunner @Inject constructor(
     private fun WhisperSegment.isFlagged(): Boolean =
         CompressionRatio.of(text) > COMPRESSION_RATIO_THRESHOLD || noSpeechProb > NO_SPEECH_PROB_THRESHOLD
 
+    /**
+     * The transcript without the tags whisper writes for silence, so a silent recording counts as
+     * no speech. iOS strips four of them (`TranscriptionService.swift:448@6b112a5`); whisper.cpp
+     * also writes "[ Silence ]".
+     */
+    private fun withoutSilenceTags(text: String): String =
+        text.replace(SILENCE_TAG, "").replace(REPEATED_SPACES, " ").trim()
+
     private fun computeWpm(text: String, durationMillis: Long): Double? {
         if (durationMillis <= 0) return null
         val words = text.trim().split(WORD_SPLIT).count { it.isNotBlank() }
@@ -216,6 +234,9 @@ class TranscriptionRunner @Inject constructor(
     companion object {
         private const val TAG = "TranscriptionRunner"
         private val WORD_SPLIT = Regex("\\s+")
+        private val REPEATED_SPACES = Regex(" {2,}")
+        private val SILENCE_TAG =
+            Regex("""[\[(]\s*(blank[_ ]audio|no[_ ]speech|silence)\s*[\])]""", RegexOption.IGNORE_CASE)
 
         // U2/BEH-56 segment flag thresholds, verbatim from iOS.
         private const val COMPRESSION_RATIO_THRESHOLD = 2.4

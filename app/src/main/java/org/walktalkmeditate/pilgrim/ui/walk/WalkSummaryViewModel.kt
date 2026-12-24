@@ -19,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -299,6 +300,7 @@ class WalkSummaryViewModel @Inject constructor(
     private val photoLibraryScanner: org.walktalkmeditate.pilgrim.data.photo.PhotoLibraryScanner,
     private val transcriptionScheduler:
         org.walktalkmeditate.pilgrim.audio.TranscriptionScheduler,
+    private val recordingFiles: org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem,
     private val waveformCache: org.walktalkmeditate.pilgrim.audio.WaveformCache,
     whisperModelStore: org.walktalkmeditate.pilgrim.audio.model.WhisperModelStore,
     routeCatalogService: CollectiveRouteCatalogService,
@@ -748,6 +750,20 @@ class WalkSummaryViewModel @Inject constructor(
             initialValue = emptyList(),
         )
 
+    /** The recordings with no audio: files deleted on the Recordings screen, and imported walks. */
+    val unavailableRecordingIds: StateFlow<Set<Long>> = recordings
+        .map { rows ->
+            withContext(Dispatchers.IO) { rows.filterNot(::hasAudio).map { it.id }.toSet() }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
+            initialValue = emptySet(),
+        )
+
+    private fun hasAudio(recording: VoiceRecording): Boolean =
+        recordingFiles.fileExists(recording.fileRelativePath)
+
     val playbackUiState: StateFlow<PlaybackUiState> = playback.state
         .map { it.toUi() }
         .stateIn(
@@ -1025,8 +1041,8 @@ class WalkSummaryViewModel @Inject constructor(
 
     /**
      * Best-effort cleanup for the displayed walk: handles orphan WAVs,
-     * dangling rows, zombie rows from mid-capture kills, and late-
-     * arriving auto-stop rows that need transcription rescheduling.
+     * zombie rows from mid-capture kills, and late-arriving auto-stop
+     * rows that need transcription rescheduling.
      * Triggered from [WalkSummaryScreen]'s LaunchedEffect on first
      * composition. Per-case errors are logged inside the sweeper.
      *
@@ -1233,9 +1249,10 @@ class WalkSummaryViewModel @Inject constructor(
      * iOS `WalkSummaryView.retranscribeSingle` semantics with the
      * Android worker-queue equivalent.
      *
-     * Fails closed pre-Ready: the UI disables the affordance, and this
-     * guard catches a stale-UI tap before the destructive null write
-     * (U11 spec section 5).
+     * Fails closed pre-Ready, and for a recording whose audio is gone,
+     * whose transcript is the only copy: the UI disables the affordance,
+     * and this guard catches a stale-UI tap before the destructive null
+     * write (U11 spec section 5).
      *
      * BEH-59 carry: the null write has nothing worth analyzing yet, so
      * [threadsAnalyzer] always removes any stale stored context here
@@ -1249,10 +1266,10 @@ class WalkSummaryViewModel @Inject constructor(
         // persistenceScope — see [saveTranscription] for the
         // back-nav-mid-write rationale and off-main dispatch.
         persistenceScope.launch {
+            val recording = repository.getVoiceRecording(recordingId) ?: return@launch
+            if (!withContext(Dispatchers.IO) { hasAudio(recording) }) return@launch
             repository.updateVoiceRecordingTranscription(recordingId, null)
-            repository.getVoiceRecording(recordingId)?.uuid?.let { uuid ->
-                analyzeOrForgetSafely(uuid, null)
-            }
+            analyzeOrForgetSafely(recording.uuid, null)
             // Marked AFTER the null write so the clearer can't drop the
             // id against a stale still-transcribed emission.
             _manualTranscribing.update { it + recordingId }
@@ -1272,9 +1289,8 @@ class WalkSummaryViewModel @Inject constructor(
         transcriptionScheduler.scheduleForWalk(walkId)
         viewModelScope.launch {
             val pendingIds = try {
-                repository.voiceRecordingsFor(walkId)
-                    .filter { it.transcription == null }
-                    .map { it.id }
+                val pending = repository.voiceRecordingsFor(walkId).filter { it.transcription == null }
+                withContext(Dispatchers.IO) { pending.filter(::hasAudio) }.map { it.id }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -1291,7 +1307,26 @@ class WalkSummaryViewModel @Inject constructor(
         }
     }
 
-    fun seekPlayback(fraction: Float) = playback.seek(fraction)
+    /**
+     * Waveform tap: seeks the loaded recording, or plays [recording] and seeks once the player has
+     * loaded it, which drops an earlier seek (`VoiceRecordingRow.swift:92-99@6b112a5`).
+     */
+    fun seekRecording(recording: VoiceRecording, fraction: Float) {
+        val loadedId = when (val state = playback.state.value) {
+            is PlaybackState.Playing -> state.recordingId
+            is PlaybackState.Paused -> state.recordingId
+            else -> null
+        }
+        if (loadedId == recording.id) {
+            playback.seek(fraction)
+            return
+        }
+        playback.play(recording)
+        viewModelScope.launch {
+            delay(SEEK_AFTER_START_DELAY_MILLIS)
+            playback.seek(fraction)
+        }
+    }
 
     /**
      * Live playback position passthrough so the [WaveformBarView]'s
@@ -2350,6 +2385,9 @@ class WalkSummaryViewModel @Inject constructor(
     companion object {
         const val ARG_WALK_ID = "walkId"
         private const val SUBSCRIBER_GRACE_MS = 5_000L
+
+        /** `DispatchQueue.main.asyncAfter(deadline: .now() + 0.1)`, `VoiceRecordingRow.swift:96@6b112a5`. */
+        private const val SEEK_AFTER_START_DELAY_MILLIS = 100L
         private const val TAG = "WalkSummaryViewModel"
         private const val MILESTONE_CALLOUT_PAST_WALKS_LIMIT = 100
 

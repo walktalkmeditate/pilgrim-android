@@ -485,9 +485,10 @@ class RecordingsListViewModel @Inject constructor(
      * within the walk, so a per-recording API is unnecessary —
      * unaffected siblings are simply re-checked and skipped.
      *
-     * Fails closed pre-Ready: the swipe is disabled in the UI, and this
-     * guard catches a stale-UI dispatch before the destructive null
-     * write (U11 spec section 5).
+     * Fails closed pre-Ready, and for a recording whose audio is gone,
+     * whose transcript is the only copy: the swipe is disabled in the UI,
+     * and this guard catches a stale-UI dispatch before the destructive
+     * null write (U11 spec section 5).
      *
      * BEH-59 carry: the null write has nothing worth analyzing yet, so
      * [threadsAnalyzer] always removes any stale stored context here
@@ -499,6 +500,8 @@ class RecordingsListViewModel @Inject constructor(
         if (!retranscribeEnabled.value) return
         viewModelScope.launch {
             val recording = walkRepository.getVoiceRecording(recordingId) ?: return@launch
+            val hasAudio = withContext(Dispatchers.IO) { fileSystem.fileExists(recording.fileRelativePath) }
+            if (!hasAudio) return@launch
             walkRepository.updateVoiceRecording(
                 recording.copy(transcription = null, wordsPerMinute = null),
             )

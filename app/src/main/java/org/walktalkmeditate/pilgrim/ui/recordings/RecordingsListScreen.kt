@@ -464,6 +464,7 @@ private fun SwipeableRecordingRow(
     onRequestDelete: (Long) -> Unit,
 ) {
     val colors = pilgrimColors
+    val fileAvailable = state.fileExistenceById[recording.id] ?: false
     val swipeState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             when (value) {
@@ -485,8 +486,8 @@ private fun SwipeableRecordingRow(
 
     SwipeToDismissBox(
         state = swipeState,
-        enableDismissFromStartToEnd = retranscribeEnabled,
-        enableDismissFromEndToStart = true,
+        enableDismissFromStartToEnd = retranscribeEnabled && fileAvailable,
+        enableDismissFromEndToStart = fileAvailable,
         backgroundContent = {
             SwipeBackground(swipeState = swipeState.dismissDirection)
         },
@@ -502,7 +503,7 @@ private fun SwipeableRecordingRow(
                 indexInSection = indexInSection,
                 fileSystem = viewModel.recordingFileSystem,
                 waveformCache = viewModel.recordingWaveformCache,
-                fileAvailable = state.fileExistenceById[recording.id] ?: false,
+                fileAvailable = fileAvailable,
                 sizeBytes = state.fileSizeById[recording.id] ?: 0L,
                 isPlayingThisRow = state.playingRecordingId == recording.id,
                 playbackPositionFraction = state.playbackPositionFraction,

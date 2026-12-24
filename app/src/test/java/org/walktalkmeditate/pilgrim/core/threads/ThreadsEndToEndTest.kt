@@ -222,6 +222,7 @@ class ThreadsEndToEndTest {
     @Test
     fun `a fake transcription becomes a real stored context becomes a real dossier inside a real assembled prompt`() = runBlocking {
         val walk = repository.startWalk(startTimestamp = 0L)
+        writeAudio("voice/r1.opus")
         repository.recordVoice(
             VoiceRecording(
                 walkId = walk.id, startTimestamp = 1_000L, endTimestamp = 2_000L, durationMillis = 1_000L,
@@ -269,5 +270,11 @@ class ThreadsEndToEndTest {
                 prompt.text.contains("thought-thread marker profiles are descriptive on-device linguistic signals"),
             )
         }
+    }
+
+    private fun writeAudio(relativePath: String) {
+        val audio = File(context.filesDir, relativePath)
+        audio.parentFile?.mkdirs()
+        audio.writeBytes(ByteArray(64))
     }
 }
