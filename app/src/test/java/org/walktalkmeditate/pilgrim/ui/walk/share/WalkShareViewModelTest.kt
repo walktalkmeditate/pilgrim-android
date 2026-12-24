@@ -273,6 +273,16 @@ class WalkShareViewModelTest {
     }
 
     @Test
+    fun `the walk's steps are there to share`() = runTest(dispatcher) {
+        val walkId = seedWalkWithRoute()
+        db.walkDao().updateSteps(walkId, 812)
+
+        val loaded = vm(walkId).uiState.first { it is WalkShareUiState.Loaded } as WalkShareUiState.Loaded
+
+        assertEquals(812, loaded.inputs.steps)
+    }
+
+    @Test
     fun `share 429 emits RateLimited, does NOT cache, re-enables the Share button`() = runTest(dispatcher) {
         server.enqueue(MockResponse().setResponseCode(429).setBody("{}"))
         val walkId = seedWalkWithRoute()
