@@ -3,6 +3,7 @@ package org.walktalkmeditate.pilgrim.ui.recordings
 
 import android.app.Application
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
@@ -12,9 +13,10 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asExecutor
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +71,7 @@ class RecordingsListViewModelTest {
     private lateinit var threadsAnalyzer: org.walktalkmeditate.pilgrim.core.threads.TranscriptContextAnalyzer
     private val downloadWork = MutableStateFlow<ModelDownloadWork?>(null)
     private val dispatcher = UnconfinedTestDispatcher()
+    private val viewModels = mutableListOf<RecordingsListViewModel>()
 
     private val modelRoot: File
         get() = File(context.filesDir, "whisper-model")
@@ -131,7 +134,13 @@ class RecordingsListViewModelTest {
 
     @After
     fun tearDown() {
-        modelStoreScope.cancel()
+        // Before the main dispatcher is swapped: the model store reaches these view models from real threads.
+        runBlocking {
+            withTimeout(10_000L) {
+                viewModels.forEach { it.viewModelScope.coroutineContext[Job]?.cancelAndJoin() }
+                modelStoreScope.coroutineContext[Job]?.cancelAndJoin()
+            }
+        }
         modelRoot.deleteRecursively()
         db.close()
         Dispatchers.resetMain()
@@ -146,7 +155,7 @@ class RecordingsListViewModelTest {
         whisperModelStore = modelStore,
         threadsAnalyzer = threadsAnalyzer,
         context = context,
-    )
+    ).also { viewModels += it }
 
     private fun installLegacyTiny() {
         val tiny = File(modelRoot, "ggml-tiny.en.bin")
