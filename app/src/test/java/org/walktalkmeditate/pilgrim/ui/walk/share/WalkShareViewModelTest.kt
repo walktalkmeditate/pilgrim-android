@@ -2,6 +2,8 @@
 package org.walktalkmeditate.pilgrim.ui.walk.share
 
 import android.app.Application
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.lifecycle.SavedStateHandle
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -64,6 +66,7 @@ class WalkShareViewModelTest {
     private lateinit var server: MockWebServer
     private lateinit var service: ShareService
     private lateinit var cachedStore: CachedShareStore
+    private lateinit var storeScope: CoroutineScope
     private lateinit var prepStore: SharePrepStore
     private lateinit var manifestScope: CoroutineScope
     private lateinit var manifestService: AudioManifestService
@@ -109,7 +112,12 @@ class WalkShareViewModelTest {
             baseUrl = server.url("").toString().trimEnd('/'),
             repairStore = ShareRepairStore(context, json),
         )
-        cachedStore = CachedShareStore(context, json)
+        // A file per test: the app-wide store keeps the folder of the first test that opened it.
+        storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        cachedStore = CachedShareStore(
+            PreferenceDataStoreFactory.create(scope = storeScope) { context.preferencesDataStoreFile("share_cache_test") },
+            json,
+        )
         prepStore = SharePrepStore(context, FakeShareAudioTranscoder(), VoiceRecordingFileSystem(context))
         // Unseeded (no local manifest cache file) — assets stay empty,
         // which is exactly this file's "no soundscape resolvable" needs.
@@ -126,11 +134,11 @@ class WalkShareViewModelTest {
     @After
     fun tearDown() {
         manifestScope.cancel()
+        storeScope.cancel()
         server.shutdown()
         db.close()
         Dispatchers.resetMain()
         File(context.filesDir, "datastore/share_device_token.preferences_pb").delete()
-        File(context.filesDir, "datastore/share_cache.preferences_pb").delete()
         File(context.filesDir, "datastore/share_repair.preferences_pb").delete()
         File(context.cacheDir, "share-prep").deleteRecursively()
     }
