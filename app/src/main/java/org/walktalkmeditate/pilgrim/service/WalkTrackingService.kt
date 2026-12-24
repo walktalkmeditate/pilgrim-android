@@ -58,6 +58,7 @@ import org.walktalkmeditate.pilgrim.location.MockLocationReplay
 import org.walktalkmeditate.pilgrim.walk.HonorSettings
 import org.walktalkmeditate.pilgrim.walk.HonorStart
 import org.walktalkmeditate.pilgrim.walk.WalkController
+import org.walktalkmeditate.pilgrim.walk.WalkFinishedReceiver
 import org.walktalkmeditate.pilgrim.walk.WalkStartRequest
 import org.walktalkmeditate.pilgrim.walk.honor.HonorCommand
 import org.walktalkmeditate.pilgrim.walk.honor.HonorGlanceState
@@ -390,6 +391,7 @@ class WalkTrackingService : Service() {
                             // For Idle-after-in-progress (Stage 9.5-C
                             // discard), same reasoning: the walk row was
                             // just cascade-deleted, no point re-rendering.
+                            announceIfFinished(state)
                             stopSelf()
                         }
                         StateAction.UpdateNotification -> updateNotification(state)
@@ -706,8 +708,15 @@ class WalkTrackingService : Service() {
                 Log.w(TAG, "controller action $action failed", t)
             }
             // Only the pipeline's state observer stops the service when a walk ends.
-            if (!isPipelineActive() && !controller.state.value.isInProgress) stopSelf(startId)
+            if (!isPipelineActive() && !controller.state.value.isInProgress) {
+                announceIfFinished(controller.state.value)
+                stopSelf(startId)
+            }
         }
+    }
+
+    private fun announceIfFinished(state: WalkState) {
+        if (state is WalkState.Finished) WalkFinishedReceiver.announce(this, state.walk.walkId)
     }
 
     private fun isPipelineActive(): Boolean = locationJob?.isActive == true

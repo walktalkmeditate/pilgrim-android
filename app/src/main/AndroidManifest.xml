@@ -303,6 +303,14 @@
             </intent-filter>
         </receiver>
 
+        <!-- :tracker tells the UI process that a walk finished, starting
+             it if need be, so finishing from the notification while that
+             process is down still feeds the counter, the widget and
+             transcription. -->
+        <receiver
+            android:name=".walk.WalkFinishedReceiver"
+            android:exported="false" />
+
 
 
         <!-- WalkTrackingService runs in its own `:tracker` process so an

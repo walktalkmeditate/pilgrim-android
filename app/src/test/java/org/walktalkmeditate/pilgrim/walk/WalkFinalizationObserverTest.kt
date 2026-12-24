@@ -41,12 +41,16 @@ import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveStats
 import org.walktalkmeditate.pilgrim.data.collective.MilestoneChecking
 import org.walktalkmeditate.pilgrim.data.collective.PostResult
+import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.entity.Walk
+import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
+import org.walktalkmeditate.pilgrim.data.honor.HonorFinishKind
 import org.walktalkmeditate.pilgrim.data.share.DeviceTokenStore
 import org.walktalkmeditate.pilgrim.data.voice.FakeVoicePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsCaching
 import org.walktalkmeditate.pilgrim.domain.WalkAccumulator
+import org.walktalkmeditate.pilgrim.domain.WalkEventType
 import org.walktalkmeditate.pilgrim.domain.WalkState
 import org.walktalkmeditate.pilgrim.location.FakeLocationSource
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.HemisphereRepository
@@ -460,6 +464,69 @@ class WalkFinalizationObserverTest {
             "widget refresh ran before cache hook (production order)",
             widgetRefreshScheduler.callCount >= 1,
         )
+    }
+
+    /** A walk of 1.11 km with 3 minutes of meditation and 2 of talk, finished while nothing here watched. */
+    private suspend fun finishWalkUnseen(): Walk {
+        val walk = repository.startWalk(startTimestamp = 0L, intention = null)
+        listOf(0.0, 0.01).forEachIndexed { index, latitude ->
+            repository.recordLocation(
+                RouteDataSample(walkId = walk.id, timestamp = index * 1_000L, latitude = latitude, longitude = 0.0),
+            )
+        }
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 10_000L, eventType = WalkEventType.MEDITATION_START))
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 190_000L, eventType = WalkEventType.MEDITATION_END))
+        repository.recordVoice(
+            VoiceRecording(
+                walkId = walk.id,
+                startTimestamp = 200_000L,
+                endTimestamp = 320_000L,
+                durationMillis = 120_000L,
+                fileRelativePath = "recordings/w/rec.wav",
+            ),
+        )
+        repository.finishWalkAtomic(walk.id, endTimestamp = 900_000L, finishKind = HonorFinishKind.CLEAN)
+        return walk
+    }
+
+    @Test
+    fun `a walk finished with no UI process alive still gets every side-effect`() = runBlocking {
+        collectiveCacheStore.setOptIn(true)
+        val walk = finishWalkUnseen()
+
+        observer.finalizeIfMissed(walk.id).join()
+
+        assertEquals(listOf(walk.id), transcriptionScheduler.scheduledWalkIds)
+        assertEquals(1, widgetRefreshScheduler.callCount)
+        assertEquals(listOf(walk.id), walkMetricsCache.computedWalkIds)
+        val posted = fakeCollectiveService.recordedPosts.single()
+        assertEquals(1.11, posted.distanceKm, 0.01)
+        assertEquals(3, posted.meditationMin)
+        assertEquals(2, posted.talkMin)
+        assertTrue(contributionLedger.wasContributed(walk.uuid))
+    }
+
+    @Test
+    fun `a walk the observer saw finish is not finalized again`() = runBlocking {
+        collectiveCacheStore.setOptIn(true)
+        val walk = finishWalkUnseen()
+        stateFlow.value = WalkState.Active(WalkAccumulator(walkId = walk.id, startedAt = 0L))
+        stateFlow.value = WalkState.Finished(WalkAccumulator(walkId = walk.id, startedAt = 0L), endedAt = 900_000L)
+        awaitUntil { widgetRefreshScheduler.callCount >= 1 }
+
+        observer.finalizeIfMissed(walk.id).join()
+
+        assertEquals(1, widgetRefreshScheduler.callCount)
+        assertEquals(1, fakeCollectiveService.recordedPosts.size)
+    }
+
+    @Test
+    fun `a walk still in progress is not finalized`() = runBlocking {
+        val walk = repository.startWalk(startTimestamp = 0L, intention = null)
+
+        observer.finalizeIfMissed(walk.id).join()
+
+        assertEquals(0, widgetRefreshScheduler.callCount)
     }
 
     @Test

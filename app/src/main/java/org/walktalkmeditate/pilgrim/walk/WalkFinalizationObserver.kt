@@ -9,6 +9,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.audio.TranscriptionScheduler
@@ -18,8 +19,10 @@ import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveWalkSnapshot
 import org.walktalkmeditate.pilgrim.data.voice.VoicePreferencesRepository
+import org.walktalkmeditate.pilgrim.data.walk.WalkDistanceCalculator
 import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsCaching
 import org.walktalkmeditate.pilgrim.domain.WalkState
+import org.walktalkmeditate.pilgrim.domain.replayWalkEventTotals
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.HemisphereRepository
 import org.walktalkmeditate.pilgrim.widget.WidgetRefreshScheduler
 
@@ -36,7 +39,8 @@ import org.walktalkmeditate.pilgrim.widget.WidgetRefreshScheduler
  * the foreground-service notification (via `WalkTrackingService`). Without
  * this observer, the notification path would silently lose collective
  * contributions and stale the widget for users who don't promptly
- * return to the app.
+ * return to the app. It lives in the UI process, which may be down at that
+ * moment; [WalkFinishedReceiver] brings the walk back to [finalizeIfMissed].
  *
  * **Voice auto-stop ownership** — Stage 9.5-C moved voice auto-stop into
  * the new [WalkLifecycleObserver], which fires on every in-progress →
@@ -98,12 +102,27 @@ class WalkFinalizationObserver @Inject constructor(
                 // wedge the observer for the next transition (e.g.,
                 // user starts a new walk while the previous finalize
                 // is still in flight).
-                scope.launch { runFinalize(walkId, state) }
+                scope.launch { runFinalize(walkId, state.walk.distanceMeters, state.walk.totalMeditatedMillis) }
             }
         }
     }
 
-    private suspend fun runFinalize(walkId: Long, state: WalkState.Finished) {
+    /**
+     * Runs the bundle for a finished walk this process never saw end, from
+     * what Room holds. Does nothing if the observer already ran it.
+     */
+    fun finalizeIfMissed(walkId: Long): Job = scope.launch {
+        val endedAt = repository.getWalk(walkId)?.endTimestamp ?: return@launch
+        if (!finalizedWalkIds.add(walkId)) return@launch
+        Log.i(TAG, "walk=$walkId ended while this process was not watching")
+        runFinalize(
+            walkId = walkId,
+            distanceMeters = WalkDistanceCalculator.computeDistanceMeters(repository.locationSamplesFor(walkId)),
+            meditatedMillis = replayWalkEventTotals(repository.eventsFor(walkId), closeAt = endedAt).totalMeditatedMillis,
+        )
+    }
+
+    private suspend fun runFinalize(walkId: Long, distanceMeters: Double, meditatedMillis: Long) {
         // Voice auto-stop on Finished now lives in WalkLifecycleObserver,
         // which subscribes to the SAME state flow on the SAME app-lifetime
         // scope and fires on Active|Paused|Meditating → Idle|Finished. By
@@ -168,7 +187,7 @@ class WalkFinalizationObserver @Inject constructor(
                 Log.w(TAG, "scheduleForWalk($walkId) failed", t)
             }
         }
-        try {
+        val contribution = try {
             // U4: the contribution ledger claims walks by their Room
             // uuid. A failed lookup degrades to null — the delta still
             // queues, but no summary claim is recorded (under-claim in
@@ -188,8 +207,8 @@ class WalkFinalizationObserver @Inject constructor(
             collectiveRepository.recordWalk(
                 CollectiveWalkSnapshot(
                     walkUuid = walkUuid,
-                    distanceKm = state.walk.distanceMeters / 1_000.0,
-                    meditationMin = (state.walk.totalMeditatedMillis / 60_000L).toInt(),
+                    distanceKm = distanceMeters / 1_000.0,
+                    meditationMin = (meditatedMillis / 60_000L).toInt(),
                     talkMin = talkMin,
                 ),
             )
@@ -197,6 +216,7 @@ class WalkFinalizationObserver @Inject constructor(
             throw cancel
         } catch (t: Throwable) {
             Log.w(TAG, "collective recordWalk failed", t)
+            null
         }
         try {
             widgetRefreshScheduler.scheduleRefresh()
@@ -220,6 +240,8 @@ class WalkFinalizationObserver @Inject constructor(
         } catch (t: Throwable) {
             Log.w(TAG, "metric cache compute failed for walk $walkId", t)
         }
+        // [WalkFinishedReceiver] keeps the process alive only until this returns.
+        contribution?.join()
     }
 
     private companion object {
