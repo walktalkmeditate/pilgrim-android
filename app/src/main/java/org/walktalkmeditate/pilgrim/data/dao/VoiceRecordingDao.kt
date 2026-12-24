@@ -84,6 +84,9 @@ interface VoiceRecordingDao {
     @Query("SELECT * FROM voice_recordings ORDER BY start_timestamp DESC")
     fun observeAll(): Flow<List<VoiceRecording>>
 
+    @Query("SELECT COALESCE(SUM(duration_millis), 0) FROM voice_recordings WHERE walk_id = :walkId")
+    suspend fun talkMillisForWalk(walkId: Long): Long
+
     @Query("SELECT COUNT(*) FROM voice_recordings WHERE walk_id = :walkId")
     suspend fun countForWalk(walkId: Long): Int
 

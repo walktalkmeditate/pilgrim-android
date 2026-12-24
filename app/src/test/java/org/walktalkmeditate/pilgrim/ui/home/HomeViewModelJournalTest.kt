@@ -132,8 +132,8 @@ class HomeViewModelJournalTest {
     }
 
     @Test
-    fun `an archived walk keeps the walking time it was archived with`() = runTest(dispatcher) {
-        val numbers = SealNumbers(distance = 2_000.0, active = 480.5, meditate = 60.0, talk = 0.0)
+    fun `an archived walk keeps the walking and talking time it was archived with`() = runTest(dispatcher) {
+        val numbers = SealNumbers(distance = 2_000.0, active = 480.5, meditate = 60.0, talk = 120.4)
         runBlocking {
             db.walkDao().insert(
                 Walk(
@@ -148,6 +148,7 @@ class HomeViewModelJournalTest {
             var item = awaitItem()
             while (item !is JournalUiState.Loaded || !item.snapshots[0].isArchived) item = awaitItem()
             assertEquals(480.0, item.snapshots[0].durationSec, 0.0)
+            assertEquals(120L, item.snapshots[0].talkDurationSec)
             assertEquals(2_000.0, item.snapshots[0].distanceM, 0.0)
             cancelAndIgnoreRemainingEvents()
         }
