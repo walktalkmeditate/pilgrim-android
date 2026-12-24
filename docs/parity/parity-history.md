@@ -1,6 +1,6 @@
 # Parity history
 
-The parity targets of Android 2.1.0 and 2.2.0, as `CLAUDE.md` recorded them while each release was being ported. Both have shipped. New features are built on both apps together.
+The parity targets of Android 2.1.0 and 2.2.0, as `CLAUDE.md` recorded them while each release was being ported. Both Android releases have shipped; iOS 2.2.0 had not as of 2026-12-24. New features are built on both apps together.
 
 **Next parity target: pilgrim-ios 2.2.0, `main` @ `6b112a5`** (in TestFlight, not yet tagged), for **Android 2.2.0** (owner decision 2026-12-22). Its KDoc cites iOS at `@6b112a5`. The iOS pull requests since `v2.1.0`:
 - **#127** (`d920f27`, Emaki, one ink painting a moon) and **#129** (`be7c8d3`, its crash fix, an iOS compiler matter): plan `docs/plans/2026-12-22-001-feat-emaki-port-plan.md`, PR #304 and the two after it.

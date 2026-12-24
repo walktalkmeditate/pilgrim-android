@@ -13,7 +13,8 @@ Native Kotlin + Jetpack Compose port of `../pilgrim-ios`. See `/Users/rubberduck
 ## iOS and Android
 
 - Build each feature on iOS and Android together. Before calling it done, compare screenshots of both and list anything one has that the other doesn't.
-- Android 2.2.0 shipped on 2026-12-23, built against iOS 2.2.0 at `6b112a5`. Earlier parity targets and what was ported from each iOS pull request are in `docs/parity/parity-history.md`.
+- Android 2.2.0 shipped on 2026-12-23, ahead of iOS 2.2.0, which was still in TestFlight on 2026-12-24. Android was built against iOS `6b112a5`, so any change made to iOS 2.2.0 before it ships needs the same change on Android.
+- Earlier parity targets and what was ported from each iOS pull request are in `docs/parity/parity-history.md`.
 - KDoc cites iOS code as `@<commit>`, the version it was written against. Leave existing pins as they are.
 
 ## Architecture
