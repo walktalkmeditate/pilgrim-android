@@ -378,19 +378,19 @@ fun PilgrimNavHost(
                 },
             )
         }
-        composable(Routes.SOUNDSCAPE_PICKER) {
+        composable(Routes.SOUNDSCAPE_PICKER) { entry ->
             SoundscapePickerScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.RECORDINGS_LIST) {
+        composable(Routes.RECORDINGS_LIST) { entry ->
             // Stage 10-D: Recordings list reachable from VoiceCard's
             // Recordings nav row (SettingsAction.OpenRecordings).
             // Tapping a section header navigates to that walk's
             // WalkSummary; launchSingleTop guards a double-tap from
             // pushing two summary entries.
             RecordingsListScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
                 onWalkClick = { walkId ->
                     navController.navigate(Routes.walkSummary(walkId)) {
                         launchSingleTop = true
@@ -398,7 +398,7 @@ fun PilgrimNavHost(
                 },
             )
         }
-        composable(Routes.SOUND_SETTINGS) {
+        composable(Routes.SOUND_SETTINGS) { entry ->
             // Stage 10-B: Bells & Soundscapes sub-screen. Routed from
             // AtmosphereCard's conditional nav row via
             // SettingsAction.OpenBellsAndSoundscapes. The screen reuses
@@ -410,13 +410,13 @@ fun PilgrimNavHost(
                 onAction = { action ->
                     handleSettingsAction(action, navController, soundsContext)
                 },
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.DATA_SETTINGS) {
+        composable(Routes.DATA_SETTINGS) { entry ->
             val dataSettingsContext = LocalContext.current
             org.walktalkmeditate.pilgrim.ui.settings.data.DataSettingsScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
                 onAction = { action ->
                     handleSettingsAction(action, navController, dataSettingsContext)
                 },
@@ -428,34 +428,34 @@ fun PilgrimNavHost(
                 onBack = { navController.popBackStack(Routes.WAYS_LIST, inclusive = true) },
             )
         }
-        composable(Routes.FEEDBACK) {
+        composable(Routes.FEEDBACK) { entry ->
             org.walktalkmeditate.pilgrim.ui.settings.connect.FeedbackScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.JOURNEY_VIEWER) {
+        composable(Routes.JOURNEY_VIEWER) { entry ->
             org.walktalkmeditate.pilgrim.ui.settings.data.JourneyViewerScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.JOURNEY_EDITOR) {
+        composable(Routes.JOURNEY_EDITOR) { entry ->
             org.walktalkmeditate.pilgrim.ui.settings.data.JourneyEditorScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.ABOUT) {
+        composable(Routes.ABOUT) { entry ->
             org.walktalkmeditate.pilgrim.ui.settings.about.AboutScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.APPEARANCE) {
+        composable(Routes.APPEARANCE) { entry ->
             org.walktalkmeditate.pilgrim.ui.settings.AppearanceScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.VOICE_GUIDE_PICKER) {
+        composable(Routes.VOICE_GUIDE_PICKER) { entry ->
             VoiceGuidePickerScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
                 onOpenPack = { packId ->
                     // Same nav pattern as Goshuin → Summary: launchSingleTop
                     // plus popUpTo(picker) so cross-pack double-tap never
@@ -474,9 +474,9 @@ fun PilgrimNavHost(
                     type = NavType.StringType
                 },
             ),
-        ) {
+        ) { entry ->
             VoiceGuidePackDetailScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
         composable(
@@ -673,14 +673,14 @@ fun PilgrimNavHost(
                     type = NavType.LongType
                 },
             ),
-        ) {
+        ) { entry ->
             org.walktalkmeditate.pilgrim.ui.walk.share.WalkShareScreen(
-                onDone = { navController.popBackStack() },
+                onDone = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.GOSHUIN) {
+        composable(Routes.GOSHUIN) { entry ->
             GoshuinScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
                 onSealTap = { walkId ->
                     // launchSingleTop only dedupes the SAME route
                     // string; two different walkIds tapped within
@@ -799,12 +799,8 @@ fun PilgrimNavHost(
     // the journal scroll regardless of the entry point.
     LaunchedEffect(pendingDeepLink, currentEntry?.destination?.route) {
         val link = pendingDeepLink ?: return@LaunchedEffect
-        val currentRoute = currentEntry?.destination?.route ?: return@LaunchedEffect
-        if (currentRoute == Routes.PERMISSIONS) {
-            // Auto-nav to PATH is in flight; wait for it to land
-            // before consuming the deep link.
-            return@LaunchedEffect
-        }
+        val currentRoute = currentEntry?.destination?.route
+        if (deepLinkWaits(currentRoute)) return@LaunchedEffect
         if (link is org.walktalkmeditate.pilgrim.widget.DeepLinkTarget.ActiveWalk) {
             val alreadyInSession = currentRoute == Routes.ACTIVE_WALK ||
                 currentRoute == Routes.MEDITATION
@@ -912,6 +908,9 @@ internal fun activeWalkMode(mode: WalkMode, honorWay: HonorWayChoice?): WalkMode
     if (mode == WalkMode.Honor && honorWay == null) WalkMode.Wander else mode
 
 private val SETUP_ROUTES = setOf(Routes.WELCOME, Routes.PERMISSIONS, Routes.BREATH)
+
+/** A widget or notification tap is kept until setup is over, or it would skip the rest of it. */
+internal fun deepLinkWaits(currentRoute: String?): Boolean = currentRoute == null || currentRoute in SETUP_ROUTES
 
 /** The routes the Honor routing asks the back stack about. */
 private val HONOR_TRACKED_ROUTES = listOf(
@@ -1294,7 +1293,14 @@ internal fun NavController.showsLinkedRoutePage(link: HonorRouteLink): Boolean {
  * [entryId]'s page goes, so a slide-down that ends after a newer link
  * replaced the page closes nothing.
  */
-internal fun NavController.closeRouteLinkPage(entryId: String) {
+internal fun NavController.closeRouteLinkPage(entryId: String) = leaveScreen(entryId)
+
+/**
+ * A pushed screen's Back or Done: only [entryId]'s screen goes. It stays
+ * touchable while it fades out, and a second tap would otherwise pop the
+ * screen beneath it too.
+ */
+internal fun NavController.leaveScreen(entryId: String) {
     if (currentBackStackEntry?.id == entryId) popBackStack()
 }
 

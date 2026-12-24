@@ -748,6 +748,30 @@ class PilgrimNavHostTest {
         onMain { assertEquals(19, nav.currentBackStackEntry?.arguments?.getInt(PilgrimageRouteViewModel.ARG_FOCUS)) }
     }
 
+    // The first tap's screen stays touchable while it fades out.
+    @Test
+    fun `a second tap on Back leaves the screen beneath it alone`() {
+        val nav = honorBackStack(start = Routes.PATH)
+        onMain { nav.navigate(Routes.HOME) }
+        onMain { nav.navigate(Routes.walkSummary(7L)) }
+        val summary = composeRule.runOnIdle { nav.currentBackStackEntry!!.id }
+
+        onMain { nav.leaveScreen(summary) }
+        onMain { nav.leaveScreen(summary) }
+
+        onMain { assertEquals(Routes.HOME, nav.currentDestination?.route) }
+    }
+
+    @Test
+    fun `a widget tap waits for the whole setup, not only its last screen`() {
+        for (setup in listOf(null, Routes.WELCOME, Routes.BREATH, Routes.PERMISSIONS)) {
+            assertTrue("$setup", deepLinkWaits(setup))
+        }
+        for (screen in listOf(Routes.PATH, Routes.HOME, Routes.ACTIVE_WALK, Routes.WALK_SUMMARY_PATTERN)) {
+            assertFalse(screen, deepLinkWaits(screen))
+        }
+    }
+
     // iOS `testChoosingAStageInsideTheRouteSheetParksTheWay`.
     @Test
     fun `choosing a stage on a link page opens its overview in the page's place, over Path`() {
