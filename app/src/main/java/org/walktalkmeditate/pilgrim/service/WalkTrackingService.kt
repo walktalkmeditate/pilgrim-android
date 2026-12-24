@@ -27,10 +27,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.walktalkmeditate.pilgrim.MainActivity
@@ -395,32 +397,11 @@ class WalkTrackingService : Service() {
                 }
         }
 
-        // Persist the step count every 30s while Active so an OEM
-        // mid-walk kill (e.g. OnePlus o-kill at 24min in walk 16) can
-        // be recovered with the last live counter. Previously
-        // `updateSteps` fired only on the Finish path
-        // (WalkEffect.PersistWalk), so any kill-then-recoverStaleWalks
-        // path produced a NULL `walk.steps` and the Steps row hid on
-        // the summary. `collectLatest` rotates the inner block on
-        // state changes so the ticker auto-cancels when leaving
-        // Active.
+        // The walk screen runs in the UI process and shows the saved
+        // count, and a restored or recovered walk has nothing else to
+        // go on after an OEM kills this process mid-walk.
         stepFlushJob = scope.launch {
-            controller.state.collectLatest { state ->
-                if (state is org.walktalkmeditate.pilgrim.domain.WalkState.Active) {
-                    val walkId = state.walk.walkId
-                    while (isActive) {
-                        delay(STEP_FLUSH_INTERVAL_MS)
-                        val steps = controller.liveSteps.value ?: continue
-                        try {
-                            repository.updateSteps(walkId, steps)
-                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                            throw ce
-                        } catch (t: Throwable) {
-                            Log.w(TAG, "step flush failed for walk $walkId", t)
-                        }
-                    }
-                }
-            }
+            saveStepsWhileActive(controller.state, { controller.liveSteps.value }, repository::updateSteps)
         }
 
         // Whisper proximity auto-play runs HERE (in :tracker) rather than
@@ -1244,6 +1225,36 @@ class WalkTrackingService : Service() {
 
         fun startIntent(context: Context): Intent =
             Intent(context, WalkTrackingService::class.java).apply { action = ACTION_START }
+
+        /**
+         * Saves the live step count every [STEP_FLUSH_INTERVAL_MS] while a
+         * walk is Active. Keyed on the walk's id, not on the state: every
+         * GPS fix is a new Active state, and restarting the wait on each
+         * one meant it never ended while the walker moved.
+         */
+        internal suspend fun saveStepsWhileActive(
+            state: Flow<WalkState>,
+            liveSteps: () -> Int?,
+            save: suspend (walkId: Long, steps: Int) -> Unit,
+        ) {
+            state
+                .map { (it as? WalkState.Active)?.walk?.walkId }
+                .distinctUntilChanged()
+                .collectLatest { walkId ->
+                    if (walkId == null) return@collectLatest
+                    while (true) {
+                        delay(STEP_FLUSH_INTERVAL_MS)
+                        val steps = liveSteps() ?: continue
+                        try {
+                            save(walkId, steps)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "step flush failed for walk $walkId", t)
+                        }
+                    }
+                }
+        }
 
         /**
          * Pure decision: given the latest observed [state] and whether

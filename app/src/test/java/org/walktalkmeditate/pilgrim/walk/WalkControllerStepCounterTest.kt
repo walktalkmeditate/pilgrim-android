@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -144,6 +145,67 @@ class WalkControllerStepCounterTest {
 
         assertEquals(62, repository.getWalk(walk.id)?.steps)
         assertNull(controller.liveSteps.value)
+    }
+
+    /** What a new `:tracker` process builds: the walk is in Room, the counter has seen nothing. */
+    private suspend fun restoreInNewProcess(): WalkController {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        return WalkControllerImpl(repository, clock, StepCounter(context), FixedReleaseFlags(honor = true))
+            .also { assertNotNull(it.restoreActiveWalk()) }
+    }
+
+    @Test
+    fun `a restored walk counts on from its saved steps`() = runTest {
+        val walk = controller.startWalk()
+        repository.updateSteps(walk.id, 4_000)
+
+        val revived = restoreInNewProcess()
+        assertEquals(4_000, revived.liveSteps.value)
+        emit(90_000L)
+        emit(90_250L)
+        assertEquals(4_250, revived.liveSteps.value)
+        revived.finishWalk()
+
+        assertEquals(4_250, repository.getWalk(walk.id)?.steps)
+    }
+
+    @Test
+    fun `a walk restored while paused counts on after it resumes`() = runTest {
+        val walk = controller.startWalk()
+        repository.updateSteps(walk.id, 4_000)
+        controller.pauseWalk()
+
+        val revived = restoreInNewProcess()
+        emit(90_000L)
+        assertEquals("paused steps are not counted", 4_000, revived.liveSteps.value)
+        revived.resumeWalk()
+        emit(90_300L)
+        emit(90_310L)
+        revived.finishWalk()
+
+        assertEquals(4_010, repository.getWalk(walk.id)?.steps)
+    }
+
+    @Test
+    fun `a walk restored while meditating keeps its steps when it is finished there`() = runTest {
+        val walk = controller.startWalk()
+        repository.updateSteps(walk.id, 4_000)
+        controller.startMeditation()
+
+        restoreInNewProcess().finishWalk()
+
+        assertEquals(4_000, repository.getWalk(walk.id)?.steps)
+    }
+
+    @Test
+    fun `finishing without a step sensor keeps the saved steps`() = runTest {
+        val walk = controller.startWalk()
+        repository.updateSteps(walk.id, 4_000)
+        shadow.removeSensor(shadow.getSensorList(Sensor.TYPE_STEP_COUNTER).single())
+
+        restoreInNewProcess().finishWalk()
+
+        assertEquals(4_000, repository.getWalk(walk.id)?.steps)
     }
 
     @Test

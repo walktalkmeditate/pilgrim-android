@@ -583,14 +583,15 @@ class WalkControllerImpl @Inject constructor(
         // Without this, a tracker o-kill + REDELIVER_INTENT revival
         // leaves the controller in Active state but the sensor
         // unregistered — every step the user walks after revival is
-        // silently dropped, walk.steps stays at the last flushed
-        // value (or null if nothing flushed pre-revival). Only fire
-        // start() on Active restoration; for Paused/Meditating the
-        // sensor should stay off (iOS parity StepCounter.swift:75-83),
-        // and the next resume/end-meditation transition's
-        // syncStepCounter() will resume the counter at that point.
+        // silently dropped. The counter goes on from the saved count,
+        // or the next flush would replace it with the steps since the
+        // revival. For Paused/Meditating the sensor stays off (iOS
+        // parity StepCounter.swift:75-83) until the next resume /
+        // end-meditation transition's syncStepCounter().
         if (restored is WalkState.Active) {
-            stepCounter.start()
+            stepCounter.start(countedBefore = walk.steps)
+        } else {
+            stepCounter.startPaused(countedBefore = walk.steps)
         }
         Log.i(
             TAG,
@@ -706,8 +707,9 @@ class WalkControllerImpl @Inject constructor(
                         "the database. The in-memory state and persisted walk have diverged."
                 }
                 // iOS parity Walk.steps: capture step-counter diff at finish.
-                val steps = stepCounter.stop()
-                repository.updateSteps(walkId = effect.walkId, steps = steps)
+                // Null says the sensor never answered, not that the count
+                // saved during the walk is wrong.
+                stepCounter.stop()?.let { repository.updateSteps(walkId = effect.walkId, steps = it) }
                 // Before the state flips, so the service's SelfStop can't
                 // cancel it; a step that fails is retried at the next launch.
                 repository.runHonorFinalize(effect.walkId)
