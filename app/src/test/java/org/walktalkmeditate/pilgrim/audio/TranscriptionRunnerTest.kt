@@ -241,6 +241,60 @@ class TranscriptionRunnerTest {
     }
 
     @Test
+    fun `whisper's silence tags become NO_SPEECH_PLACEHOLDER`() = runBlocking {
+        for (tag in listOf("[BLANK_AUDIO]", "[ Silence ]", "[NO_SPEECH]", "(blank_audio)", "(no_speech)", " [BLANK_AUDIO] [BLANK_AUDIO]")) {
+            val walk = repository.startWalk(startTimestamp = 0L)
+            val recording = insertRecording(walk.id)
+            engine.resultText = tag
+
+            runner.transcribePending(walk.id)
+
+            val updated = repository.getVoiceRecording(recording.id)!!
+            assertEquals(tag, VoiceRecording.NO_SPEECH_PLACEHOLDER, updated.transcription)
+            assertNull(tag, updated.wordsPerMinute)
+        }
+    }
+
+    @Test
+    fun `a silence tag inside speech is dropped from the transcript and its pace`() = runBlocking {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        val recording = insertRecording(walk.id, durationMillis = 60_000L)
+        engine.resultText = "the river [BLANK_AUDIO] was loud"
+
+        runner.transcribePending(walk.id)
+
+        val updated = repository.getVoiceRecording(recording.id)!!
+        assertEquals("the river was loud", updated.transcription)
+        assertEquals(4.0, updated.wordsPerMinute!!, 0.001)
+    }
+
+    @Test
+    fun `spoken brackets and the word silence are kept`() = runBlocking {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        val recording = insertRecording(walk.id)
+        engine.resultText = "a long silence [laughs] (and wind)"
+
+        runner.transcribePending(walk.id)
+
+        assertEquals(
+            "a long silence [laughs] (and wind)",
+            repository.getVoiceRecording(recording.id)!!.transcription,
+        )
+    }
+
+    @Test
+    fun `a recording whose audio is gone is skipped and stays untranscribed`() = runBlocking {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        val gone = insertRecording(walk.id, writeAudio = false)
+
+        val outcome = runner.transcribePending(walk.id)
+
+        assertEquals(Result.success(0), outcome)
+        assertTrue(engine.transcribeCalls.isEmpty())
+        assertNull(repository.getVoiceRecording(gone.id)!!.transcription)
+    }
+
+    @Test
     fun `per-recording engine failure does not abort the batch`() = runBlocking {
         val walk = repository.startWalk(startTimestamp = 0L)
         val first = insertRecording(walk.id)
@@ -742,6 +796,7 @@ class TranscriptionRunnerTest {
         transcription: String? = null,
         durationMillis: Long = 5_000L,
         fileRelativePath: String? = null,
+        writeAudio: Boolean = true,
     ): VoiceRecording = runBlocking {
         // Strictly-monotonic timestamps so the DAO's
         // ORDER BY start_timestamp ASC produces deterministic batch
@@ -757,6 +812,11 @@ class TranscriptionRunnerTest {
             transcription = transcription,
         )
         val id = repository.recordVoice(recording)
+        if (writeAudio && recording.fileRelativePath.startsWith("recordings/")) {
+            val audio = File(context.filesDir, recording.fileRelativePath)
+            audio.parentFile?.mkdirs()
+            audio.writeBytes(ByteArray(64))
+        }
         recording.copy(id = id)
     }
 }

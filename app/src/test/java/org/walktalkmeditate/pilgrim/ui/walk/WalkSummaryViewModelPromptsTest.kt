@@ -204,6 +204,7 @@ class WalkSummaryViewModelPromptsTest {
                 context = context,
             ),
             transcriptionScheduler = object : org.walktalkmeditate.pilgrim.audio.TranscriptionScheduler { override fun scheduleForWalk(walkId: Long) {}; override fun rescheduleForWalk(walkId: Long) {} },
+            recordingFiles = org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem(context),
             waveformCache = org.walktalkmeditate.pilgrim.audio.WaveformCache(
                 fileSystem = org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem(context),
             ),

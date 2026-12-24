@@ -770,6 +770,8 @@ fun WalkSummaryScreen(
                                 .collectAsStateWithLifecycle()
                             val waveforms by viewModel.waveforms
                                 .collectAsStateWithLifecycle()
+                            val unavailableRecordingIds by viewModel.unavailableRecordingIds
+                                .collectAsStateWithLifecycle()
                             Spacer(Modifier.height(PilgrimSpacing.normal))
                             VoiceRecordingsSection(
                                 walkStartTimestamp = s.summary.walk.startTimestamp,
@@ -789,10 +791,11 @@ fun WalkSummaryScreen(
                                 onPlay = viewModel::playRecording,
                                 onPause = viewModel::pausePlayback,
                                 onCycleSpeed = viewModel::cyclePlaybackSpeed,
-                                onSeek = viewModel::seekPlayback,
+                                onSeek = viewModel::seekRecording,
                                 onSaveTranscription = viewModel::saveTranscription,
                                 onRetranscribe = viewModel::retranscribeRecording,
                                 onEnsureWaveform = viewModel::ensureWaveform,
+                                unavailableRecordingIds = unavailableRecordingIds,
                                 pendingSubstate = pendingSubstate,
                                 retranscribeEnabled = retranscribeEnabled,
                                 manualTranscribingIds = manualTranscribingIds,

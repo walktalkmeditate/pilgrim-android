@@ -668,6 +668,29 @@ class RecordingsListViewModelTest {
             assertEquals(listOf(walk.id), scheduler.scheduledWalkIds)
         }
 
+    @Test
+    fun `onRetranscribe leaves the transcript alone when the audio is gone`() = runTest(dispatcher) {
+        installLegacyTiny()
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val withoutAudio = insertRecording(
+            walkId = walk.id,
+            startAt = 10_000L,
+            transcription = "the only copy",
+            writeAudio = false,
+        )
+        val withAudio = insertRecording(walkId = walk.id, startAt = 20_000L, transcription = "old transcription")
+
+        val vm = newViewModel()
+        awaitRetranscribeEnabled(vm)
+        vm.onRetranscribe(withoutAudio.id)
+        vm.onRetranscribe(withAudio.id)
+        awaitTranscriptionCleared(withAudio.id)
+
+        assertEquals("the only copy", repository.getVoiceRecording(withoutAudio.id)?.transcription)
+        assertFalse(withoutAudio.id in vm.manualTranscribing.value)
+    }
+
     // U10 gating through the U11 window: the transitional tiny keeps
     // the gate open while base delivery work is in flight — usability
     // is split from the delivery display, so Downloading never closes
@@ -835,6 +858,7 @@ class RecordingsListViewModelTest {
         startAt: Long,
         transcription: String? = null,
         wpm: Double? = null,
+        writeAudio: Boolean = true,
     ): VoiceRecording = runBlocking {
         val walk = repository.getWalk(walkId)!!
         val rec = VoiceRecording(
@@ -847,6 +871,11 @@ class RecordingsListViewModelTest {
             wordsPerMinute = wpm,
         )
         val id = repository.recordVoice(rec)
+        if (writeAudio) {
+            val audio = fileSystem.absolutePath(rec.fileRelativePath)
+            audio.parentFile?.mkdirs()
+            audio.writeBytes(ByteArray(64))
+        }
         rec.copy(id = id)
     }
 

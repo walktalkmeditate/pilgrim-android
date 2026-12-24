@@ -249,10 +249,11 @@ class HomeViewModel internal constructor(
                     val events = repository.walkEventsFor(walk.id)
                     val (talkSec, meditateSec) = repository.activitySumsFor(walk.id, walk)
                     val distanceM = walk.distanceMeters ?: walkDistanceMeters(samples)
-                    // The pauses of an archived walk are gone, so its rows would count them as walking.
-                    val archivedActive = walk.sealNumbers?.active?.takeIf { walk.uuid in archivedUuids }
-                    val activeDur = archivedActive?.toLong() ?: WalkMetricsMath.computeActiveDurationSeconds(walk, events)
-                    WalkInputs(walk, distanceM, activeDur, talkSec, meditateSec)
+                    // The pauses and recordings of an archived walk are gone, so its rows would count
+                    // the pauses as walking and find no talk.
+                    val archived = walk.sealNumbers?.takeIf { walk.uuid in archivedUuids }
+                    val activeDur = archived?.active?.toLong() ?: WalkMetricsMath.computeActiveDurationSeconds(walk, events)
+                    WalkInputs(walk, distanceM, activeDur, archived?.talk?.toLong() ?: talkSec, meditateSec)
                 }
             }.awaitAll()
         }

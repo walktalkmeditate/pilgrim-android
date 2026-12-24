@@ -18,6 +18,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Battery2Bar
@@ -232,10 +233,11 @@ fun VoiceRecordingsSection(
     onPlay: (VoiceRecording) -> Unit,
     onPause: () -> Unit,
     onCycleSpeed: () -> Unit,
-    onSeek: (Float) -> Unit,
+    onSeek: (VoiceRecording, Float) -> Unit,
     onSaveTranscription: (recordingId: Long, newText: String) -> Unit,
     onRetranscribe: (recordingId: Long) -> Unit,
     onEnsureWaveform: (recordingId: Long, relativePath: String) -> Unit,
+    unavailableRecordingIds: Set<Long>,
     pendingSubstate: PendingTranscriptionSubstate,
     retranscribeEnabled: Boolean,
     // Optimistic post-press feedback (v1.3.0 QA finding): ids the VM
@@ -298,9 +300,11 @@ fun VoiceRecordingsSection(
         recordings.forEachIndexed { index, recording ->
             val isActive = playbackUiState.playingRecordingId == recording.id
             val isThisRowPlaying = isActive && playbackUiState.isPlaying
+            val hasAudio = recording.id !in unavailableRecordingIds
             VoiceRecordingRow(
                 indexLabel = index + 1,
                 recording = recording,
+                hasAudio = hasAudio,
                 walkStartTimestamp = walkStartTimestamp,
                 isPlaying = isThisRowPlaying,
                 isActive = isActive,
@@ -311,7 +315,7 @@ fun VoiceRecordingsSection(
                 waveformSamples = waveforms[recording.id],
                 onPlay = { onPlay(recording) },
                 onPause = onPause,
-                onSeek = onSeek,
+                onSeek = { fraction -> onSeek(recording, fraction) },
                 onCycleSpeed = onCycleSpeed,
                 onSaveTranscription = { newText -> onSaveTranscription(recording.id, newText) },
                 onRetranscribe = { onRetranscribe(recording.id) },
@@ -320,14 +324,15 @@ fun VoiceRecordingsSection(
                 },
                 // Only null-transcription rows render the substate;
                 // passing null keeps transcribed rows' params stable
-                // across download-progress emissions.
-                pendingSubstate = if (recording.transcription == null) pendingSubstate else null,
+                // across download-progress emissions. Without audio
+                // there is nothing to transcribe, so nothing is pending.
+                pendingSubstate = if (recording.transcription == null && hasAudio) pendingSubstate else null,
                 // U6: a batch in flight overrides the substate the SAME
                 // way an optimistic manual-press marker does — both mean
                 // "don't show the chip, something is genuinely running."
-                isManualTranscribing = recording.transcription == null &&
+                isManualTranscribing = recording.transcription == null && hasAudio &&
                     (recording.id in manualTranscribingIds || isBatchInFlight),
-                retranscribeEnabled = retranscribeEnabled,
+                retranscribeEnabled = retranscribeEnabled && hasAudio,
                 onManualTranscribe = onManualTranscribe,
                 onOpenModelDownloadSheet = onOpenModelDownloadSheet,
                 onRetryModelDownload = onRetryModelDownload,
@@ -340,6 +345,7 @@ fun VoiceRecordingsSection(
 private fun VoiceRecordingRow(
     indexLabel: Int,
     recording: VoiceRecording,
+    hasAudio: Boolean,
     walkStartTimestamp: Long,
     isPlaying: Boolean,
     isActive: Boolean,
@@ -360,91 +366,29 @@ private fun VoiceRecordingRow(
     onOpenModelDownloadSheet: () -> Unit,
     onRetryModelDownload: () -> Unit,
 ) {
-    LaunchedEffect(recording.id) { onEnsureWaveform() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = PilgrimSpacing.xs),
         verticalArrangement = Arrangement.spacedBy(PilgrimSpacing.small),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(PilgrimSpacing.small),
-        ) {
-            Icon(
-                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = stringResource(
-                    if (isPlaying) R.string.recording_pause else R.string.recording_play,
-                ),
-                tint = pilgrimColors.stone,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = if (isPlaying) onPause else onPlay)
-                    .padding(2.dp),
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.recording_index_label, indexLabel),
-                    style = pilgrimType.body,
-                    color = pilgrimColors.ink,
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(PilgrimSpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = WalkFormat.duration(recording.durationMillis),
-                        style = pilgrimType.caption,
-                        color = pilgrimColors.fog,
-                    )
-                    if (recording.isEnhanced) {
-                        Text(text = "·", style = pilgrimType.caption, color = pilgrimColors.fog)
-                        Text(
-                            text = stringResource(R.string.recording_enhanced_label),
-                            style = pilgrimType.caption,
-                            color = pilgrimColors.stone,
-                        )
-                    }
-                }
-            }
-            Text(
-                text = remember(recording.startTimestamp) {
-                    DateFormat.getTimeInstance(DateFormat.SHORT, Locale.getDefault())
-                        .format(Date(recording.startTimestamp))
-                },
-                style = pilgrimType.caption,
-                color = pilgrimColors.fog,
-            )
-            SpeedPill(playbackSpeed = playbackSpeed, onCycle = onCycleSpeed)
-        }
-        if (waveformSamples != null && waveformSamples.isNotEmpty()) {
-            org.walktalkmeditate.pilgrim.ui.walk.summary.WaveformBarView(
-                samples = waveformSamples,
-                playbackPositionMillisFlow = if (isActive) playbackPositionMillisFlow else null,
-                durationMillis = recording.durationMillis,
-                onSeek = { fraction ->
-                    if (isActive) {
-                        onSeek(fraction)
-                    } else {
-                        onPlay()
-                        onSeek(fraction)
-                    }
-                },
+        if (hasAudio) {
+            RecordingPlayer(
+                indexLabel = indexLabel,
+                recording = recording,
+                isPlaying = isPlaying,
+                isActive = isActive,
+                playbackPositionMillisFlow = playbackPositionMillisFlow,
+                playbackSpeed = playbackSpeed,
+                waveformSamples = waveformSamples,
+                onPlay = onPlay,
+                onPause = onPause,
+                onSeek = onSeek,
+                onCycleSpeed = onCycleSpeed,
+                onEnsureWaveform = onEnsureWaveform,
             )
         } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(28.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(pilgrimColors.fog.copy(alpha = 0.15f)),
-            )
+            RecordingUnavailable()
         }
         when (val transcription = recording.transcription) {
             null -> if (isManualTranscribing) {
@@ -472,6 +416,118 @@ private fun VoiceRecordingRow(
                 retranscribeEnabled = retranscribeEnabled,
             )
         }
+    }
+}
+
+/** Emits into its caller's Column, which spaces the controls and the waveform. */
+@Composable
+private fun RecordingPlayer(
+    indexLabel: Int,
+    recording: VoiceRecording,
+    isPlaying: Boolean,
+    isActive: Boolean,
+    playbackPositionMillisFlow: kotlinx.coroutines.flow.StateFlow<Long>,
+    playbackSpeed: Float,
+    waveformSamples: FloatArray?,
+    onPlay: () -> Unit,
+    onPause: () -> Unit,
+    onSeek: (Float) -> Unit,
+    onCycleSpeed: () -> Unit,
+    onEnsureWaveform: () -> Unit,
+) {
+    LaunchedEffect(recording.id) { onEnsureWaveform() }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(PilgrimSpacing.small),
+    ) {
+        Icon(
+            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+            contentDescription = stringResource(
+                if (isPlaying) R.string.recording_pause else R.string.recording_play,
+            ),
+            tint = pilgrimColors.stone,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(32.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = if (isPlaying) onPause else onPlay)
+                .padding(2.dp),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.recording_index_label, indexLabel),
+                style = pilgrimType.body,
+                color = pilgrimColors.ink,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(PilgrimSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = WalkFormat.duration(recording.durationMillis),
+                    style = pilgrimType.caption,
+                    color = pilgrimColors.fog,
+                )
+                if (recording.isEnhanced) {
+                    Text(text = "·", style = pilgrimType.caption, color = pilgrimColors.fog)
+                    Text(
+                        text = stringResource(R.string.recording_enhanced_label),
+                        style = pilgrimType.caption,
+                        color = pilgrimColors.stone,
+                    )
+                }
+            }
+        }
+        Text(
+            text = remember(recording.startTimestamp) {
+                DateFormat.getTimeInstance(DateFormat.SHORT, Locale.getDefault())
+                    .format(Date(recording.startTimestamp))
+            },
+            style = pilgrimType.caption,
+            color = pilgrimColors.fog,
+        )
+        SpeedPill(playbackSpeed = playbackSpeed, onCycle = onCycleSpeed)
+    }
+    if (waveformSamples != null && waveformSamples.isNotEmpty()) {
+        org.walktalkmeditate.pilgrim.ui.walk.summary.WaveformBarView(
+            samples = waveformSamples,
+            playbackPositionMillisFlow = if (isActive) playbackPositionMillisFlow else null,
+            durationMillis = recording.durationMillis,
+            onSeek = onSeek,
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(pilgrimColors.fog.copy(alpha = 0.15f)),
+        )
+    }
+}
+
+/** `VoiceRecordingRow.swift:119-129@6b112a5`. */
+@Composable
+private fun RecordingUnavailable() {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(PilgrimSpacing.small),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.MusicOff,
+            contentDescription = null,
+            tint = pilgrimColors.fog,
+            modifier = Modifier.size(24.dp),
+        )
+        Text(
+            text = stringResource(R.string.recording_unavailable_label),
+            style = pilgrimType.body,
+            color = pilgrimColors.fog,
+        )
     }
 }
 

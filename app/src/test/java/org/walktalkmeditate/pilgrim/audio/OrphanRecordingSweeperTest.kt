@@ -80,15 +80,44 @@ class OrphanRecordingSweeperTest {
     }
 
     @Test
-    fun `case_b orphan row deleted when WAV file is missing`() = runBlocking {
+    fun `a row whose audio was deleted keeps its transcript`() = runBlocking {
         val walk = repository.startWalk(startTimestamp = 0L)
-        // Insert a row whose file was never written to disk.
-        val recording = insertRecording(walk.id, fileRelativePath = "recordings/${walk.uuid}/never-written.wav")
+        val recording = insertRecording(
+            walk.id,
+            transcription = "the river was loud",
+            fileRelativePath = "recordings/${walk.uuid}/deleted.wav",
+        )
 
         val result = sweeper.sweep(walk.id)
 
-        assertEquals(1, result.orphanRowsDeleted)
-        assertNull(repository.getVoiceRecording(recording.id))
+        assertEquals(SweepResult(), result)
+        assertEquals("the river was loud", repository.getVoiceRecording(recording.id)?.transcription)
+    }
+
+    @Test
+    fun `an untranscribed row with no audio is kept and not rescheduled`() = runBlocking {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        val deleted = insertRecording(walk.id, fileRelativePath = "recordings/${walk.uuid}/deleted.wav")
+        val imported = insertRecording(walk.id, fileRelativePath = "")
+
+        val result = sweeper.sweep(walk.id)
+
+        assertEquals(SweepResult(), result)
+        assertNotNull(repository.getVoiceRecording(deleted.id))
+        assertNotNull(repository.getVoiceRecording(imported.id))
+        assertTrue(scheduler.scheduledWalkIds.isEmpty())
+    }
+
+    // Finishing mid-recording writes the file first and the row a moment later, while the summary's sweep runs.
+    @Test
+    fun `a file written moments ago is left for its row to arrive`() = runBlocking {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        val justRecorded = writeWav(walk.uuid, "just-recorded.wav", dataBytes = 100, ageMillis = 0L)
+
+        val result = sweeper.sweep(walk.id)
+
+        assertEquals(0, result.orphanFilesDeleted)
+        assertTrue(Files.exists(justRecorded))
     }
 
     @Test
@@ -121,12 +150,12 @@ class OrphanRecordingSweeperTest {
     }
 
     @Test
-    fun `mixed a_b_c_d in one sweep counts correctly`() = runBlocking {
+    fun `mixed cases in one sweep count correctly`() = runBlocking {
         val walk = repository.startWalk(startTimestamp = 0L)
         // (a) orphan file
         val orphanFile = writeWav(walk.uuid, "orphan.wav", dataBytes = 50)
-        // (b) row pointing at missing file
-        val orphanRow = insertRecording(walk.id, fileRelativePath = "recordings/${walk.uuid}/missing.wav")
+        // Row whose audio is gone
+        val rowWithoutAudio = insertRecording(walk.id, fileRelativePath = "recordings/${walk.uuid}/missing.wav")
         // (c) zombie: row + 0-byte WAV
         val zombieRow = insertRecording(walk.id, transcription = null)
         writeWav(walk.uuid, Path.of(zombieRow.fileRelativePath).fileName.toString(), dataBytes = 0)
@@ -137,12 +166,11 @@ class OrphanRecordingSweeperTest {
         val result = sweeper.sweep(walk.id)
 
         assertEquals(1, result.orphanFilesDeleted)
-        assertEquals(1, result.orphanRowsDeleted)
         assertEquals(1, result.zombieRowsDeleted)
         assertEquals(1, result.rescheduledWalks)
 
         assertFalse(Files.exists(orphanFile))
-        assertNull(repository.getVoiceRecording(orphanRow.id))
+        assertNotNull(repository.getVoiceRecording(rowWithoutAudio.id))
         assertNull(repository.getVoiceRecording(zombieRow.id))
         assertNotNull(repository.getVoiceRecording(pendingRow.id))
         assertEquals(listOf(walk.id), scheduler.scheduledWalkIds)
@@ -213,14 +241,12 @@ class OrphanRecordingSweeperTest {
         // both before invoking.
         repository.finishWalk(walk1, endTimestamp = 60_000L)
         repository.finishWalk(walk2, endTimestamp = 160_000L)
-        // walk1 has an orphan file; walk2 has an orphan row.
         writeWav(walk1.uuid, "stray.wav", dataBytes = 10)
-        insertRecording(walk2.id, fileRelativePath = "recordings/${walk2.uuid}/missing.wav")
+        writeWav(walk2.uuid, "stray.wav", dataBytes = 10)
 
         val result = sweeper.sweepAll()
 
-        assertEquals(1, result.orphanFilesDeleted)
-        assertEquals(1, result.orphanRowsDeleted)
+        assertEquals(2, result.orphanFilesDeleted)
     }
 
     @Test
@@ -343,7 +369,12 @@ class OrphanRecordingSweeperTest {
         recording.copy(id = id)
     }
 
-    private fun writeWav(walkUuid: String, fileName: String, dataBytes: Int): Path {
+    private fun writeWav(
+        walkUuid: String,
+        fileName: String,
+        dataBytes: Int,
+        ageMillis: Long = 24 * 60 * 60_000L,
+    ): Path {
         val dir = context.filesDir.toPath().resolve("recordings/$walkUuid")
         Files.createDirectories(dir)
         val file = dir.resolve(fileName)
@@ -370,6 +401,7 @@ class OrphanRecordingSweeperTest {
             out.write(header.array())
             if (dataBytes > 0) out.write(ByteArray(dataBytes))
         }
+        file.toFile().setLastModified(System.currentTimeMillis() - ageMillis)
         return file
     }
 }

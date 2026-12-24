@@ -57,6 +57,8 @@ class VoiceRecordingsSectionTranscriptionTest {
         manualTranscribingIds: Set<Long> = emptySet(),
         autoTranscriptionSkipped: Boolean = false,
         isBatchInFlight: Boolean = false,
+        unavailableRecordingIds: Set<Long> = emptySet(),
+        onEnsureWaveform: () -> Unit = {},
         onManualTranscribe: () -> Unit = {},
         onOpenModelDownloadSheet: () -> Unit = {},
         onRetryModelDownload: () -> Unit = {},
@@ -78,10 +80,11 @@ class VoiceRecordingsSectionTranscriptionTest {
                     onPlay = {},
                     onPause = {},
                     onCycleSpeed = {},
-                    onSeek = {},
+                    onSeek = { _, _ -> },
                     onSaveTranscription = { _, _ -> },
                     onRetranscribe = { onRetranscribe() },
-                    onEnsureWaveform = { _, _ -> },
+                    onEnsureWaveform = { _, _ -> onEnsureWaveform() },
+                    unavailableRecordingIds = unavailableRecordingIds,
                     pendingSubstate = pendingSubstate,
                     retranscribeEnabled = retranscribeEnabled,
                     manualTranscribingIds = manualTranscribingIds,
@@ -124,6 +127,44 @@ class VoiceRecordingsSectionTranscriptionTest {
         composeRule.onNodeWithContentDescription("Play")
             .assertTouchWidthIsEqualTo(48.dp)
             .assertTouchHeightIsEqualTo(48.dp)
+    }
+
+    // --- Audio gone: deleted files and imported walks -------------------
+
+    @Test
+    fun audioGone_showsUnavailable_andKeepsTheTranscript() {
+        var waveformsAsked = 0
+        render(
+            unavailableRecordingIds = setOf(baseRecording.id),
+            onEnsureWaveform = { waveformsAsked++ },
+        )
+        composeRule.onNodeWithText("Recording unavailable").assertExists()
+        composeRule.onNodeWithText("short transcription").assertExists()
+        composeRule.onNodeWithContentDescription("Play").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(0, waveformsAsked) }
+    }
+
+    @Test
+    fun audioGone_offersNoRetranscribe() {
+        var retranscribes = 0
+        render(
+            unavailableRecordingIds = setOf(baseRecording.id),
+            onRetranscribe = { retranscribes++ },
+        )
+        composeRule.onNodeWithContentDescription("Retranscribe").assertIsNotEnabled()
+        composeRule.runOnIdle { assertEquals(0, retranscribes) }
+    }
+
+    @Test
+    fun audioGone_untranscribed_promisesNothing() {
+        render(
+            recording = baseRecording.copy(transcription = null),
+            unavailableRecordingIds = setOf(baseRecording.id),
+            isBatchInFlight = true,
+        )
+        composeRule.onNodeWithText("Recording unavailable").assertExists()
+        composeRule.onNodeWithText("Queued for transcription…").assertDoesNotExist()
+        composeRule.onNodeWithText("Transcribing…").assertDoesNotExist()
     }
 
     // --- U11 pending-substate rendering (spec section 3) ---------------
