@@ -157,6 +157,17 @@ class WalkViewModel @Inject constructor(
 ) : ViewModel() {
 
     /**
+     * The last walk, when it was already over as this screen opened: the
+     * @Singleton controller stays `Finished` until the next Start. iOS
+     * builds an `ActiveWalkViewModel` per walk and never sees it, so
+     * [walkIdOrNull] leaves it out; its route would otherwise be drawn
+     * before Start and keep the map off the walker's own location.
+     * Declared first: the eager flows below read it as they start.
+     */
+    private val walkOverBeforeOpening: Long? =
+        (controller.state.value as? WalkState.Finished)?.walk?.walkId
+
+    /**
      * iOS parity `ActiveWalkViewModel.swift:weatherSnapshot@db4196e`.
      * Set after `fetchAndPersistWeather` succeeds; cleared on every
      * terminal transition by the controller-state observer. Drives
@@ -1300,7 +1311,7 @@ class WalkViewModel @Inject constructor(
         is WalkState.Active -> state.walk.walkId
         is WalkState.Paused -> state.walk.walkId
         is WalkState.Meditating -> state.walk.walkId
-        is WalkState.Finished -> state.walk.walkId
+        is WalkState.Finished -> state.walk.walkId.takeUnless { it == walkOverBeforeOpening }
     }
 
     /** The snapshot [fetchAndPersistWeather] wrote to the walk row, read back; null until it has. */

@@ -81,6 +81,7 @@ import okhttp3.OkHttpClient
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.entity.Walk
+import org.walktalkmeditate.pilgrim.data.entity.Waypoint
 import org.walktalkmeditate.pilgrim.data.honor.WayStore
 import org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem
 import org.walktalkmeditate.pilgrim.domain.Clock
@@ -783,6 +784,52 @@ class WalkViewModelTest {
 
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun `a walk screen opened after a finished walk draws none of that walk`() = runTest(dispatcher) {
+        finishWalkWithRouteAndWaypoint()
+
+        val next = newViewModelWithWeather(FakeWeatherFetching(), lastKnown = stubLastKnown)
+        backgroundScope.launch { next.routePoints.collect {} }
+        backgroundScope.launch { next.waypoints.collect {} }
+        runCurrent()
+
+        assertTrue(controller.state.value is WalkState.Finished)
+        assertEquals(emptyList<LocationPoint>(), next.routePoints.value)
+        assertEquals(emptyList<Waypoint>(), next.waypoints.value)
+    }
+
+    @Test
+    fun `a walk screen opened after a finished walk draws its own walk once started`() = runTest(dispatcher) {
+        finishWalkWithRouteAndWaypoint()
+        val next = newViewModelWithWeather(FakeWeatherFetching(), lastKnown = stubLastKnown)
+        backgroundScope.launch { next.routePoints.collect {} }
+        runCurrent()
+
+        controller.startWalk(intention = null)
+        repository.recordLocation(
+            RouteDataSample(walkId = requireActiveWalkId(), timestamp = 4_100L, latitude = 48.0, longitude = 2.0),
+        )
+        runCurrent()
+
+        assertEquals(listOf(48.0), next.routePoints.value.map { it.latitude })
+    }
+
+    private suspend fun finishWalkWithRouteAndWaypoint() {
+        controller.startWalk(intention = null)
+        val walkId = requireActiveWalkId()
+        repository.recordLocations(
+            listOf(
+                RouteDataSample(walkId = walkId, timestamp = 1_100L, latitude = 35.0, longitude = 139.0),
+                RouteDataSample(walkId = walkId, timestamp = 1_200L, latitude = 35.001, longitude = 139.001),
+            ),
+        )
+        repository.addWaypoint(
+            Waypoint(walkId = walkId, timestamp = 1_150L, latitude = 35.0, longitude = 139.0),
+        )
+        clock.advanceTo(3_000L)
+        controller.finishWalk()
     }
 
     // ---------- Stage 2-C: recording surface ----------
