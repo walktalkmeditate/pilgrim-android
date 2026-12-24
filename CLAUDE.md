@@ -10,6 +10,10 @@ Native Kotlin + Jetpack Compose port of `../pilgrim-ios`. See `/Users/rubberduck
 - **Versioning**: Android's major.minor tracks the iOS release it is at parity with (Android 2.0.0 is iOS v2.0.0 parity); patch numbers are per-platform, so an Android-only hotfix is 2.0.1 whatever iOS does. versionCode follows the release pipeline (commit count). Releases 0.1.0 through 1.5.x predate this rule.
 - **Min SDK**: 28. **Target SDK**: 36. **Java toolchain**: 17.
 
+## iOS and Android
+
+- Build each feature on iOS and Android together. Before calling it done, compare screenshots of both and list anything one has that the other doesn't.
+
 ## Parity scope (frozen)
 
 **Next parity target: pilgrim-ios 2.2.0, `main` @ `6b112a5`** (in TestFlight, not yet tagged), for **Android 2.2.0** (owner decision 2026-12-22). Its KDoc cites iOS at `@6b112a5`. The iOS pull requests since `v2.1.0`:
