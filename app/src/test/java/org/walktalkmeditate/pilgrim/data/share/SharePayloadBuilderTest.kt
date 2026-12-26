@@ -222,6 +222,22 @@ class SharePayloadBuilderTest {
         assertEquals("rock", withToggleOn.waypoints[0].label)
     }
 
+    /**
+     * The worker counts UTF-16 units and refuses the whole share over one label past 100; an
+     * honored walk's arrival label is built from the Way's title, not typed.
+     */
+    @Test
+    fun `a long waypoint label is cut to what the worker accepts, never through an emoji`() {
+        val long = "Walked their way: " + "あ".repeat(80) + "👣👣👣"
+        val wps = listOf(
+            Waypoint(walkId = 1L, timestamp = 1_700_000_000_000L, latitude = 45.0, longitude = -70.0, label = long, icon = "leaf"),
+        )
+
+        val payload = SharePayloadBuilder.build(baseInputs(waypoints = wps), allOn().copy(includeWaypoints = true))
+
+        assertEquals("Walked their way: " + "あ".repeat(80) + "👣", payload.waypoints!!.single().label)
+    }
+
     @Test
     fun `nullable waypoint label and icon default to empty strings`() {
         val wps = listOf(
