@@ -306,6 +306,27 @@ class WalkTrackingHonorPipelineTest {
         assertEquals(HonorFinishKind.RECOVERED, dao.getMarker(uuid)!!.finishKind)
     }
 
+    @Test
+    fun `UI recovery finishing a wander while its redelivered start is pending leaves no phantom walk`() = runBlocking {
+        val ui = uiController()
+        val started = async(start = CoroutineStart.UNDISPATCHED) { ui.startWalk(intention = null, mode = WalkMode.Wander) }
+        val extras = WalkTrackingService.startExtrasFrom(shadowOf(app).nextStartedService, honorEnabled = true)
+        assertTrue(starter(session = null).resolve(extras))
+        val walk = started.await()
+
+        assertEquals(walk.id, uiController().recoverStaleWalks())
+
+        assertFalse(starter(session = null, controller = h.newController()).resolve(extras))
+        assertEquals(listOf(walk.id), h.repository.allWalks().map { it.id })
+    }
+
+    @Test
+    fun `a wander started while a walk is already on resolves to that walk`() = runBlocking {
+        val inProgress = h.controller.startWalk()
+
+        assertEquals(inProgress.id, uiController().startWalk(intention = null, mode = WalkMode.Wander).id)
+    }
+
     // During the walk
 
     @Test
