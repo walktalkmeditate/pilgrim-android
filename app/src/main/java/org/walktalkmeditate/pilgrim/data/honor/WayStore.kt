@@ -26,6 +26,8 @@ import org.walktalkmeditate.pilgrim.domain.Clock
 import org.walktalkmeditate.pilgrim.domain.honor.Way
 import org.walktalkmeditate.pilgrim.domain.honor.WayDateSerializer
 import org.walktalkmeditate.pilgrim.domain.honor.WayJson
+import org.walktalkmeditate.pilgrim.domain.honor.WaySource
+import org.walktalkmeditate.pilgrim.walk.honor.voiceOriginIndex
 
 /**
  * A walk's tie to the Way it honored (iOS `WayLink`, `WayStore.swift:3-9@7c200bf`).
@@ -38,6 +40,27 @@ data class WayLink(
     val theirSeconds: Double? = null,
     val yourSeconds: Double? = null,
 )
+
+/**
+ * For a caller about to write [file] back. Null only when there is no file.
+ * A failed read throws: it may succeed next time, and writing now would
+ * replace everything in it. A file that reads but doesn't [decode] never
+ * will, so it is set aside, kept but out of the way, rather than blocking
+ * every later write.
+ *
+ * @throws IOException when the file can't be read or set aside.
+ */
+internal fun <T> readForRewrite(file: File, decode: (String) -> T): T? {
+    if (!file.exists()) return null
+    val text = file.readText()
+    return try {
+        decode(text)
+    } catch (e: SerializationException) {
+        val aside = File(file.parentFile, "${file.nameWithoutExtension}-unreadable-${UUID.randomUUID()}.${file.extension}")
+        Files.move(file.toPath(), aside.toPath())
+        null
+    }
+}
 
 /** The engine's arrival numbers: the companion's timeline and the walker's own, in seconds. */
 data class WayArrival(val theirSeconds: Double, val yourSeconds: Double)
@@ -62,10 +85,10 @@ data class StagingFolder(val walkUuid: String, val lastTouchedMillis: Long, val 
  * ```
  * <base>/<way id>/way.json        the Way
  * <base>/<way id>/accepted.json   {"acceptedAt": …}, written once
- * <base>/<way id>/replies.json    {"<n>": "<recording path>"}
+ * <base>/<way id>/replies.json    {"<n, or an own walk's recording path>": "<recording path>"}
  * <base>/<way id>/media/          shared walks only
  * <base>/<way id>/.media-<path>.download.tmp   a media file still gathering (Android)
- * <base>/links/<walk uuid>.json   one WayLink per walk (Android)
+ * <base>/links/<walk uuid>.json   one WayLink per walk
  * <base>/staging/<walk uuid>/way.json   an own-walk or stage Way while it is walked (Android)
  * <base>/pilgrimage/replacing.txt                a Replace's swap marker
  * <base>/pilgrimage/<route>/route.json           a downloaded route's package
@@ -74,11 +97,10 @@ data class StagingFolder(val walkUuid: String, val lastTouchedMillis: Long, val 
  * <base>/pilgrimage/<route>/ledger.json.lock     the ledger's file lock (Android)
  * ```
  *
- * iOS keeps every link in one `index.json`, which one bad read followed by
- * a write empties (pilgrim-ios #107); here each walk's link is its own
- * file, so no write touches another walk's link. `links`, `staging` and
- * `pilgrimage` are not valid Way ids, so [list] steps over them as iOS's
- * steps over `pilgrimage` and `index.json`.
+ * Each walk's link is its own file, so no write touches another walk's
+ * link. iOS up to 2.2.0 kept them all in one `index.json`, which one bad
+ * read followed by a write emptied (pilgrim-ios #107). `links`, `staging`
+ * and `pilgrimage` are not valid Way ids, so [list] steps over them.
  *
  * Plain blocking file I/O on the caller's thread, as iOS's store is:
  * callers hop to an IO dispatcher. Building the store touches no file
@@ -122,6 +144,7 @@ class WayStore(
     val deletions: StateFlow<Long> = deletionCount.asStateFlow()
 
     fun save(way: Way) {
+        if (way.source is WaySource.OwnWalk) fileRepliesByRecording(way.id)
         saveEncoded(way.id, WayJson.encode(way))
     }
 
@@ -327,29 +350,98 @@ class WayStore(
 
     fun diskUsage(ways: List<Way>): Long = ways.sumOf { diskUsage(it.id) }
 
-    /** Reply recordings by the `n` of the voice they answer; keys that aren't integers are dropped. */
-    fun replies(id: String): Map<Int, String> {
-        if (!isValidId(id)) return emptyMap()
-        val text = readText(File(directory(id), REPLIES_FILE)) ?: return emptyMap()
-        val map = decodeOrNull { WayJson.decode(REPLIES_SERIALIZER, text) } ?: return emptyMap()
-        return map.mapNotNull { (key, value) -> key.toIntOrNull()?.let { it to value } }.toMap()
+    /** The replies filed by number: every one, on a Way that isn't an own walk. */
+    fun replies(id: String): Map<Int, String> = numbered(storedReplies(id))
+
+    /** The replies under the numbers [way] gives its voices. */
+    fun replies(way: Way): Map<Int, String> {
+        val stored = storedReplies(way.id)
+        if (way.source !is WaySource.OwnWalk || stored.isEmpty()) return numbered(stored)
+        val filed = filedByRecording(stored, load(way.id))
+        return recordingsByNumber(way).mapNotNull { (number, recording) ->
+            (filed[recording] ?: filed[number.toString()])?.let { number to it }
+        }.toMap()
     }
 
     /**
      * Files a reply into the Way's own folder, replacing an earlier reply
-     * to the same voice. Never creates the folder, as iOS's doesn't
-     * (`WayStore.swift:172-179@7c200bf`): on the first honoring of an own
-     * walk there is no folder yet and the write fails (pilgrim-ios #98).
+     * to the same voice. Makes the folder: an own walk's Way is first listed
+     * when its walk finalizes, after its replies (pilgrim-ios #98).
+     *
+     * Each reply is filed under what it answers. For an own walk's voice
+     * that is its recording ([originPath]): the voices are numbered by the
+     * recordings still on the phone, so deleting one renumbers every voice
+     * after it (pilgrim-ios #99). Any other Way keeps its numbers for good,
+     * and there the number is the key.
+     *
+     * Up to 2.2.0 an own walk's replies were filed by number too. Those mean
+     * the numbers of the Way listed beside them, so they are read through
+     * it, and filed by recording before [save] replaces it.
      *
      * @throws IllegalArgumentException for an invalid Way id.
-     * @throws IOException when the folder is missing or the write fails.
+     * @throws IOException when the replies on disk can't be read, or the write fails.
      */
-    fun setReply(wayId: String, originN: Int, relativePath: String) {
+    fun setReply(wayId: String, originN: Int, relativePath: String, originPath: String? = null) {
         require(isValidId(wayId)) { INVALID_WAY_ID }
-        val map = replies(wayId) + (originN to relativePath)
-        val encodable = map.mapKeys { (key, _) -> key.toString() }
-        writeAtomically(File(directory(wayId), REPLIES_FILE), WayJson.encode(REPLIES_SERIALIZER, encodable))
+        val key = originPath ?: originN.toString()
+        val stored = repliesForRewrite(wayId) + (key to relativePath)
+        ensureDirectory(directory(wayId))
+        saveReplies(wayId, stored)
     }
+
+    /**
+     * Files an own walk's numbered replies by recording, while the Way
+     * listed beside them still says which recording each number is.
+     * Nothing to do once done.
+     *
+     * Called as a walk begins as well as from [save]: at the walk's end the
+     * finalize step saves from `:tracker` while the UI may be filing the
+     * last reply, and by then this must have nothing left to write.
+     *
+     * @throws IOException when a read or a write fails.
+     */
+    fun fileRepliesByRecording(id: String) {
+        val wayFile = File(directory(id), WAY_FILE)
+        if (!wayFile.isFile) return
+        val listed = wayFile.readText().let { text -> decodeOrNull { decodeWay(text) } }
+        val stored = repliesForRewrite(id)
+        val filed = filedByRecording(stored, listed)
+        if (filed != stored) saveReplies(id, filed)
+    }
+
+    private fun filedByRecording(stored: Map<String, String>, listed: Way?): Map<String, String> {
+        if (listed == null || stored.keys.none { it.toIntOrNull() != null }) return stored
+        val recordings = recordingsByNumber(listed)
+        val filed = stored.toMutableMap()
+        for ((key, reply) in stored) {
+            val recording = key.toIntOrNull()?.let(recordings::get) ?: continue
+            filed.remove(key)
+            // A reply already filed by recording is the later one.
+            if (recording !in stored) filed[recording] = reply
+        }
+        return filed
+    }
+
+    private fun storedReplies(id: String): Map<String, String> {
+        if (!isValidId(id)) return emptyMap()
+        val text = readText(File(directory(id), REPLIES_FILE)) ?: return emptyMap()
+        return decodeOrNull { WayJson.decode(REPLIES_SERIALIZER, text) }.orEmpty()
+    }
+
+    private fun repliesForRewrite(id: String): Map<String, String> =
+        readForRewrite(File(directory(id), REPLIES_FILE)) { WayJson.decode(REPLIES_SERIALIZER, it) }.orEmpty()
+
+    private fun saveReplies(id: String, stored: Map<String, String>) =
+        writeAtomically(File(directory(id), REPLIES_FILE), WayJson.encode(REPLIES_SERIALIZER, stored))
+
+    private fun numbered(stored: Map<String, String>): Map<Int, String> =
+        stored.mapNotNull { (key, value) -> key.toIntOrNull()?.let { it to value } }.toMap()
+
+    /** The recording behind each voice, by the voice's number. */
+    private fun recordingsByNumber(way: Way): Map<Int, String> = way.moments.mapNotNull { moment ->
+        val recording = moment.recordingPath ?: return@mapNotNull null
+        voiceOriginIndex(moment.id)?.let { it to recording }
+    }.toMap()
 
     /**
      * Writes (or overwrites) [walkUuid]'s link. iOS swallows a failed index
@@ -415,10 +507,14 @@ class WayStore(
      * between the two writes the same content again.
      *
      * @return the promoted Way, or null when nothing is staged.
-     * @throws IOException when the listed write fails; the staging is kept.
+     * @throws IOException when the staged Way can't be read or the listed
+     *   write fails; the staging is kept.
      */
     fun promoteStaged(walkUuid: String): Way? {
-        val way = staged(walkUuid) ?: return null
+        if (!isValidWalkUuid(walkUuid)) return null
+        val file = File(stagingDirectory(walkUuid), WAY_FILE)
+        if (!file.isFile) return null
+        val way = file.readText().let { text -> decodeOrNull { decodeWay(text) } } ?: return null
         save(way)
         discardStaged(walkUuid)
         return way
@@ -564,17 +660,28 @@ class WayStore(
      * finalize keeps the `way.json` its link is about to name.
      */
     fun retireMany(ids: Iterable<String>, liveSessionWayIds: Set<String>) {
-        val walked = walkedWayIds().apply { addAll(liveSessionWayIds) }
+        val walked = walkedWayIds()?.plus(liveSessionWayIds)
         for (id in ids) {
             if (isValidId(id)) retire(id, walked)
         }
     }
 
-    private fun walkedWayIds(): MutableSet<String> = linkFiles().mapNotNullTo(HashSet()) { readLink(it)?.wayId }
+    /**
+     * Null when a link can't be read, and nobody can say what was walked. A
+     * damaged one names nothing and never will, so nothing waits for it.
+     */
+    private fun walkedWayIds(): Set<String>? = linkFiles().mapNotNullTo(HashSet()) { file ->
+        val text = readText(file) ?: return null
+        decodeOrNull { WayJson.decode(WayLink.serializer(), text) }?.wayId
+    }
 
-    /** iOS `retire(id:walked:)`, with Android's deletion count for a folder that went. */
-    private fun retire(id: String, walked: Set<String>) {
-        if (id in walked) {
+    /**
+     * iOS `retire(id:walked:)`, with Android's deletion count for a folder
+     * that went. With [walked] unknown the Way stays, since a walk may still
+     * name it; its media goes either way, as the sharer was promised.
+     */
+    private fun retire(id: String, walked: Set<String>?) {
+        if (walked == null || id in walked) {
             deleteMedia(id)
             return
         }

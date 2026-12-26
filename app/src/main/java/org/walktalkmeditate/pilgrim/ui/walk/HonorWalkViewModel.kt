@@ -908,7 +908,7 @@ class HonorWalkViewModel internal constructor(
             is WayMedia.Recording, null -> null
         }
         val earlierReply = moment.isVoice && voiceOriginIndex(moment.id)
-            ?.let { wayStore.replies(way.id)[it] }
+            ?.let { wayStore.replies(way)[it] }
             ?.let(mediaFiles::recordingFile) != null
         return HonorCardMedia(moment.id, waveform, photoUri, earlierReply)
     }

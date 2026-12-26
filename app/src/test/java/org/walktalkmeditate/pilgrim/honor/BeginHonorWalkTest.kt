@@ -44,6 +44,7 @@ import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.WalkEventType
 import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.domain.WalkState
+import org.walktalkmeditate.pilgrim.domain.honor.WayMedia
 import org.walktalkmeditate.pilgrim.domain.honor.WayMomentKind
 import org.walktalkmeditate.pilgrim.domain.honor.WaySource
 import org.walktalkmeditate.pilgrim.walk.BellTrigger
@@ -152,6 +153,23 @@ class BeginHonorWalkTest {
         assertEquals("the long way", staged.title)
         assertEquals(1, staged.moments.count { it.kind is WayMomentKind.Voice })
         assertNull("staged, not listed", h.store.load(staged.id))
+    }
+
+    /** Begin files them, so the finalize step in the other process has nothing left to write at the walk's end. */
+    @Test
+    fun `Start files earlier numbered replies by their recording`() = runBlocking {
+        val id = "walk:$sourceUuid"
+        begin(RecordingController())(request())
+        val built = h.store.staged(mintedUuid)!!
+        val voice = built.moments.single { it.kind is WayMomentKind.Voice }
+        val deleted = voice.copy(kind = (voice.kind as WayMomentKind.Voice).copy(media = WayMedia.Recording("recordings/gone.wav")))
+        h.store.save(built.copy(moments = listOf(deleted, voice.copy(id = "voice-2"))))
+        h.store.setReply(id, originN = 2, relativePath = "recordings/x/reply.wav")
+
+        begin(RecordingController())(request())
+
+        assertEquals(mapOf(1 to "recordings/x/reply.wav"), h.store.replies(built))
+        assertEquals("none left by number", emptyMap<Int, String>(), h.store.replies(id))
     }
 
     @Test

@@ -114,6 +114,13 @@ data class WayMoment(
 
     val isVoice: Boolean get() = kind is WayMomentKind.Voice
 
+    /**
+     * The walker's own recording behind a voice, which stays the same when
+     * the voice's number doesn't. Null for a shared walk's downloaded voice.
+     */
+    val recordingPath: String?
+        get() = ((kind as? WayMomentKind.Voice)?.media as? WayMedia.Recording)?.relativePath
+
     /** The file behind a voice or photo moment; null for the other kinds. */
     val media: WayMedia?
         get() = when (kind) {

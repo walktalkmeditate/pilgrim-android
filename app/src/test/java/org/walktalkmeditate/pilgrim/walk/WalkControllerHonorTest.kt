@@ -248,8 +248,8 @@ class WalkControllerHonorTest {
         revived.recoverStaleWalks()
 
         assertEquals(HonorFinishKind.RECOVERED, h.db.honorDao().getMarker(walk.uuid)!!.finishKind)
-        assertNull("the Way was never listed, so no link", h.store.wayLink(walk.uuid))
-        assertNotNull("the staging stays for the launch sweep", h.store.staged(walk.uuid))
+        assertEquals("linked, without the arrival numbers", WayLink(WAY_ID), h.store.wayLink(walk.uuid))
+        assertNotNull("its Way is listed", h.store.load(WAY_ID))
     }
 
     @Test

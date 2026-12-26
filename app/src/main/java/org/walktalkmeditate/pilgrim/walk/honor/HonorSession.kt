@@ -704,7 +704,7 @@ class HonorSession internal constructor(
         private fun earlierReply(momentId: String): File? {
             if (momentId == HonorPersistence.STAGE_REFLECTION_MOMENT_ID) return media.stageReflectionReply(way)
             val n = momentsById[momentId]?.let { voiceOriginIndex(it.id) } ?: return null
-            return wayStore.replies(way.id)[n]?.let(media::recordingFile)
+            return wayStore.replies(way)[n]?.let(media::recordingFile)
         }
 
         private suspend fun commitAndPerform(plan: Plan) {

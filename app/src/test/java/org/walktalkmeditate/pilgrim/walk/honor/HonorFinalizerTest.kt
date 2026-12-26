@@ -184,28 +184,28 @@ class HonorFinalizerTest {
     // Recovery
 
     @Test
-    fun `recovering a first honoring links nothing, drops the numbers, and leaves the staging for the sweep`() = runBlocking {
+    fun `recovering a first honoring lists its staged Way and links it, with no numbers`() = runBlocking {
         val walk = finishedHonorWalk(HonorFinishKind.RECOVERED)
 
         assertEquals(HonorFinalizeOutcome.DONE, h.finalizer.finalize(walk.id))
 
-        assertNull("the Way was never listed", h.store.wayLink(walk.uuid))
-        assertNull(h.store.load(WAY_ID))
-        assertNotNull(h.store.staged(walk.uuid))
+        assertEquals(WayLink(WAY_ID, theirSeconds = null, yourSeconds = null), h.store.wayLink(walk.uuid))
+        assertEquals(way, h.store.load(WAY_ID))
+        assertNull(h.store.staged(walk.uuid))
         assertEquals(HonorFinishKind.RECOVERED, dao.getMarker(walk.uuid)!!.finishKind)
         assertNoLiveRows(walk)
         assertTrue(h.repository.eventsFor(walk.id).any { it.eventType == WalkEventType.HONOR_MODE })
     }
 
     @Test
-    fun `recovering a repeat honoring links the listed build with no delta`() = runBlocking {
+    fun `recovering a repeat honoring links the build it walked with no delta`() = runBlocking {
         h.store.save(way.copy(title = "the previous honoring's build"))
         val walk = finishedHonorWalk(HonorFinishKind.RECOVERED)
 
         h.finalizer.finalize(walk.id)
 
         assertEquals(WayLink(WAY_ID, theirSeconds = null, yourSeconds = null), h.store.wayLink(walk.uuid))
-        assertEquals("never re-saved", "the previous honoring's build", h.store.load(WAY_ID)!!.title)
+        assertEquals(way.title, h.store.load(WAY_ID)!!.title)
     }
 
     @Test
@@ -215,7 +215,7 @@ class HonorFinalizerTest {
         h.finalizer.finalize(walk.id)
 
         assertEquals(HonorFinishKind.RECOVERED, dao.getMarker(walk.uuid)!!.finishKind)
-        assertNull(h.store.wayLink(walk.uuid))
+        assertNull("no numbers", h.store.wayLink(walk.uuid)!!.theirSeconds)
     }
 
     // Failure and retry
@@ -238,6 +238,23 @@ class HonorFinalizerTest {
         assertEquals(WayLink(WAY_ID, 600.0, 540.0), h.store.wayLink(walk.uuid))
         assertNotNull(dao.getMarker(walk.uuid))
         assertNoLiveRows(walk)
+    }
+
+    /** Read as "nothing staged", it would leave a first re-walk with no Way to link and nothing to retry. */
+    @Test
+    fun `a staged Way that cannot be read leaves the step for the next launch`() = runBlocking {
+        val walk = finishedHonorWalk(HonorFinishKind.RECOVERED)
+        val staged = File(folder.root, "Ways/staging/${walk.uuid}/way.json")
+        staged.setReadable(false)
+
+        assertEquals(HonorFinalizeOutcome.PENDING, h.finalizer.finalize(walk.id))
+        assertNotNull(dao.getSession(walk.id))
+
+        staged.setReadable(true)
+        h.finalizer.runAtLaunch()
+
+        assertEquals(WAY_ID, h.store.wayId(walk.uuid))
+        assertEquals(way, h.store.load(WAY_ID))
     }
 
     @Test
