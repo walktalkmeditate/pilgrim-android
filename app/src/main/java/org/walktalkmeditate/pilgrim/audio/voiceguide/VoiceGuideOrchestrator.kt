@@ -15,10 +15,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.audio.TalkRecordingActive
+import org.walktalkmeditate.pilgrim.data.sounds.SittingMuteRepository
 import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesRepository
+import org.walktalkmeditate.pilgrim.data.sounds.isSittingFrom
 import org.walktalkmeditate.pilgrim.data.voice.VoicePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.voiceguide.PromptDensity
 import org.walktalkmeditate.pilgrim.data.voiceguide.VoiceGuideFileStore
@@ -101,6 +104,8 @@ class VoiceGuideOrchestrator @Inject constructor(
     // Same default reasoning as above; production always injects the UI's
     // gate publisher, which sends nothing with the release flag off.
     private val promptGate: VoiceGuidePromptGate = VoiceGuidePromptGate {},
+    // Same default reasoning again.
+    private val sittingMute: SittingMuteRepository = SittingMuteRepository.NoOp,
 ) : VoiceGuidePauseController {
     private val _isPaused = MutableStateFlow(false)
 
@@ -142,7 +147,19 @@ class VoiceGuideOrchestrator @Inject constructor(
 
     fun start() {
         scope.launch { observe() }
+        scope.launch {
+            combine(walkState, sittingMute.pausedGuide) { state, sitting -> state.isSittingFrom(sitting) }
+                .distinctUntilChanged()
+                .collect { muted -> if (muted) safeStopPlayer() }
+        }
     }
+
+    /**
+     * The walker's pause, or the mute of the sitting now on (iOS gives
+     * sittings their own `MeditationGuideManagement.pauseGuide()`).
+     */
+    private fun isHeld(): Boolean =
+        _isPaused.value || walkState.value.isSittingFrom(sittingMute.pausedGuide.value)
 
     /**
      * iOS parity `VoiceGuideManagement.pauseGuide()` — suspend the
@@ -363,7 +380,7 @@ class VoiceGuideOrchestrator @Inject constructor(
                 // paused. The in-flight prompt was stopped by
                 // `pause()`'s `safeStopPlayer()`.
                 val prompt = sched.decide(
-                    isPaused = _isPaused.value,
+                    isPaused = isHeld(),
                     isRecordingVoice = talkRecordingActive.value,
                 )
                 if (prompt != null) {
@@ -398,7 +415,7 @@ class VoiceGuideOrchestrator @Inject constructor(
         // Same 1-frame race as above, for the user pause path: a
         // `pause()` landing between the `decide()` non-null return and
         // this synchronous block must not let the prompt fire.
-        if (_isPaused.value) return
+        if (isHeld()) return
         // Filesystem read here is a few `exists + length` syscalls —
         // cheap, and the orchestrator scope is `Dispatchers.Default`
         // (CPU pool), not Main, so there's no ANR risk. Avoiding a
@@ -442,6 +459,9 @@ class VoiceGuideOrchestrator @Inject constructor(
                 }
             }
         }
+        // A pause that landed since the check above may have stopped the
+        // player before this prompt reached it.
+        if (isHeld()) safeStopPlayer()
     }
 
     /**

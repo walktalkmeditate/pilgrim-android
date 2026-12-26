@@ -64,6 +64,7 @@ import kotlinx.coroutines.isActive
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.data.sounds.BreathRhythm
 import org.walktalkmeditate.pilgrim.data.sounds.LocalBreathRhythm
+import org.walktalkmeditate.pilgrim.data.sounds.isSittingFrom
 import org.walktalkmeditate.pilgrim.domain.WalkState
 import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
@@ -159,7 +160,7 @@ fun MeditationScreen(
 ) {
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
     val soundscapeName by optionsViewModel.selectedSoundscapeName.collectAsStateWithLifecycle()
-    val soundscapeMuted by optionsViewModel.muted.collectAsStateWithLifecycle()
+    val mutedSitting by optionsViewModel.mutedSitting.collectAsStateWithLifecycle()
     val voicePlaying by optionsViewModel.voicePlaying.collectAsStateWithLifecycle()
     // Navigation observer reads this (not ui.walkState) — bypasses
     // the WhileSubscribed stateIn's stale-cache trap.
@@ -489,6 +490,9 @@ fun MeditationScreen(
         if (!didEnd) theirSitting = liveTheirSitting
     }
 
+    val toggleSoundscapeMute: () -> Unit = {
+        (navWalkState as? WalkState.Meditating)?.let { optionsViewModel.toggleSoundscapeMute(it.meditationStartedAt) }
+    }
     MeditationScreenContent(
         elapsedSeconds = elapsedSeconds,
         theirSittingMinutes = theirSitting,
@@ -502,12 +506,12 @@ fun MeditationScreen(
         milestoneFlash = milestoneFlash.value,
         rippleRings = rippleRings,
         soundscapeName = soundscapeName,
-        soundscapeMuted = soundscapeMuted,
+        soundscapeMuted = navWalkState.isSittingFrom(mutedSitting),
         voicePlaying = voicePlaying,
         onSoundscapeTap = {
             when (soundscapeTapAction(soundscapeSelected = soundscapeName != null)) {
                 SoundscapeGestureAction.ToggleMute ->
-                    optionsViewModel.toggleSoundscapeMute()
+                    toggleSoundscapeMute()
                 SoundscapeGestureAction.OpenSoundscapePicker ->
                     onOpenSoundscapePicker()
                 SoundscapeGestureAction.OpenRhythmSheet ->
@@ -520,7 +524,7 @@ fun MeditationScreen(
                 SoundscapeGestureAction.OpenSoundscapePicker ->
                     onOpenSoundscapePicker()
                 SoundscapeGestureAction.ToggleMute ->
-                    optionsViewModel.toggleSoundscapeMute()
+                    toggleSoundscapeMute()
                 SoundscapeGestureAction.OpenRhythmSheet ->
                     showRhythmPicker = true
             }
@@ -533,7 +537,7 @@ fun MeditationScreen(
                 SoundscapeGestureAction.OpenSoundscapePicker ->
                     onOpenSoundscapePicker()
                 SoundscapeGestureAction.ToggleMute ->
-                    optionsViewModel.toggleSoundscapeMute()
+                    toggleSoundscapeMute()
             }
         },
     )

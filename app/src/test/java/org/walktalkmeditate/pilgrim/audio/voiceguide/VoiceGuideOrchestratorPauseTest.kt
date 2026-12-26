@@ -32,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.walktalkmeditate.pilgrim.data.sounds.FakeSittingMuteRepository
 import org.walktalkmeditate.pilgrim.data.sounds.FakeSoundsPreferencesRepository
 import org.walktalkmeditate.pilgrim.data.voice.FakeVoicePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.voiceguide.PromptDensity
@@ -67,6 +68,7 @@ class VoiceGuideOrchestratorPauseTest {
     private lateinit var manifestService: VoiceGuideManifestService
     private lateinit var manifestScope: CoroutineScope
     private val capturingPlayer = CapturingVoiceGuidePlayer()
+    private val sittingMute = FakeSittingMuteRepository()
 
     private val manifestCache: File get() = File(context.filesDir, "voice_guide_manifest.json")
     private val promptsRoot: File get() = File(context.filesDir, "voice_guide_prompts")
@@ -99,6 +101,7 @@ class VoiceGuideOrchestratorPauseTest {
         id: String = "p",
         name: String = "Forest Walk",
         prompts: List<VoiceGuidePrompt> = listOf(prompt("pw1", "p/w1.aac")),
+        meditationPrompts: List<VoiceGuidePrompt>? = null,
     ) = VoiceGuidePack(
         id = id, version = "1", name = name, tagline = "", description = "",
         theme = "", iconName = "", type = "walk", walkTypes = emptyList(),
@@ -108,8 +111,13 @@ class VoiceGuideOrchestratorPauseTest {
         ),
         totalDurationSec = 0.0, totalSizeBytes = 0L,
         prompts = prompts,
-        meditationPrompts = null,
-        meditationScheduling = null,
+        meditationPrompts = meditationPrompts,
+        meditationScheduling = meditationPrompts?.let {
+            PromptDensity(
+                densityMinSec = 10, densityMaxSec = 20,
+                minSpacingSec = 0, initialDelaySec = 0, walkEndBufferSec = 0,
+            )
+        },
     )
 
     private fun seedManifest(packs: List<VoiceGuidePack>) {
@@ -129,7 +137,7 @@ class VoiceGuideOrchestratorPauseTest {
     }
 
     private fun writePromptFiles(pack: VoiceGuidePack) {
-        pack.prompts.forEach {
+        (pack.prompts + pack.meditationPrompts.orEmpty()).forEach {
             fileStore.fileForPrompt(it.r2Key).writeBytes(ByteArray(it.fileSizeBytes.toInt()))
         }
     }
@@ -138,13 +146,15 @@ class VoiceGuideOrchestratorPauseTest {
         walkState: MutableStateFlow<WalkState>,
         selectedPackId: MutableStateFlow<String?>,
         scope: CoroutineScope,
+        clock: Clock = FixedClock(),
     ) = VoiceGuideOrchestrator(
         walkState, selectedPackId, manifestService, fileStore,
-        capturingPlayer, FixedClock(),
+        capturingPlayer, clock,
         FakeSoundsPreferencesRepository(initialSoundsEnabled = true),
         FakeVoicePreferencesRepository(initialVoiceGuideEnabled = true),
                 VoiceGuideProgressRepository.NoOp,
         scope,
+        sittingMute = sittingMute,
     )
 
     // try/finally so an assertion failure still cancels `s` —
@@ -298,6 +308,86 @@ class VoiceGuideOrchestratorPauseTest {
                 "a fresh walk after a paused-then-finished walk must start un-paused",
                 orch.isPaused.value,
             )
+        } finally {
+            s.cancel()
+        }
+    }
+
+    private fun packWithMeditation() = pack(
+        meditationPrompts = listOf(prompt("pm1", "p/m1.aac"), prompt("pm2", "p/m2.aac")),
+    )
+
+    @Test fun `muting a sitting stops its prompt and holds the rest until it is unmuted (iOS MeditationGuideManagement)`() = runTest {
+        val pk = packWithMeditation()
+        seedManifest(listOf(pk))
+        writePromptFiles(pk)
+        val walkState = MutableStateFlow<WalkState>(WalkState.Meditating(acc, meditationStartedAt = 1_000L))
+        val s = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val orch = orchestrator(walkState, MutableStateFlow("p"), s, clock = { testScheduler.currentTime })
+        try {
+            orch.start()
+            runCurrent()
+            assertEquals(1, capturingPlayer.playCount)
+            val stopsBefore = capturingPlayer.stopCount
+
+            sittingMute.toggle(1_000L)
+            runCurrent()
+            assertEquals("the prompt under way stops", stopsBefore + 1, capturingPlayer.stopCount)
+            advanceTimeBy(120_000)
+            runCurrent()
+            assertEquals("no new prompts while muted", 1, capturingPlayer.playCount)
+
+            sittingMute.toggle(1_000L)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertTrue("the guide speaks again", capturingPlayer.playCount > 1)
+        } finally {
+            s.cancel()
+        }
+    }
+
+    @Test fun `a sitting ended while muted leaves neither the walk's guide nor the next sitting's paused`() = runTest {
+        val pk = packWithMeditation()
+        seedManifest(listOf(pk))
+        writePromptFiles(pk)
+        val walkState = MutableStateFlow<WalkState>(WalkState.Meditating(acc, meditationStartedAt = 1_000L))
+        val s = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val orch = orchestrator(walkState, MutableStateFlow("p"), s, clock = { testScheduler.currentTime })
+        try {
+            orch.start()
+            runCurrent()
+            sittingMute.toggle(1_000L)
+
+            walkState.value = WalkState.Active(acc)
+            runCurrent()
+            assertFalse("the walk's own pause control is untouched", orch.isPaused.value)
+            // Past the 10 to 15 minutes of quiet that follow a sitting.
+            advanceTimeBy(16 * 60_000L)
+            runCurrent()
+            val afterWalk = capturingPlayer.playCount
+            assertTrue("the walk's guide speaks", afterWalk > 1)
+
+            walkState.value = WalkState.Meditating(acc, meditationStartedAt = 2_000_000L)
+            runCurrent()
+            assertEquals("the next sitting's guide speaks", afterWalk + 1, capturingPlayer.playCount)
+        } finally {
+            s.cancel()
+        }
+    }
+
+    @Test fun `a restarted app keeps its muted sitting's guide quiet`() = runTest {
+        sittingMute.toggle(1_000L)
+        val pk = packWithMeditation()
+        seedManifest(listOf(pk))
+        writePromptFiles(pk)
+        val walkState = MutableStateFlow<WalkState>(WalkState.Meditating(acc, meditationStartedAt = 1_000L))
+        val s = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        try {
+            orchestrator(walkState, MutableStateFlow("p"), s, clock = { testScheduler.currentTime }).start()
+            advanceTimeBy(120_000)
+            runCurrent()
+
+            assertEquals(0, capturingPlayer.playCount)
         } finally {
             s.cancel()
         }

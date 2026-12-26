@@ -25,6 +25,7 @@ import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -37,6 +38,7 @@ import org.walktalkmeditate.pilgrim.data.audio.AudioAssetType
 import org.walktalkmeditate.pilgrim.data.audio.AudioManifest
 import org.walktalkmeditate.pilgrim.data.audio.AudioManifestService
 import org.walktalkmeditate.pilgrim.data.soundscape.SoundscapeFileStore
+import org.walktalkmeditate.pilgrim.data.sounds.FakeSittingMuteRepository
 import org.walktalkmeditate.pilgrim.data.sounds.FakeSoundsPreferencesRepository
 import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesRepository
 import org.walktalkmeditate.pilgrim.domain.WalkAccumulator
@@ -1081,6 +1083,69 @@ class SoundscapeOrchestratorTest {
         s.cancel()
     }
 
+    // --- the meditation screen's mute (iOS SoundscapePlayer.toggleMute) ---
+
+    private val sittingMute = FakeSittingMuteRepository()
+
+    private fun orchestratorOnRain(walkState: MutableStateFlow<WalkState>, scope: CoroutineScope): SoundscapeOrchestrator {
+        val rain = asset("rain")
+        seedManifest(listOf(rain))
+        writeAssetFile(rain)
+        return SoundscapeOrchestrator(
+            walkState, MutableStateFlow("rain"), manifestService, fileStore,
+            capturingPlayer, FakeSoundsPreferencesRepository(initialSoundsEnabled = true),
+            bellDurationResolver, scope, sittingMute,
+        ).also { it.start() }
+    }
+
+    @Test fun `muting a sitting silences the player without stopping it, and unmuting brings it back`() = runTest {
+        val s = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        orchestratorOnRain(MutableStateFlow(WalkState.Meditating(acc, meditationStartedAt = 1_000L)), s)
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        sittingMute.toggle(1_000L)
+        runCurrent()
+        assertTrue(capturingPlayer.silenced)
+
+        sittingMute.toggle(1_000L)
+        runCurrent()
+        assertFalse(capturingPlayer.silenced)
+        assertEquals("neither tap restarts the loop", 1, capturingPlayer.playCount)
+        s.cancel()
+    }
+
+    @Test fun `ending the sitting lifts its mute, for a walk-long soundscape and for the next sitting`() = runTest {
+        val walkState = MutableStateFlow<WalkState>(WalkState.Meditating(acc, meditationStartedAt = 1_000L))
+        val s = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        orchestratorOnRain(walkState, s).setManualSoundscapeRequested(true)
+        sittingMute.toggle(1_000L)
+        runCurrent()
+        assertTrue(capturingPlayer.silenced)
+
+        walkState.value = WalkState.Active(acc)
+        runCurrent()
+        assertFalse(capturingPlayer.silenced)
+
+        walkState.value = WalkState.Meditating(acc, meditationStartedAt = 9_000L)
+        runCurrent()
+        assertFalse(capturingPlayer.silenced)
+        s.cancel()
+    }
+
+    @Test fun `a restarted tracker keeps its restored sitting muted`() = runTest {
+        sittingMute.toggle(1_000L)
+        val walkState = MutableStateFlow<WalkState>(WalkState.Idle)
+        val s = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        orchestratorOnRain(walkState, s)
+        runCurrent()
+
+        walkState.value = WalkState.Meditating(acc, meditationStartedAt = 1_000L)
+        runCurrent()
+        assertTrue("silent before the loop begins", capturingPlayer.silenced && capturingPlayer.playCount == 0)
+        s.cancel()
+    }
+
     // --- fakes ---
 
     private class CapturingSoundscapePlayer : SoundscapePlayer {
@@ -1091,6 +1156,7 @@ class SoundscapeOrchestratorTest {
         @Volatile var stopForSwapCount: Int = 0
         @Volatile var lastVolume: Float = Float.NaN
         @Volatile var setVolumeCount: Int = 0
+        @Volatile var silenced: Boolean = false
         val playCount: Int get() = played.size
         val lastPlayedFile: File? get() = played.lastOrNull()
 
@@ -1112,6 +1178,10 @@ class SoundscapeOrchestratorTest {
         override fun setVolume(volume: Float) {
             lastVolume = volume
             setVolumeCount += 1
+        }
+
+        override fun setMuted(muted: Boolean) {
+            silenced = muted
         }
 
         override fun release() {

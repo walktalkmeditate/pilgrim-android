@@ -43,6 +43,13 @@ interface SoundscapePlayer {
      */
     fun setVolume(volume: Float)
 
+    /**
+     * Fade to silence and keep the loop running, or fade back to the
+     * current level (iOS `toggleMute`). Safe to call from any thread, and
+     * with nothing playing: the next [play] then starts silent.
+     */
+    fun setMuted(muted: Boolean)
+
     /** Release native ExoPlayer resources. Safe to call multiple times. */
     fun release()
 

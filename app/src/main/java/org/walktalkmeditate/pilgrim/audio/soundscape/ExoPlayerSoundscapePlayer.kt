@@ -329,6 +329,8 @@ class ExoPlayerSoundscapePlayer @Inject constructor(
         volumes.setUserVolume(volume.coerceIn(0f, 1f))
     }
 
+    override fun setMuted(muted: Boolean) = volumes.setMuted(muted)
+
     /** Pause for transient focus loss — keep focus request, mark resumable. */
     private fun pauseForTransientLoss() {
         val p = player ?: return
