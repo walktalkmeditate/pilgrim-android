@@ -25,6 +25,8 @@ internal data class TrackerStartExtras(
     val request: WalkStartRequest,
     /** The walker's units at Start, which the Honor glance keeps for the walk; null on a start that carries none. */
     val honorGlanceUnits: UnitSystem?,
+    /** The OS replaying a start it had already delivered, after a kill. */
+    val isRedelivered: Boolean = false,
 )
 
 /**
@@ -33,9 +35,10 @@ internal data class TrackerStartExtras(
  * the Honor and seek sessions. Kept out of the service so the redelivery
  * scenarios run against a real controller and Room without Hilt.
  *
- * Room outranks a redelivered start: an unfinished walk already under the
- * start's uuid is adopted, and one that finished (or survives only in its
- * Honor marker) stops the service. Only a new uuid inserts a walk.
+ * Room outranks a redelivered start: an unfinished walk is adopted, and
+ * with none the service stops. Only a start the walker has just made
+ * inserts one. The OS can replay a start minutes after the kill, when the UI
+ * has finished the walk and the walker may have deleted it (issue #257).
  */
 internal class WalkTrackingStarter(
     private val controller: WalkController,
@@ -52,7 +55,7 @@ internal class WalkTrackingStarter(
         val currentState = controller.state.value
         val restored = currentState is WalkState.Idle && restoreAdopted("revival")
         return when (decideStartAction(currentState, extras.isFreshStart, hasRestoredWalk = restored)) {
-            WalkTrackingService.StartAction.StartFresh -> startFresh(extras.request)
+            WalkTrackingService.StartAction.StartFresh -> startFresh(extras.request, extras.isRedelivered)
             WalkTrackingService.StartAction.AdoptRestored,
             WalkTrackingService.StartAction.IgnoreInProgress,
             -> true
@@ -114,11 +117,11 @@ internal class WalkTrackingStarter(
         }
     }
 
-    private suspend fun startFresh(request: WalkStartRequest): Boolean {
+    private suspend fun startFresh(request: WalkStartRequest, redelivered: Boolean): Boolean {
         val uuid = request.walkUuid
         val existing = uuid?.let { repository.walkByUuid(it) }
         val hasMarker = uuid != null && existing == null && repository.hasHonorMarker(uuid)
-        return when (decideFreshStart(uuid, existing, hasMarker)) {
+        return when (decideFreshStart(existing, hasMarker, redelivered)) {
             WalkTrackingService.FreshStartAction.Insert -> {
                 // A refusal from a fast race leaves another walk in progress,
                 // which the pipeline tracks. One that leaves none (an Honor
@@ -137,7 +140,7 @@ internal class WalkTrackingStarter(
                 controller.state.value.inProgressWalk() != null
             }
             WalkTrackingService.FreshStartAction.StopFinished -> {
-                Log.i(TAG, "redelivered ACTION_START for a walk that already finished: stopping")
+                Log.i(TAG, "ACTION_START for a walk that is already over: stopping")
                 false
             }
         }

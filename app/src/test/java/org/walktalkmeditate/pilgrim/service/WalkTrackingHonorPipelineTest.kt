@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -306,25 +307,43 @@ class WalkTrackingHonorPipelineTest {
         assertEquals(HonorFinishKind.RECOVERED, dao.getMarker(uuid)!!.finishKind)
     }
 
-    @Test
-    fun `UI recovery finishing a wander while its redelivered start is pending leaves no phantom walk`() = runBlocking {
+    /** The UI sends a wander start and `:tracker` begins the walk; what it read comes back for the replay. */
+    private suspend fun wanderFromUi(): Pair<Walk, TrackerStartExtras> = coroutineScope {
         val ui = uiController()
         val started = async(start = CoroutineStart.UNDISPATCHED) { ui.startWalk(intention = null, mode = WalkMode.Wander) }
-        val extras = WalkTrackingService.startExtrasFrom(shadowOf(app).nextStartedService, honorEnabled = true)
-        assertTrue(starter(session = null).resolve(extras))
-        val walk = started.await()
+        val intent = shadowOf(app).nextStartedService
+        val sent = WalkTrackingService.startExtrasFrom(intent, honorEnabled = true, redelivered = false)
+        assertTrue(starter(session = null).resolve(sent))
+        started.await() to WalkTrackingService.startExtrasFrom(intent, honorEnabled = true, redelivered = true)
+    }
 
+    @Test
+    fun `UI recovery finishing a wander while its redelivered start is pending leaves no phantom walk`() = runBlocking {
+        val (walk, replayed) = wanderFromUi()
         assertEquals(walk.id, uiController().recoverStaleWalks())
 
-        assertFalse(starter(session = null, controller = h.newController()).resolve(extras))
+        assertFalse(starter(session = null, controller = h.newController()).resolve(replayed))
         assertEquals(listOf(walk.id), h.repository.allWalks().map { it.id })
     }
 
     @Test
-    fun `a wander started while a walk is already on resolves to that walk`() = runBlocking {
-        val inProgress = h.controller.startWalk()
+    fun `nor does one whose recovered walk the walker has deleted`() = runBlocking {
+        val (walk, replayed) = wanderFromUi()
+        uiController().recoverStaleWalks()
+        h.db.walkDao().deleteById(walk.id)
 
-        assertEquals(inProgress.id, uiController().startWalk(intention = null, mode = WalkMode.Wander).id)
+        assertFalse(starter(session = null, controller = h.newController()).resolve(replayed))
+        assertEquals(emptyList<Walk>(), h.repository.allWalks())
+    }
+
+    @Test
+    fun `a wander still unfinished is taken up again by its redelivered start`() = runBlocking {
+        val (walk, replayed) = wanderFromUi()
+
+        val revived = h.newController()
+        assertTrue(starter(session = null, controller = revived).resolve(replayed))
+        assertEquals(walk.id, (revived.state.value as WalkState.Active).walk.walkId)
+        assertEquals(1, h.repository.allWalks().size)
     }
 
     // During the walk

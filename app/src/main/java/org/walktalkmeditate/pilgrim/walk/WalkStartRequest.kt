@@ -10,10 +10,9 @@ import org.walktalkmeditate.pilgrim.walk.seek.SeekStart
  * [walkUuid] is the uuid the Honor Begin use case minted for the new walk,
  * so the staged Way, the link file, and the marker all key by the same
  * string as the walk row; a seek walk's Begin mints one too when it hands
- * [seek] to `:tracker`. Callers leave it null on every other start, and
- * [UiWalkController] mints one as it sends the start. It is the replay
- * guard for a redelivered start: a uuid already in Room is never inserted
- * twice.
+ * [seek] to `:tracker`. Null lets the repository mint one, as every other
+ * start does. It is also the replay guard for a redelivered start: a uuid
+ * already in Room is never inserted twice.
  *
  * [seek] is the pre-departure seek session `:tracker` restarts with the
  * release flag on (plan U25); null on every other start.

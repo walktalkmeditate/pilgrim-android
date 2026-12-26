@@ -2,7 +2,6 @@
 package org.walktalkmeditate.pilgrim.walk
 
 import android.util.Log
-import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -394,28 +393,21 @@ class UiWalkController @Inject constructor(
     override suspend fun startWalk(intention: String?, mode: WalkMode): Walk =
         startWalk(WalkStartRequest(intention = intention, mode = mode))
 
-    /** How long a start waits for the tracker's row; a loaded test JVM needs more than a phone does. */
-    @androidx.annotation.VisibleForTesting
-    internal var startAwaitTimeoutMillis: Long = START_AWAIT_TIMEOUT_MS
-
     /**
      * An honor start rides ACTION_START with the Begin-minted uuid, the
      * Way id, the frozen settings, and the glance's units read now, at
      * Start (spec D §11). The await then resolves to the walk under that
      * uuid, never another unfinished walk.
-     *
-     * A start without a uuid gets one here. The OS replays ACTION_START
-     * after a kill, and the uuid is how `:tracker` knows a walk that
-     * [recoverStaleWalks] has finished meanwhile, instead of starting it
-     * again (issue #257). Its await still takes whichever walk is on, since
-     * a start that meets a walk in progress joins it.
      */
+    /** How long a start waits for the tracker's row; a loaded test JVM needs more than a phone does. */
+    @androidx.annotation.VisibleForTesting
+    internal var startAwaitTimeoutMillis: Long = START_AWAIT_TIMEOUT_MS
+
     override suspend fun startWalk(request: WalkStartRequest): Walk {
         check(releaseFlags.honor || (request.walkUuid == null && request.honor == null && request.seek == null)) {
             "an Honor start or a seek hand-off with the release flag off"
         }
-        val replayable = request.copy(walkUuid = request.walkUuid ?: UUID.randomUUID().toString())
-        actionPublisher.start(replayable, honorGlanceUnits = request.honor?.let { unitsPreferences.distanceUnits.value })
+        actionPublisher.start(request, honorGlanceUnits = request.honor?.let { unitsPreferences.distanceUnits.value })
         // Wait for the tracker to insert the walk row. 5 s timeout
         // covers worst-case tracker spin-up. Any later timeout
         // bubbles as TimeoutCancellationException, which
