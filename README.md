@@ -5,7 +5,24 @@
 
 A pilgrimage app for Android. Walk three ways: wander, seek the unknown, or honor a path someone else laid down. Capture voice reflections, sit in meditation. No accounts. No leaderboards. Your walks stay on your device.
 
-[pilgrimapp.org](https://pilgrimapp.org)
+[pilgrimapp.org](https://pilgrimapp.org) · [Google Play](https://play.google.com/store/apps/details?id=org.walktalkmeditate.pilgrim)
+
+---
+
+<table>
+<tr>
+<td><img src="docs/store-assets/storyboard/screens/1.png" alt="Path tab with a quote, the moon's phase, and the Wander, Honor, and Seek modes" /></td>
+<td><img src="docs/store-assets/storyboard/screens/2.png" alt="Active walk with the map, the timer, stats, and the Meditate, Talk, and End controls" /></td>
+<td><img src="docs/store-assets/storyboard/screens/4.png" alt="Meditation breathing circle" /></td>
+<td><img src="docs/store-assets/storyboard/screens/5.png" alt="Walk summary with the route, the intention, and the elevation profile" /></td>
+</tr>
+<tr>
+<td><img src="docs/store-assets/storyboard/screens/3.png" alt="A voice recording with its transcript, AI prompts, and the walk in its moon's ink painting" /></td>
+<td><img src="docs/store-assets/storyboard/screens/8.png" alt="Journal ink path in dark mode, on the winter solstice" /></td>
+<td><img src="docs/store-assets/storyboard/screens/6.png" alt="Goshuin seal collection" /></td>
+<td><img src="docs/store-assets/storyboard/screens/7.png" alt="Emaki, one moon's walks as an ink painting" /></td>
+</tr>
+</table>
 
 ---
 
@@ -31,7 +48,7 @@ That's the whole thing. No more, no less.
 
 **The walk itself**
 
-GPS tracking with live pace sparkline, step counting, altitude gain, and waypoint marking. Three-way time breakdown shows how each walk split between walking, talking, and meditating — because those are genuinely different states of attention. A foreground service keeps tracking alive with the screen off for the length of a long walk, flushing data to disk on every significant sample so nothing is lost if the app is interrupted. Live weather via Open-Meteo is logged with each walk.
+GPS tracking with live pace sparkline, step counting, altitude gain, and waypoint marking. Three-way time breakdown shows how each walk split between walking, talking, and meditating — because those are genuinely different states of attention. A foreground service keeps tracking alive with the screen off for the length of a long walk, flushing data to disk on every significant sample so nothing is lost if the app is interrupted. Its notification shows the walk as it goes, and you can pause, resume, or finish from there. Live weather via Open-Meteo is logged with each walk.
 
 **Three ways to walk**
 
@@ -39,15 +56,15 @@ GPS tracking with live pace sparkline, step counting, altitude gain, and waypoin
 
 **Seek**
 
-Pick a duration and Seek shapes a one-way journey to fit it, then hides clearings in fog around you. They aren't random and aren't chosen: they grow from a one-way seed of your intention exactly as you typed it, the moment you set out, the ground you stood on, and a throw of entropy, so nothing about you can be read back out of it. As you near one, a sonar ping quickens, the haptic pulse rises, and a crescent of light on your position leans toward the hidden place. Reach the fog and be still, and the way continues. Found places return on the summary map as halos in the light of the hour you reached them.
+Pick a duration and Seek shapes a one-way journey to fit it, then hides clearings in fog around you. They aren't random and aren't chosen: they grow from a one-way seed of your intention exactly as you typed it, the moment you set out, the ground you stood on, and a throw of entropy, so nothing about you can be read back out of it. As you near one, a sonar ping quickens, the haptic pulse rises, and a crescent of light on your position leans toward the hidden place. The walk's notification carries the distance and direction. Reach the fog and be still, and the way continues. Found places return on the summary map as halos in the light of the hour you reached them.
 
 **Honor**
 
 Follow a Way: the line another walk laid down, drawn faint beneath your own. Voices, cards, and arrival keep working with the screen off and the phone in a pocket.
 
-- *A walk someone shared.* Open a walk.pilgrimapp.org link and walk the same ground, a faint companion keeping the sharer's pace beside you. Their voices arrive where they were spoken, their photos wait where they were taken, and you can answer them in the same place. Your answers stay on your phone.
+- *A walk someone shared.* Open its honor.pilgrimapp.org link, or paste the address of its page, and walk the same ground, a faint companion keeping the sharer's pace beside you. Their voices arrive where they were spoken, their photos wait where they were taken, and you can answer them in the same place. Your answers stay on your phone.
 - *Your own walk, again.* Walk one of your own walks a second time and meet what you said the first time, at the spot you said it.
-- *A pilgrimage, a stage at a time.* The Camino de Santiago, the Kumano Kodō, and Shikoku's eighty-eight temples, downloaded from the open [open-pilgrimages](https://github.com/walktalkmeditate/open-pilgrimages) dataset. Each morning a stage opens with its own words, its distance, and its climb; at its end it closes with a line you can answer. Water announces itself a few hundred metres ahead, at most once an hour. Shelter, food, and a way out sit on the map as quiet pins that appear only when you zoom in close.
+- *A pilgrimage, a stage at a time.* The Camino de Santiago, the Kumano Kodō, and Shikoku's eighty-eight temples, downloaded from the open [open-pilgrimages](https://github.com/walktalkmeditate/open-pilgrimages) dataset. Each morning a stage opens with its own words, its distance, and its climb; at its end it closes with a line you can answer. Water announces itself a few hundred meters ahead, at most once an hour. Shelter, food, and a way out sit on the map as quiet pins that appear only when you zoom in close. On Shikoku, a temple ahead says once that its stamp office shuts at five, while there is still time to decide.
 - *Maps with no signal.* Save the maps for a pilgrimage before you go and every stage renders with no reception at all: paths, water, place names, and contours. The route page says how much it will take before you tap. Settings → Data → Maps shows and removes what's saved.
 
 **Voice**
@@ -62,21 +79,39 @@ A dedicated meditation mode with an animated breathing circle. Set the rhythm (i
 
 Downloadable meditation guide packs with spoken prompts during walks and meditation. Ambient soundscapes — forest, rain, ocean, stream, birds, fire, crickets — play seamlessly in the background with crossfade looping. Customizable bells mark the start and end of walks and meditation sessions.
 
+**Whispers and cairns**
+
+Leave a whisper, an ephemeral audio gift, at your location for others to find. Choose its mood, and whether it lingers for a day, a week, or a month. Walk within 42 meters of anyone's whisper and Pilgrim tells you it is there, or plays it softly if you've asked it to. The catalog is served from a live manifest, so new whispers arrive without an app update.
+
+Place a stone to start a cairn, or add one to a cairn left by someone who passed before you. Cairns are permanent and grow through seven tiers, each with its own kanji, from a faint mark to the eternal cairn of 108 stones. Pass within 108 meters of one and Pilgrim lets you know.
+
 **The Walk Reliquary**
 
 Photos you happened to take along a walk appear in a quiet carousel on your walk summary — gathered passively from your device's media library by time and GPS. Nothing is copied, nothing is uploaded, nothing is stored; the app holds only a reference back to MediaStore. Long-press a photo and tap the pin to commit it as a relic: it becomes a circular thumbnail anchored to exactly where you stood when you took it. Scroll the carousel and the corresponding map pin glows. Tap a map pin and the carousel scrolls to meet it. Opt-in, default off. Photos without GPS are excluded. Screenshots are filtered out.
 
 **AI writing prompts**
 
-Six prompt styles — contemplative, reflective, creative, gratitude, philosophical, journaling — generated from your transcriptions, walk context, and pinned photos. The app reads your photos on-device via ML Kit — detecting landscapes, text, people, colors — and weaves what it finds into the prompts. All analysis is local. Copy them into your favorite AI and turn a walk into writing.
+Six prompt styles — contemplative, reflective, creative, gratitude, philosophical, journaling — or one you write yourself, generated from your transcriptions, walk context, and pinned photos. The app reads your photos on-device via ML Kit — detecting landscapes, text, people, colors — and weaves what it finds into the prompts. All analysis is local. Copy them into your favorite AI and turn a walk into writing.
+
+**Themes across walks**
+
+Pilgrim notices the words you return to without meaning to: when something you spoke of weeks ago surfaces again, how long it has been walking with you, and when you first said it aloud. Recurring themes appear as chips on the intention screen — tap one and it becomes the intention you carry, in your words, never renamed. A few quiet noticings are woven into your prompts — a theme that surfaces near the same stretch of ground, a moon cycle closing — at most three lines, and most walks say nothing at all.
 
 **Goshuin seals**
 
-In Japan, pilgrims collect *goshuin* — vermilion ink stamps given at temples along a route. Pilgrim generates a digital seal for each walk, derived from its unique data: distance, duration, weather, elevation. The collection grows with your practice.
+In Japan, pilgrims collect *goshuin* — vermilion ink stamps given at temples along a route. Pilgrim generates a digital seal for each walk, derived from its unique data: distance, duration, weather, elevation. Milestones mark the seal they fall on: a first walk and every tenth, your longest walk and longest sit, the first walk of a season, a first unknown found and a first Way walked to its end, then the tenth, twenty-fifth, fiftieth, and hundredth of both. The collection grows with your practice.
+
+**Emaki**
+
+Each moon you walk becomes one ink painting, made on your phone from your own walks. Their shapes become mountains and water; the hour and the weather set the sky. Turn back through every moon on one long scroll, touch a ridge to find its walk, or share a painting as a picture.
+
+**The journal**
+
+Your walks become an ink path down a scroll, and the landscape along it remembers them. Vermilion gates stand at your first walk and every tenth; weathered stone gates mark the walks where seeking found its thresholds. A seek that found places raises a small cairn, and a Way walked to its end leaves two staffs. The moon beside a walk shows that night's true phase, lanterns glow only for walks that met the dark, and petals, fireflies, dragonflies, or snow drift through with the season.
 
 **Celestial awareness**
 
-Moon phase, zodiac sign, and planetary hour appear in the walk context. A contemplative koan drawn from the celestial, weather, or seasonal context appears before each walk — a seed for reflection.
+The Path tab opens with tonight's moon and a line to carry with you. Turn on *Celestial awareness* and the zodiac sign and planetary hour join each walk's summary. Share a walk and its summary gives back a light reading: one true sentence about the sky at the moment you set out. On the solstices and equinoxes, walks are quietly marked as you walk them, on the summary, and on the seal.
 
 **Sharing**
 
@@ -92,26 +127,35 @@ Turn on *Interactive* when sharing and the page becomes a living walk: the camer
 
 Opt-in anonymous counter that tracks total walks, distance, and meditation time across all pilgrims. Your Settings screen shows the collective progress mapped to real pilgrimage routes — from the Kumano Kodo to the Camino de Santiago. Sacred number milestones ring a temple bell. A streak flame tracks consecutive days someone, somewhere, has walked. The logo gently pulses when another pilgrim walked in the last hour.
 
+**Appearance**
+
+Colors shift with the seasons, calibrated to your hemisphere. Constellation mode turns the app starlit: deep indigo paper, drifting points of light, and an app icon of its own. Set it from Settings → Appearance. A home-screen widget (Jetpack Glance) shows your latest walk at a glance, or a daily mantra until you've taken one.
+
 **Your data**
 
-See all your walks rendered on [view.pilgrimapp.org](https://view.pilgrimapp.org) — right from the app, nothing uploaded. Export as `.pilgrim` packages (full data, importable). Import on a new device anytime. A home-screen widget (Jetpack Glance) surfaces your latest walk at a glance. Colors shift with the seasons, calibrated to your hemisphere.
+See all your walks rendered on [view.pilgrimapp.org](https://view.pilgrimapp.org) — right from the app, nothing uploaded. Tend them in a quiet browser editor at [edit.pilgrimapp.org](https://edit.pilgrimapp.org): edit reflections, archive what's done, and bring it all back as a single `.pilgrim` file. Export as `.pilgrim` packages (full data, importable). Export voice recordings separately as a zip. Import on a new device anytime.
 
 ---
 
 ## Privacy
 
-Every feature that could require a network call has been built to work without one.
+Pilgrim is anonymous: there are no accounts, and nothing it sends says who you are. Everything you make on a walk lives on your device. The calls it does make are below; the [privacy policy](https://pilgrimapp.org/privacy) has the full account.
 
-- Transcription: on-device via whisper.cpp (JNI)
-- Writing prompts: generated on-device from walk context, copy into your own AI
-- Image understanding: on-device via ML Kit
-- Maps: Mapbox with no user-identifying requests; saved pilgrimage maps render with no network at all
-- Weather: Open-Meteo (no personal account, approximate location only)
 - Walk data: stored in a local Room database on the device
-- Collective counter: opt-in, sends only anonymous totals (walk count, distance, meditation time)
+- Transcription: on-device via whisper.cpp (JNI); the model downloads once from cdn.pilgrimapp.org
+- Writing prompts: made on-device; opening them looks up the start and end place names through the phone's own geocoder, usually Google's
+- Image understanding: on-device via ML Kit
+- Weather: Open-Meteo, with the walk's location at its start, and again when you open an Honor walk's overview
+- Maps: Mapbox tiles, with Mapbox's usage telemetry turned off; saved pilgrimage maps render with no network at all
+- Whispers and cairns: each walk asks walk.pilgrimapp.org for those near you, sending your location with no ID. Placing one stores its position; whispers expire, cairns are public and permanent
 - Honor: a shared walk is fetched by its link from walk.pilgrimapp.org, and pilgrimages come from the public open-pilgrimages dataset on jsDelivr. Your answers to a shared walk stay on your device. A link tapped before the app was installed reaches it once, through the Play install referrer
+- Audio: soundscapes, voice guides, and whispers download from cdn.pilgrimapp.org
+- Sharing: a page anyone with the link can open. Route, distance, durations, and weather always; a note, elevation, steps, photos, and waypoints if you add them; transcripts never. *Interactive* uploads the recordings and full-size photos you pick and, unless you turn it off, trims 150 m from each end. The server asks Mapbox for a map image and DeepSeek for a haiku from the place, weather, and distance. Pages expire
+- Dictating an intention: uses the phone's speech recognizer, which on some phones processes audio on Google's servers
+- Feedback: a Trail Note becomes a public issue on GitHub
+- Collective counter: opt-in, sends only totals (walk count, distance, meditation and talk time)
 
-There is no backend that knows who you are. There is no account to create. The Play Store data safety form declares every data type the app touches and why.
+Shares, whispers, stones, feedback, and the counter carry an anonymous app ID, made on the device and used to limit abuse. There is no backend that knows who you are. There is no account to create. The Play Store data safety form declares every data type the app touches and why.
 
 ---
 
@@ -120,8 +164,8 @@ There is no backend that knows who you are. There is no account to create. The P
 ### Requirements
 
 - JDK 17 (Temurin recommended)
-- Android SDK with platform 34/35/36 installed
-- Android NDK (for the whisper.cpp JNI build)
+- Android SDK with platform 36 installed (the app runs on Android 9, API 28, and later)
+- Android NDK 28.2.13676358 (for the whisper.cpp JNI build)
 - A physical device or arm64 emulator
 
 ### Setup
@@ -206,6 +250,7 @@ app/src/main/java/org/walktalkmeditate/pilgrim/
 │   ├── honor/        — Ways, shared-walk import, pilgrimage catalog and routes, stage overview
 │   ├── meditation/   — breathing circle, rhythm picker
 │   ├── goshuin/      — seal collection + generative renderer
+│   ├── emaki/        — the painted scroll, one ink painting per moon
 │   ├── settings/     — preferences, data export, voice guides, soundscapes
 │   ├── path/         — Path tab (start screen, celestial greeting)
 │   ├── recordings/   — voice recording list + playback
@@ -216,7 +261,7 @@ app/src/main/java/org/walktalkmeditate/pilgrim/
 │   └── design/       — shared components, design system
 ├── walk/             — WalkController + recording orchestration; walk/honor: the Honor session in :tracker
 ├── honor/            — Honor links, the install-referrer handoff, the Ways sweep
-├── data/             — Room entities/DAOs, .pilgrim package import/export; data/honor: the Ways store, pilgrimage packages, offline tiles
+├── data/             — Room entities/DAOs, .pilgrim package import/export; data/honor: the Ways store, pilgrimage packages, offline tiles; data/whisper, data/cairn: placement and tiers
 ├── domain/           — use cases, models
 ├── audio/            — capture + playback primitives
 ├── location/         — GPS source, foreground tracking
@@ -224,7 +269,7 @@ app/src/main/java/org/walktalkmeditate/pilgrim/
 ├── service/          — foreground walk service
 ├── permissions/      — runtime permission flows
 ├── widget/           — Glance widget
-├── core/             — celestial calculator, koan corpus, utilities
+├── core/             — celestial calculator, AI prompts, themes across walks (core/threads), the Emaki painter (core/emaki)
 └── di/               — Hilt modules
 ```
 
