@@ -100,6 +100,15 @@ class GoshuinShareRendererTest {
     }
 
     @Test
+    fun `an archived walk gives the shared image no seal`() {
+        val archived = seal(1L).copy(isArchived = true)
+        val live = seal(2L)
+
+        assertEquals(listOf(live), GoshuinShareRenderer.selectSeals(listOf(archived, live)))
+        assertEquals(emptyList<GoshuinSeal>(), GoshuinShareRenderer.selectSeals(listOf(archived)))
+    }
+
+    @Test
     fun `render caps the seal grid at 12 even with many walks`() {
         // 30 walks in → renderer must not throw and still yields the
         // fixed canvas (selection caps at MAX_SEALS internally).

@@ -95,6 +95,7 @@
     <string name="goshuin_page_seals">Seals</string>
     <string name="goshuin_page_emaki">Emaki</string>
     <string name="goshuin_filter_all">All</string>
+    <string name="goshuin_archived">Archived</string>
     <string name="goshuin_share_action">Share Goshuin</string>
     <string name="goshuin_share_title">My Goshuin</string>
     <string name="goshuin_share_tagline">Every walk is a small pilgrimage.</string>

@@ -32,7 +32,7 @@ import org.walktalkmeditate.pilgrim.ui.design.seals.sealSpec
 
 /**
  * Backing VM for the goshuin collection grid. Observes all walks,
- * filters finished (`endTimestamp != null`), maps each to a
+ * filters finished (`endTimestamp != null`), archived ones included, maps each to a
  * [GoshuinSeal] with a pre-built
  * [org.walktalkmeditate.pilgrim.ui.design.seals.SealSpec]
  * (`ink = Transparent` placeholder). Ordered most-recent-first by
@@ -42,8 +42,8 @@ import org.walktalkmeditate.pilgrim.ui.design.seals.sealSpec
  * because `LocalPilgrimColors` is a theme read — matches Stage 4-B's
  * `WalkSummaryScreen.specForReveal` pattern.
  *
- * Distance per walk is computed from the GPS samples via
- * [walkDistanceMeters], mirroring
+ * Distance per walk is the row's own, or computed from the GPS samples
+ * via [walkDistanceMeters] while the row has none, mirroring
  * [org.walktalkmeditate.pilgrim.ui.home.HomeViewModel.mapToRow]. This
  * is an N+1 query per collection load; for current walk counts it is
  * a non-issue. If device QA flags jank at scale, a focused
@@ -76,18 +76,13 @@ class GoshuinViewModel internal constructor(
         repository.observeAllWalks(),
         honorWalkRecords.wayDeletions,
         unitsPreferences.distanceUnits,
-    ) { walks, _, units -> walks to units }
-        .map { (walks, units) ->
-            // iOS parity v1.6.0: archived walks are filtered from
-            // `selectSeals` candidates so they don't receive individual
-            // seals in the Goshuin share renderer. computeStats
-            // continues to receive the unfiltered walks array so
-            // archived walks still count toward the total-stats header
-            // line.
-            val archivedSnapshot = archivedRegistry.snapshot()
-            val allFinished = walks.filter { it.endTimestamp != null }
-            val finished = allFinished
-                .filterNot { it.uuid in archivedSnapshot }
+        archivedRegistry.archivedRegistry,
+    ) { walks, _, units, archived -> Triple(walks, units, archived) }
+        .map { (walks, units, archived) ->
+            // Archived walks stay in the book and count toward the other
+            // walks' milestones, but earn none (iOS
+            // `GoshuinPageView.swift:33-72@09e1979`).
+            val finished = walks.filter { it.endTimestamp != null }
                 .sortedWith(
                     compareByDescending<Walk> { it.endTimestamp }
                         .thenByDescending { it.id },
@@ -109,7 +104,8 @@ class GoshuinViewModel internal constructor(
                 val sealSpecs = HashMap<Long, SealSpec>(finished.size)
                 finished.forEach { walk ->
                     val samples = samplesFor(walk.id)
-                    distances[walk.id] = walkDistanceMeters(samples)
+                    // An archived walk has no samples left, only the row's distance.
+                    distances[walk.id] = walk.distanceMeters ?: walkDistanceMeters(samples)
                     firstLats[walk.id] = samples.firstOrNull()?.latitude ?: 0.0
                     sealSpecs[walk.id] = repository.sealSpec(walk, samples, honoredWays[walk.id], units)
                 }
@@ -137,30 +133,29 @@ class GoshuinViewModel internal constructor(
                     )
                 }
                 val seals = finished.mapIndexed { index, walk ->
+                    val isArchived = walk.uuid in archived
                     mapToSeal(
                         walk = walk,
                         distance = distances.getValue(walk.id),
                         firstRouteLatitude = firstLats.getValue(walk.id),
                         sealSpec = sealSpecs.getValue(walk.id),
-                        milestone = GoshuinMilestones.detect(
-                            walkIndex = index,
-                            walk = milestoneInputs[index],
-                            allFinished = milestoneInputs,
-                        ),
+                        milestone = if (isArchived) {
+                            null
+                        } else {
+                            GoshuinMilestones.detect(
+                                walkIndex = index,
+                                walk = milestoneInputs[index],
+                                allFinished = milestoneInputs,
+                            )
+                        },
+                        isArchived = isArchived,
                     )
                 }
-                // iOS v1.6.0 stats header — totals include archived
-                // walks (their surface stats survived the strip).
-                val totalDistance = allFinished.sumOf { walk ->
-                    walk.distanceMeters ?: distances[walk.id] ?: 0.0
-                }
-                val totalMeditation = allFinished.sumOf { it.meditationSeconds ?: 0L }
                 GoshuinUiState.Loaded(
                     seals = seals,
                     totalCount = seals.size,
-                    totalIncludingArchived = allFinished.size,
-                    totalDistanceMeters = totalDistance,
-                    totalMeditationSeconds = totalMeditation,
+                    totalDistanceMeters = distances.values.sum(),
+                    totalMeditationSeconds = finished.sumOf { it.meditationSeconds ?: 0L },
                 )
             }
         }
@@ -193,6 +188,7 @@ class GoshuinViewModel internal constructor(
         firstRouteLatitude: Double,
         sealSpec: SealSpec,
         milestone: GoshuinMilestone?,
+        isArchived: Boolean,
     ): GoshuinSeal {
         val walkDate = Instant.ofEpochMilli(walk.startTimestamp)
             .atZone(ZoneId.systemDefault())
@@ -214,6 +210,7 @@ class GoshuinViewModel internal constructor(
             distanceMeters = distance,
             startMillis = walk.startTimestamp,
             firstRouteLatitude = firstRouteLatitude,
+            isArchived = isArchived,
         )
     }
 
