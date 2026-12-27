@@ -272,9 +272,13 @@ class WalkAudioArbiter internal constructor(
     }
 
     private fun takeDuck() {
-        voiceBefore = soundscape.targetVolume
-        soundscape.holdDuck(soundsPreferences.voiceGuideDuckLevel.value)
+        val before = soundscape.targetVolume
+        voiceBefore = before
+        soundscape.holdDuck(duckedFrom(before))
     }
+
+    /** Only ever down: a soundscape already quieter than the walker's level for it stays where it is (pilgrim-ios #141). */
+    private fun duckedFrom(before: Float): Float = minOf(before, soundsPreferences.voiceGuideDuckLevel.value)
 
     /** iOS `sound()`. A prompt that took the duck over has since given the soundscape its level back. */
     private fun resumeVoice() {
@@ -355,8 +359,9 @@ class WalkAudioArbiter internal constructor(
         val inherited = voiceBefore
         voiceBefore = null
         if (inherited == null && uiGates.unanswered.value) return
-        guideBefore = inherited ?: soundscape.targetVolume
-        soundscape.holdDuck(soundsPreferences.voiceGuideDuckLevel.value)
+        val before = inherited ?: soundscape.targetVolume
+        guideBefore = before
+        soundscape.holdDuck(duckedFrom(before))
     }
 
     /**

@@ -271,6 +271,24 @@ class WalkAudioArbiterTest {
     }
 
     @Test
+    fun `a quiet soundscape never gets louder under a voice or a prompt`() = runTest(UnconfinedTestDispatcher()) {
+        val arbiter = arbiter()
+        soundscape.targetVolume = 0.05f
+
+        arbiter.play(voiceA, 1f, RecordingVoiceListener())
+        ui.value = UiAudioGates(prompt = true)
+        ui.value = UiAudioGates()
+        arbiter.endNaturally(player.plays.last())
+        settleRun()
+
+        assertEquals(
+            "under the voice, the prompt over it, and the voice again",
+            listOf("hold 0.05", "hold 0.05", "release 0.05", "hold 0.05", "release 0.05"),
+            log.filter { it.startsWith("hold") || it.startsWith("release") },
+        )
+    }
+
+    @Test
     fun `a prompt just after a voice's end takes its duck over, and gives back the walker's level`() =
         runTest(UnconfinedTestDispatcher()) {
             val arbiter = arbiter()
