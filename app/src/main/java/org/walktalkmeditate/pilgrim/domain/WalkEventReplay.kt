@@ -18,8 +18,35 @@ data class WalkEventTotals(
     val pendingMeditationAt: Long? = null,
 )
 
+/** A pause and the RESUMED that closed it, in epoch millis. */
+data class ClosedPause(val start: Long, val end: Long)
+
+/** The pauses in an event log: the [closed] ones, and when the one still open began, if any. */
+data class PairedPauses(val closed: List<ClosedPause>, val openSince: Long?)
+
 /**
- * Replays the event list, pairing `PAUSED → RESUMED` and
+ * The one rule for pairing pauses, over [events] in time order: a PAUSED
+ * opens a pause and the next RESUMED closes it. A PAUSED while one is
+ * already open, and a RESUMED while none is, change nothing.
+ */
+fun pairPauses(events: List<WalkEventLike>): PairedPauses {
+    val closed = mutableListOf<ClosedPause>()
+    var openSince: Long? = null
+    for (event in events) {
+        when (event.type) {
+            WalkEventType.PAUSED -> if (openSince == null) openSince = event.timestamp
+            WalkEventType.RESUMED -> openSince?.let {
+                closed += ClosedPause(start = it, end = event.timestamp)
+                openSince = null
+            }
+            else -> Unit
+        }
+    }
+    return PairedPauses(closed, openSince)
+}
+
+/**
+ * Replays the event list, pairing `PAUSED → RESUMED` ([pairPauses]) and
  * `MEDITATION_START → MEDITATION_END` into completed intervals. Any
  * open interval at the end is either closed at [closeAt] (for a
  * finished walk) or reported back via [WalkEventTotals.pendingPauseAt]
@@ -31,23 +58,20 @@ fun replayWalkEventTotals(
     events: List<WalkEventLike>,
     closeAt: Long? = null,
 ): WalkEventTotals {
-    var paused = 0L
+    val pauses = pairPauses(events)
+    var paused = pauses.closed.sumOf { (it.end - it.start).coerceAtLeast(0) }
     var meditated = 0L
-    var pendingPauseAt: Long? = null
     var pendingMeditationAt: Long? = null
     for (event in events) {
         when (event.type) {
-            WalkEventType.PAUSED -> pendingPauseAt = event.timestamp
-            WalkEventType.RESUMED -> pendingPauseAt?.let {
-                paused += (event.timestamp - it).coerceAtLeast(0)
-                pendingPauseAt = null
-            }
             WalkEventType.MEDITATION_START -> pendingMeditationAt = event.timestamp
             WalkEventType.MEDITATION_END -> pendingMeditationAt?.let {
                 meditated += (event.timestamp - it).coerceAtLeast(0)
                 pendingMeditationAt = null
             }
-            // Point markers, not spans — nothing to pair or accumulate.
+            // Pauses are paired above; the rest are point markers, not spans.
+            WalkEventType.PAUSED,
+            WalkEventType.RESUMED,
             WalkEventType.WAYPOINT_MARKED,
             WalkEventType.SEEK_MODE,
             WalkEventType.SEEK_ARRIVAL,
@@ -58,14 +82,14 @@ fun replayWalkEventTotals(
         }
     }
     if (closeAt != null) {
-        pendingPauseAt?.let { paused += (closeAt - it).coerceAtLeast(0) }
+        pauses.openSince?.let { paused += (closeAt - it).coerceAtLeast(0) }
         pendingMeditationAt?.let { meditated += (closeAt - it).coerceAtLeast(0) }
         return WalkEventTotals(paused, meditated)
     }
     return WalkEventTotals(
         totalPausedMillis = paused,
         totalMeditatedMillis = meditated,
-        pendingPauseAt = pendingPauseAt,
+        pendingPauseAt = pauses.openSince,
         pendingMeditationAt = pendingMeditationAt,
     )
 }

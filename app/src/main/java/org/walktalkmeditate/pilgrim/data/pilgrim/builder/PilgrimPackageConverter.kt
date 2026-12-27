@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.data.pilgrim.builder
 
-import android.util.Log
 import java.time.Instant
 import org.walktalkmeditate.pilgrim.data.entity.ActivityInterval
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
@@ -35,7 +34,9 @@ import org.walktalkmeditate.pilgrim.data.walk.WalkDistanceCalculator
 import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsMath
 import org.walktalkmeditate.pilgrim.data.walk.deriveActivityIntervals
 import org.walktalkmeditate.pilgrim.domain.ActivityType
+import org.walktalkmeditate.pilgrim.domain.ClosedPause
 import org.walktalkmeditate.pilgrim.domain.WalkEventType
+import org.walktalkmeditate.pilgrim.domain.pairPauses
 
 /**
  * Walk → PilgrimWalk export converter. Field-for-field port of iOS
@@ -527,43 +528,15 @@ object PilgrimPackageConverter {
     }
 
     private fun computePauses(events: List<WalkEvent>, walkEnd: Instant): List<PilgrimPause> {
-        if (events.isEmpty()) return emptyList()
-        val sorted = events.sortedBy { it.timestamp }
-        val pauses = mutableListOf<PilgrimPause>()
-        var pendingPauseAt: Long? = null
-        for (event in sorted) {
-            when (event.eventType) {
-                WalkEventType.PAUSED -> {
-                    if (pendingPauseAt != null) {
-                        Log.w(TAG, "Consecutive PAUSED events at ${event.timestamp}; ignoring duplicate")
-                    } else {
-                        pendingPauseAt = event.timestamp
-                    }
-                }
-                WalkEventType.RESUMED -> {
-                    val pausedAt = pendingPauseAt
-                    if (pausedAt == null) {
-                        Log.w(TAG, "RESUMED event with no pending PAUSED at ${event.timestamp}; ignoring")
-                    } else {
-                        pauses += PilgrimPause(
-                            startDate = Instant.ofEpochMilli(pausedAt),
-                            endDate = Instant.ofEpochMilli(event.timestamp),
-                            type = "manual",
-                        )
-                        pendingPauseAt = null
-                    }
-                }
-                else -> { /* not a pause/resume — ignore */ }
-            }
-        }
-        pendingPauseAt?.let { pausedAt ->
-            pauses += PilgrimPause(
-                startDate = Instant.ofEpochMilli(pausedAt),
-                endDate = walkEnd,
+        val pauses = pairPauses(events.sortedBy { it.timestamp })
+        val last = pauses.openSince?.let { ClosedPause(it, walkEnd.toEpochMilli()) }
+        return (pauses.closed + listOfNotNull(last)).map {
+            PilgrimPause(
+                startDate = Instant.ofEpochMilli(it.start),
+                endDate = Instant.ofEpochMilli(it.end),
                 type = "manual",
             )
         }
-        return pauses
     }
 
     private fun ActivityInterval.toPilgrimActivity(): PilgrimActivity {
@@ -630,8 +603,6 @@ object PilgrimPackageConverter {
             wordsPerMinute = wordsPerMinute,
             isEnhanced = isEnhanced,
         )
-
-    private const val TAG = "PilgrimPackageConverter"
 
     /** iOS `PilgrimActivity.type` for a sitting (`PilgrimPackageConverter.swift:58-64@7c200bf`). */
     private const val MEDITATION_ACTIVITY = "meditation"
