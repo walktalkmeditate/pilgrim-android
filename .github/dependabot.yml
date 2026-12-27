@@ -24,6 +24,25 @@ updates:
         patterns:
           - "com.google.dagger*"
           - "androidx.hilt*"
+    # Each range starts at the first release that needs compileSdk 37, and the
+    # app builds against 36. Drop the whole list when compileSdk moves to 37.
+    ignore:
+      - dependency-name: "androidx.compose:compose-bom"
+        versions: ["[2026.08.00,)"]
+      - dependency-name: "androidx.core:core-ktx"
+        versions: ["[1.19.0,)"]
+      - dependency-name: "androidx.hilt:hilt-navigation-compose"
+        versions: ["[1.4.0,)"]
+      - dependency-name: "androidx.lifecycle:*"
+        versions: ["[2.11.0,)"]
+      - dependency-name: "androidx.navigation:navigation-compose"
+        versions: ["[2.10.0,)"]
+      - dependency-name: "com.squareup.okhttp3:*"
+        versions: ["[5.5.0,)"]
+      - dependency-name: "dev.chrisbanes.haze:haze"
+        versions: ["[1.7.3,)"]
+      - dependency-name: "io.coil-kt.coil3:coil-compose"
+        versions: ["[3.6.0,)"]
 
   - package-ecosystem: github-actions
     directory: "/"
