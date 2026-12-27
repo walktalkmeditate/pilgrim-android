@@ -13,13 +13,16 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -27,12 +30,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.ArrowOutward
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.rounded.Signpost
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -71,6 +79,19 @@ import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.SeasonalColorEngine
 import org.walktalkmeditate.pilgrim.ui.util.CustomTabs
 import org.walktalkmeditate.pilgrim.ui.util.PlayStore
+
+/**
+ * Material draws a glyph in 20 of its 24 units, so 17 dp shows the 14 pt
+ * of ink iOS's link icons have (`AboutView.swift:289@7c200bf`).
+ */
+private val LINK_GLYPH_SIZE = 17.dp
+
+/** Shows iOS's 10 pt tall chevron, moved out by its own blank edge to end at the margin. */
+private val LINK_ARROW_SIZE = 20.dp
+private val LINK_ARROW_INSET = 6.dp
+
+/** The body's own 20.7 plus iOS's `lineSpacing(8)` (`AboutView.swift:373@7c200bf`). */
+private val MOTTO_LINE_HEIGHT = 28.7.sp
 
 @Composable
 fun AboutScreen(
@@ -139,7 +160,7 @@ private fun HeroSection(onLogoTap: () -> Unit = {}) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 48.dp, bottom = 32.dp),
+            .padding(top = 40.dp, bottom = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -232,7 +253,7 @@ private fun PillarRow(
             )
         }
         Column(
-            modifier = Modifier.padding(top = 4.dp),
+            modifier = Modifier.padding(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
@@ -255,7 +276,7 @@ private fun StatsWhisperSection(stats: AboutStats, units: UnitSystem) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 32.dp)
+            .padding(vertical = 24.dp)
             .clickable { phase = (phase + 1) % 3 },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -332,29 +353,19 @@ private fun FootprintTrailSection() {
  * iOS parity v1.6.0 — About section listing the third-party data
  * sources backing per-walk telemetry. iOS uses WeatherKit and
  * attributes Apple Weather; Android uses Open-Meteo (CC-BY 4.0) and
- * surfaces a link to their attribution terms.
+ * surfaces a link to their attribution terms. The Mapbox and
+ * OpenStreetMap credits follow the weather row, as on iOS
+ * (`AboutView.swift:306-363@7c200bf`).
  */
 @Composable
-private fun DataSourcesSection() {
+internal fun DataSourcesSection() {
     val context = LocalContext.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.about_data_sources_header),
-            style = pilgrimType.caption.copy(letterSpacing = 2.sp),
-            color = pilgrimColors.stone.copy(alpha = 0.6f),
-            modifier = Modifier.padding(top = 16.dp),
-        )
+    LinkSection(header = stringResource(R.string.about_data_sources_header)) {
         Text(
             text = stringResource(R.string.about_data_sources_body),
             style = pilgrimType.body,
             color = pilgrimColors.ink,
         )
-        Spacer(Modifier.height(8.dp))
         OpenSourceLinkRow(
             icon = Icons.Filled.Public,
             label = stringResource(R.string.about_data_sources_weather_link),
@@ -366,32 +377,68 @@ private fun DataSourcesSection() {
                 )
             },
         )
+        Text(
+            text = stringResource(R.string.about_data_sources_maps_body),
+            style = pilgrimType.body,
+            color = pilgrimColors.ink,
+        )
+        OpenSourceLinkRow(
+            icon = Icons.Outlined.Map,
+            label = stringResource(R.string.about_data_sources_mapbox_link),
+            external = false,
+            onClick = {
+                CustomTabs.launch(context, Uri.parse("https://www.mapbox.com/about/maps/"))
+            },
+        )
+        OpenSourceLinkRow(
+            icon = Icons.Outlined.Route,
+            label = stringResource(R.string.about_data_sources_osm_link),
+            external = false,
+            onClick = {
+                CustomTabs.launch(context, Uri.parse("https://www.openstreetmap.org/copyright"))
+            },
+        )
+        Text(
+            text = stringResource(R.string.about_data_sources_routes_body),
+            style = pilgrimType.body,
+            color = pilgrimColors.ink,
+        )
+        OpenSourceLinkRow(
+            icon = Icons.Rounded.Signpost,
+            label = stringResource(R.string.about_data_sources_routes_link),
+            external = false,
+            onClick = {
+                CustomTabs.launch(
+                    context,
+                    Uri.parse("https://github.com/walktalkmeditate/open-pilgrimages"),
+                )
+            },
+        )
+        OpenSourceLinkRow(
+            icon = Icons.Filled.Description,
+            label = stringResource(R.string.about_data_sources_odbl_link),
+            external = false,
+            onClick = {
+                CustomTabs.launch(
+                    context,
+                    Uri.parse("https://opendatacommons.org/licenses/odbl/1-0/"),
+                )
+            },
+        )
     }
 }
 
 @Composable
 private fun OpenSourceSection() {
     val context = LocalContext.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.about_open_source_header),
-            style = pilgrimType.caption.copy(letterSpacing = 2.sp),
-            color = pilgrimColors.stone.copy(alpha = 0.6f),
-            modifier = Modifier.padding(top = 16.dp),
-        )
+    LinkSection(header = stringResource(R.string.about_open_source_header)) {
         Text(
             text = stringResource(R.string.about_open_source_body),
             style = pilgrimType.body,
             color = pilgrimColors.ink,
         )
-        Spacer(Modifier.height(8.dp))
         OpenSourceLinkRow(
-            icon = Icons.Filled.Public,
+            icon = Icons.Outlined.Language,
             label = stringResource(R.string.about_link_website),
             external = false,
             onClick = {
@@ -418,6 +465,27 @@ private fun OpenSourceSection() {
     }
 }
 
+/**
+ * Open Source and Data Sources share iOS's even spacing: 24 above and
+ * below, 12 between the children (`AboutView.swift:237-363@7c200bf`).
+ */
+@Composable
+private fun LinkSection(header: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = header,
+            style = pilgrimType.caption.copy(letterSpacing = 2.sp),
+            color = pilgrimColors.stone.copy(alpha = 0.6f),
+        )
+        content()
+    }
+}
+
 @Composable
 private fun OpenSourceLinkRow(
     icon: ImageVector,
@@ -433,12 +501,14 @@ private fun OpenSourceLinkRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = pilgrimColors.stone,
-            modifier = Modifier.size(24.dp),
-        )
+        Box(modifier = Modifier.width(24.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = pilgrimColors.stone,
+                modifier = Modifier.size(LINK_GLYPH_SIZE),
+            )
+        }
         Text(
             text = label,
             style = pilgrimType.body,
@@ -447,13 +517,13 @@ private fun OpenSourceLinkRow(
         )
         Icon(
             imageVector = if (external) {
-                Icons.AutoMirrored.Filled.OpenInNew
+                Icons.Filled.ArrowOutward
             } else {
                 Icons.AutoMirrored.Filled.KeyboardArrowRight
             },
             contentDescription = null,
-            tint = pilgrimColors.stone.copy(alpha = 0.5f),
-            modifier = Modifier.size(12.dp),
+            tint = pilgrimColors.stone.copy(alpha = 0.3f),
+            modifier = Modifier.offset(x = LINK_ARROW_INSET).size(LINK_ARROW_SIZE),
         )
     }
 }
@@ -462,7 +532,7 @@ private fun OpenSourceLinkRow(
 private fun MottoSection() {
     Text(
         text = stringResource(R.string.about_motto),
-        style = pilgrimType.body.copy(fontStyle = FontStyle.Italic),
+        style = pilgrimType.body.copy(fontStyle = FontStyle.Italic, lineHeight = MOTTO_LINE_HEIGHT),
         color = pilgrimColors.stone,
         textAlign = TextAlign.Center,
         modifier = Modifier

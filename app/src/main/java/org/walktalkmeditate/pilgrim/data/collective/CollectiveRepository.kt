@@ -6,6 +6,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -27,6 +28,7 @@ class CollectiveRepository @Inject constructor(
     private val service: CollectiveCounterService,
     @CollectiveRepoScope private val scope: CoroutineScope,
     private val milestoneChecker: MilestoneChecking,
+    private val contributionLedger: ContributionLedger,
 ) {
     private val recordMutex = Mutex()
 
@@ -95,6 +97,7 @@ class CollectiveRepository @Inject constructor(
             }
             try {
                 val fresh = service.fetch()
+                Log.i(TAG, "fetch ok: server totalWalks=${fresh.totalWalks}")
                 cacheStore.writeStats(fresh, nowMs)
                 // Stage 11-B: probe for sacred-number crossings AFTER the
                 // write so the detector reads the freshly-persisted total
@@ -118,7 +121,8 @@ class CollectiveRepository @Inject constructor(
 
     /**
      * Fire-and-forget on the repo's long-lived scope. Returns
-     * immediately. Iff opted-in, accumulates the snapshot into pending
+     * immediately; the job ends once the walk is posted or left
+     * pending. Iff opted-in, accumulates the snapshot into pending
      * and POSTs the running total. On Success, subtracts the merged
      * total back to (typically) zero and triggers a forceFetch so the
      * UI sees the increment without waiting for the 216s TTL.
@@ -133,7 +137,7 @@ class CollectiveRepository @Inject constructor(
      * that would silently lose contributions on transient network
      * failures.
      */
-    fun recordWalk(snapshot: CollectiveWalkSnapshot) {
+    fun recordWalk(snapshot: CollectiveWalkSnapshot): Job =
         scope.launch {
             // Suspend-read DataStore (vs `optIn.value`) so a process
             // cold-start race — Eagerly stateIn collector hasn't
@@ -142,7 +146,18 @@ class CollectiveRepository @Inject constructor(
             // sits outside the mutex; an opt-in flip racing the read
             // is a no-op or a one-walk-late contribution, both
             // acceptable for a user-driven setting that changes rarely.
-            if (!cacheStore.optInFlow.first()) return@launch
+            if (!cacheStore.optInFlow.first()) {
+                Log.i(TAG, "recordWalk: opt-in OFF — walk not contributed")
+                return@launch
+            }
+            Log.i(
+                TAG,
+                "recordWalk: opt-in ON — queuing " +
+                    "distanceKm=${snapshot.distanceKm} " +
+                    "meditationMin=${snapshot.meditationMin} " +
+                    "talkMin=${snapshot.talkMin}",
+            )
+            recordContribution(snapshot.walkUuid)
             val postOk = recordMutex.withLock {
                 val newDelta = CollectiveCounterDelta(
                     walks = 1,
@@ -168,6 +183,7 @@ class CollectiveRepository @Inject constructor(
                 // pending >10 walks accumulates (e.g., extended
                 // offline period followed by reconnect).
                 val payload = merged.clampToBackendCaps()
+                Log.i(TAG, "POST walks=${payload.walks} distanceKm=${payload.distanceKm}")
                 val result = try {
                     service.post(payload)
                 } catch (ce: CancellationException) {
@@ -177,6 +193,7 @@ class CollectiveRepository @Inject constructor(
                 }
                 when (result) {
                     PostResult.Success -> {
+                        Log.i(TAG, "POST accepted; draining pending")
                         // iOS clamps walks <= 0 → clear (parity with
                         // CollectiveCounterService.swift:114). The
                         // Mutex makes the iOS race (concurrent
@@ -225,6 +242,28 @@ class CollectiveRepository @Inject constructor(
             // recordWalk. fetchIfStale is internally TTL-gated so
             // concurrent callers are safe.
             if (postOk) forceFetch()
+        }
+
+    /**
+     * iOS parity `CollectiveCounterService.recordWalk@9a418e4`: past
+     * the opt-in gate the walk belongs to the ledger, recorded at the
+     * same single preference read that queues the POST so the ledger
+     * and the counter cannot diverge under toggle races. POST outcome
+     * is deliberately not consulted — an offline finish still earns
+     * the summary line. A null uuid queues the delta but claims
+     * nothing (under-claim in the safe direction). A ledger write
+     * failure is swallowed here rather than escaping to the scope
+     * handler because losing the summary line must not lose the
+     * contribution itself.
+     */
+    private suspend fun recordContribution(walkUuid: String?) {
+        if (walkUuid == null) return
+        try {
+            contributionLedger.record(walkUuid)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w(TAG, "contribution ledger write failed; POST continues", t)
         }
     }
 

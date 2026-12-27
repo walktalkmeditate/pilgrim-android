@@ -42,18 +42,24 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -61,6 +67,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -68,15 +76,39 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.permissions.AppSettings
+import org.walktalkmeditate.pilgrim.permissions.PermissionChecks
 import org.walktalkmeditate.pilgrim.core.celestial.SeasonalMarker
 import org.walktalkmeditate.pilgrim.core.celestial.kanji
 import org.walktalkmeditate.pilgrim.core.celestial.turningMarkerForToday
 import org.walktalkmeditate.pilgrim.ui.theme.LocalPilgrimHemisphere
 import org.walktalkmeditate.pilgrim.ui.theme.forHemisphere
+import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.domain.WalkState
 import org.walktalkmeditate.pilgrim.domain.WalkStats
 import org.walktalkmeditate.pilgrim.domain.isInProgress
+import org.walktalkmeditate.pilgrim.domain.walkModeOrNull
+import org.walktalkmeditate.pilgrim.domain.seek.SeekEnginePhase
+import org.walktalkmeditate.pilgrim.domain.honor.HonorPersistence
+import org.walktalkmeditate.pilgrim.ui.seek.SeekDurationSheet
+import org.walktalkmeditate.pilgrim.ui.seek.SeekGatewayOverlay
+import org.walktalkmeditate.pilgrim.data.units.UnitSystem
+import org.walktalkmeditate.pilgrim.data.weather.WeatherSnapshot
+import org.walktalkmeditate.pilgrim.honor.HonorStartRefusal
+import org.walktalkmeditate.pilgrim.honor.HonorWayChoice
+import org.walktalkmeditate.pilgrim.ui.honor.HonorAlert
+import org.walktalkmeditate.pilgrim.ui.honor.HonorCardLayer
+import org.walktalkmeditate.pilgrim.ui.honor.StageReplyActions
+import org.walktalkmeditate.pilgrim.ui.honor.WayPlaceCardActions
+import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.StageMorningCard
+import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.StageMorningCardAction
+import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.StageMorningCardModel
+import org.walktalkmeditate.pilgrim.ui.seek.SeekSetupCancelReason
+import org.walktalkmeditate.pilgrim.ui.seek.SeekSetupStage
+import org.walktalkmeditate.pilgrim.ui.seek.SeekSetupViewModel
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
+import org.walktalkmeditate.pilgrim.ui.walk.map.rememberWayMapPins
+import org.walktalkmeditate.pilgrim.ui.walk.map.rememberWayMarkMapPins
+import org.walktalkmeditate.pilgrim.ui.walk.summary.RouteSegmentColors
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
 
 private val SHEET_HEIGHT_EXPANDED_DP = 340.dp
@@ -209,24 +241,20 @@ internal fun shouldForceDismissInWalkSheets(
     walkState !is WalkState.Paused
 
 /**
- * iOS parity `MainCoordinatorView.cancelWalk()` — Leave does state
- * cleanup (`discardWalk`) AND direct dismissal (`onDiscarded`),
- * UNCONDITIONALLY, regardless of the current walk state.
+ * What confirming Leave does (iOS `MainCoordinatorView.cancelWalk()`).
  *
- * The `LaunchedEffect` Idle-observer branch is gated on a
- * `hasSeenInProgress` latch so it only fires the discard-nav on the
- * in-walk path. On the pre-walk surface (Idle, or the post-summary
- * Finished the @Singleton controller stays in) the walk was never in
- * progress, so relying solely on that branch left Leave doing nothing.
- * Calling `onDiscarded()` here is safe to double-invoke: it resolves to
- * `popBackStack(PATH, inclusive = false)` which is idempotent.
+ * Before a walk (Idle, or the Finished the last walk left behind) there is
+ * nothing to discard, and the discard would stay in the tracking service's
+ * redelivery queue. During a walk the screen leaves once the walk is gone,
+ * through the state observer's Idle branch: leaving sooner lands on Path
+ * with the walk still live, and Path opens the walk screen again.
  */
 internal fun performLeaveWalk(
+    walkInProgress: Boolean,
     discardWalk: () -> Unit,
-    onDiscarded: () -> Unit,
+    leaveScreen: () -> Unit,
 ) {
-    discardWalk()
-    onDiscarded()
+    if (walkInProgress) discardWalk() else leaveScreen()
 }
 
 @Composable
@@ -234,7 +262,25 @@ fun ActiveWalkScreen(
     onFinished: (walkId: Long) -> Unit,
     onEnterMeditation: () -> Unit,
     onDiscarded: () -> Unit,
+    /**
+     * The selected [WalkMode] from the Path selector (nav argument;
+     * iOS `MainCoordinator.startWalk(mode:)@c1745e8`). Drives the
+     * pre-walk seek setup ritual and rides [WalkViewModel.startWalk]
+     * into the accumulator. In-walk mode consumers (greeting) read the
+     * accumulator's mode instead, so a recovered walk stays honest
+     * even when this argument defaults to Wander.
+     */
+    mode: WalkMode = WalkMode.Wander,
+    /**
+     * The Way an Honor walk follows, from the overview's Begin. Start then
+     * starts the honor walk through [WalkViewModel.startHonorWalk] (parity
+     * spec correction 1); null for every other mode.
+     */
+    honorWay: HonorWayChoice? = null,
     viewModel: WalkViewModel = hiltViewModel(),
+    seekSetupViewModel: SeekSetupViewModel = hiltViewModel(),
+    seekWalkViewModel: SeekWalkViewModel = hiltViewModel(),
+    honorWalkViewModel: HonorWalkViewModel = hiltViewModel(),
 ) {
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
     // Navigation observer reads the passthrough flow, NOT uiState's
@@ -242,11 +288,41 @@ fun ActiveWalkScreen(
     // WalkViewModel.walkState kdoc.
     val navWalkState by viewModel.walkState.collectAsStateWithLifecycle()
     val routePoints by viewModel.routePoints.collectAsStateWithLifecycle()
+    val liveRouteSegments by viewModel.liveRouteSegments.collectAsStateWithLifecycle()
     val recorderState by viewModel.voiceRecorderState.collectAsStateWithLifecycle()
+    // U9 seek session feeds — the orchestrator's hot StateFlows through
+    // the thin SeekWalkViewModel bridge. Fog/pulse feed PilgrimMap; the
+    // phase + pending session gate the options sheet's seek section
+    // (alive from setup-ready, before the walk starts — 85373c1).
+    val seekFog by seekWalkViewModel.fogState.collectAsStateWithLifecycle()
+    val seekPulse by seekWalkViewModel.pulse.collectAsStateWithLifecycle()
+    val seekEnginePhase by seekWalkViewModel.enginePhase.collectAsStateWithLifecycle()
+    val seekPendingSession by seekWalkViewModel.pendingSession.collectAsStateWithLifecycle()
+    val seekSonarEnabled by seekWalkViewModel.sonarEnabled.collectAsStateWithLifecycle()
+    val seekSonarVolume by seekWalkViewModel.sonarVolume.collectAsStateWithLifecycle()
+    // The Way (parity spec E §1–§6): drawn from the pre-walk screen on, as
+    // iOS draws it from the moment the walk screen appears; the companion
+    // and the fly-to only once the walk runs. Null on every other walk.
+    val honor by honorWalkViewModel.state.collectAsStateWithLifecycle()
+    val honorCompanion by honorWalkViewModel.companion.collectAsStateWithLifecycle()
+    val honorFocus by honorWalkViewModel.focus.collectAsStateWithLifecycle()
+    LaunchedEffect(honorWalkViewModel, mode, honorWay) {
+        if (mode == WalkMode.Honor && honorWay != null) honorWalkViewModel.showWay(honorWay)
+    }
+    val honorMapPins = rememberWayMapPins(honor?.pins.orEmpty())
+    // A stage's service marks (pilgrimage-stage spec P5 §2, §5): the map
+    // reports its camera only to a Way that has some (P5 A5).
+    val honorMarks by honorWalkViewModel.marks.collectAsStateWithLifecycle()
+    val honorMarkPins = rememberWayMarkMapPins(honorMarks)
+    val honorHasMarks = !honor?.way?.marks.isNullOrEmpty()
+    // The cards, the chip, and the Remaining stat (parity spec E §7–§11).
+    val honorCards by honorWalkViewModel.cards.collectAsStateWithLifecycle()
+    val honorSheet by honorWalkViewModel.sheet.collectAsStateWithLifecycle()
+    val honorReplyingTo by honorWalkViewModel.replyingToMomentId.collectAsStateWithLifecycle()
     val recentIntentions by viewModel.recentIntentions.collectAsStateWithLifecycle()
     val recordingsCount by viewModel.recordingsCount.collectAsStateWithLifecycle()
     val talkMillis by viewModel.talkMillis.collectAsStateWithLifecycle()
-    val initialCameraCenter by viewModel.initialCameraCenter.collectAsStateWithLifecycle()
+    val initialCameraSeed by viewModel.initialCameraSeed.collectAsStateWithLifecycle()
     val waypointCount by viewModel.waypointCount.collectAsStateWithLifecycle()
     val waypoints by viewModel.waypoints.collectAsStateWithLifecycle()
     val intention by viewModel.intention.collectAsStateWithLifecycle()
@@ -265,6 +341,15 @@ fun ActiveWalkScreen(
     val meditateMillis = WalkStats.totalMeditatedMillis(navWalkState, ui.nowMillis)
 
     val context = LocalContext.current
+    // One Start for every mode: an honor walk starts through its Begin use
+    // case, so the permission check, weather, and greeting run as for any.
+    val startWalk: (String?) -> Unit = { intention ->
+        if (mode == WalkMode.Honor && honorWay != null) {
+            viewModel.startHonorWalk(way = honorWay, intention = intention)
+        } else {
+            viewModel.startWalk(intention = intention, mode = mode)
+        }
+    }
     BackHandler(enabled = ui.walkState.isInProgress) {
         (context as? Activity)?.moveTaskToBack(true)
     }
@@ -295,6 +380,33 @@ fun ActiveWalkScreen(
     } else {
         SHEET_HEIGHT_MINIMIZED_DP
     }
+    // The sheet's measured height in either detent (iOS `mapBottomInset`):
+    // an honor card sits 8 dp clear of it, chip and all, and the map's
+    // camera clears it too. Read only on a begun honor walk, so no other
+    // walk recomposes when the sheet changes size.
+    var measuredSheetHeightPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    // "reply here" asks for the microphone first, as the Talk button does.
+    var replyAwaitingMic by remember { mutableStateOf<ReplyRequest?>(null) }
+    val replyMicContract = remember { ActivityResultContracts.RequestPermission() }
+    val replyMicLauncher = rememberLauncherForActivityResult(replyMicContract) { granted ->
+        val awaiting = replyAwaitingMic
+        replyAwaitingMic = null
+        if (awaiting == null) return@rememberLauncherForActivityResult
+        if (granted) {
+            viewModel.replyHere(awaiting.walkId, awaiting.wayId, awaiting.momentId, awaiting.recordingPath)
+        } else {
+            viewModel.emitPermissionDenied()
+        }
+    }
+    val replyHere: (ReplyRequest) -> Unit = { request ->
+        if (PermissionChecks.isMicrophoneGranted(context)) {
+            viewModel.replyHere(request.walkId, request.wayId, request.momentId, request.recordingPath)
+        } else {
+            replyAwaitingMic = request
+            replyMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
     var showLeaveConfirm by rememberSaveable { mutableStateOf(false) }
     var showEndConfirm by rememberSaveable { mutableStateOf(false) }
     var showOptions by rememberSaveable { mutableStateOf(false) }
@@ -311,6 +423,15 @@ fun ActiveWalkScreen(
     // case. If the surface is reached weeks later with stale draft text, the
     // user can still re-tap Set or just hit Start to commit it as-is.
     var preWalkIntention by rememberSaveable { mutableStateOf<String?>(null) }
+    var honorRefusal by rememberSaveable { mutableStateOf<HonorStartRefusal?>(null) }
+    // Start cleared the draft, but a refused honor Start started nothing:
+    // the draft comes back with the alert, so "Try again" starts with it.
+    LaunchedEffect(viewModel) {
+        viewModel.honorStartRefusals.collect { refused ->
+            preWalkIntention = refused.intention
+            honorRefusal = refused.refusal
+        }
+    }
     var showPreWalkIntention by rememberSaveable { mutableStateOf(false) }
     var showWaypointMarking by rememberSaveable { mutableStateOf(false) }
     // iOS parity `ActiveWalkView.swift:222, 285-313@db4196e` — whisper +
@@ -322,6 +443,9 @@ fun ActiveWalkScreen(
     // success haptic + failure banner.
     var showWhisperSheet by rememberSaveable { mutableStateOf(false) }
     var showStoneSheet by rememberSaveable { mutableStateOf(false) }
+    // iOS `showStageDay` (`ActiveWalkView.swift:297-320@7c200bf`): a
+    // stage's morning card again, from the options sheet's "the day".
+    var showStageDay by rememberSaveable { mutableStateOf(false) }
     val whispersPlacedThisWalk by viewModel.whispersPlacedThisWalk.collectAsStateWithLifecycle()
     val isWhisperUnlocked by viewModel.isWhisperUnlocked.collectAsStateWithLifecycle()
     val canPlaceWhisper by viewModel.canPlaceWhisper.collectAsStateWithLifecycle()
@@ -405,7 +529,7 @@ fun ActiveWalkScreen(
     val locationPermissionLauncher = rememberLauncherForActivityResult(locationPermissionContract) { granted ->
         locationRequestInFlight = false
         if (granted) {
-            viewModel.startWalk(intention = pendingStartIntention)
+            startWalk(pendingStartIntention)
         } else {
             permissionSnackbarScope.launch {
                 val result = snackbarHostState.showSnackbar(
@@ -440,16 +564,11 @@ fun ActiveWalkScreen(
     val hemisphere = LocalPilgrimHemisphere.current
     val activeTurning = remember(hemisphere) { turningMarkerForToday().forHemisphere(hemisphere) }
     var showTurningCard by rememberSaveable { mutableStateOf(false) }
-    // Composition-scoped scope for the 300ms sheet handoff delay
-    // (D9). Tied to the screen's composition lifetime — cancels on
-    // back-pop / discard so a pending handoff doesn't surface a sheet
-    // after the user has left the screen. `handoffJob` tracks the
-    // single in-flight delay so a re-tap during the 300ms window
-    // cancels the prior handoff (no double-sheet-pop on re-tap).
+    // The options sheet's 300 ms hand-off to the next sheet (D9), on a
+    // composition-scoped scope so a back-pop drops one still waiting; a
+    // walk leaving Active or Paused drops it too (see [SheetHandoff]).
     val handoffScope = rememberCoroutineScope()
-    val handoffJob = remember {
-        androidx.compose.runtime.mutableStateOf<kotlinx.coroutines.Job?>(null)
-    }
+    val sheetHandoff = remember(handoffScope) { SheetHandoff(handoffScope) }
     // iOS parity (`ActiveWalkView.swift:362-379@v1.6.0`): the
     // auto-intention prompt opens the SAME pre-walk intention sheet
     // the manual "Set Intention" ellipsis row opens
@@ -524,11 +643,13 @@ fun ActiveWalkScreen(
             // follow the same rule — they must NOT survive a walk-ending
             // transition since their onPlace callbacks fire
             // viewModel.placeX on a now-Finished walk.
+            sheetHandoff.cancel()
             showOptions = false
             showWaypointMarking = false
             showTurningCard = false
             showWhisperSheet = false
             showStoneSheet = false
+            showStageDay = false
         }
         if (state !is WalkState.Idle && showPreWalkIntention) {
             showPreWalkIntention = false
@@ -606,8 +727,57 @@ fun ActiveWalkScreen(
     LaunchedEffect(isPreWalkSurface) {
         if (isPreWalkSurface) hasCheckedAutoIntention.value = false
     }
+
+    // ---- Seek setup ritual (U8) ----------------------------------------
+    // iOS `SeekSetupFlowModifier.swift:66-71@c1745e8`: begin 0.5 s after
+    // the surface appears, seek only. Recovery compositions (restored /
+    // notification-tap into a running walk) skip the ritual entirely —
+    // the walk is already recording and its chain is gone with the old
+    // process; re-running the gateway over a live walk is wrong UX.
+    // `beginSetup` is idempotent, so rotation mid-flow no-ops.
+    val seekStage by seekSetupViewModel.stage.collectAsStateWithLifecycle()
+    LaunchedEffect(seekSetupViewModel) {
+        if (mode != WalkMode.Seek || isRecoveryComposition) return@LaunchedEffect
+        delay(AUTO_INTENTION_DELAY_MS)
+        seekSetupViewModel.beginSetup(mode)
+    }
+    // Accuracy upgrade ask (spec B2/D2): coarse-only grant → request the
+    // FINE upgrade; the system dialog result routes back through the VM's
+    // stage-guarded handler. Same stable-contract pattern as the AF45
+    // start-permission launcher above.
+    val fineAccuracyContract = remember { ActivityResultContracts.RequestPermission() }
+    val fineAccuracyLauncher = rememberLauncherForActivityResult(fineAccuracyContract) { granted ->
+        seekSetupViewModel.onAccuracyResult(granted)
+    }
+    LaunchedEffect(seekSetupViewModel) {
+        seekSetupViewModel.accuracyUpgradeRequests.collect {
+            fineAccuracyLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+    // Stage side effects: the required-intention handoff (house 300 ms
+    // sheet-swap spacing, iOS uses 0.35 s — spec D6) and the
+    // user-dismissed exit. The two alert-worthy cancel reasons render
+    // dialogs below instead of navigating directly.
+    LaunchedEffect(seekStage) {
+        when (val stage = seekStage) {
+            SeekSetupStage.Intention -> {
+                delay(SHEET_HANDOFF_DELAY_MS)
+                showPreWalkIntention = true
+            }
+            is SeekSetupStage.Cancelled ->
+                if (stage.reason == SeekSetupCancelReason.UserDismissed) {
+                    onDiscarded()
+                }
+            else -> Unit
+        }
+    }
+
     LaunchedEffect(navWalkState::class) {
         if (isRecoveryComposition) return@LaunchedEffect
+        // Seek drives the intention step from its own stage machine — the
+        // wander-only auto-present would double-fire the sheet (iOS
+        // `ActiveWalkView.swift:392-398@c1745e8`).
+        if (mode == WalkMode.Seek) return@LaunchedEffect
         // Skip when the user just ended/discarded a walk on THIS entry.
         // hasSeenInProgress.value=true means we observed in-progress
         // during this composition; the current Idle/Finished is the
@@ -662,6 +832,10 @@ fun ActiveWalkScreen(
         null
     }
 
+    // Shared by both the single-color and segment-color params below — the
+    // turning-day override rides the walking slot in each.
+    val liveWalkingColor = activeWalkRouteColor(activeTurning, pilgrimColors)
+
     Box(modifier = Modifier.fillMaxSize()) {
         PilgrimMap(
             points = routePoints,
@@ -670,13 +844,41 @@ fun ActiveWalkScreen(
             // route the turning's cardinal accent on a solstice/equinox
             // (the same color the celestial-vignette halo wears); fixed
             // walking moss otherwise.
-            walkingColor = activeWalkRouteColor(activeTurning, pilgrimColors),
-            initialCenter = initialCameraCenter,
+            walkingColor = liveWalkingColor,
+            // #218: the live line colors talk and meditation as they
+            // happen. iOS renders the same three activities from one match
+            // expression — meditating to dawn, talking to rust, everything
+            // else to the walking color the view hands in
+            // (`PilgrimMapView+RouteSource.swift:134-143@2ee1185`), so the
+            // turning-day override rides the walking slot exactly as it
+            // does above, and the other two are the fixed constants the
+            // summary map already uses.
+            routeSegments = liveRouteSegments,
+            segmentColors = RouteSegmentColors(
+                walking = liveWalkingColor,
+                talking = RouteSegmentColors.Fixed.talking,
+                meditating = RouteSegmentColors.Fixed.meditating,
+            ),
+            // The list grows with the walk: render it in walk order and
+            // mutate only the tail per fix.
+            chronologicalSegmentOrder = true,
+            initialCamera = initialCameraSeed,
             // Match map bottom-inset to the visible sheet height so the
-            // user puck stays just above the sheet in BOTH detents.
-            bottomInsetDp = sheetInsetDp,
+            // user puck stays just above the sheet in BOTH detents; on an
+            // honor walk the measured one, so the listening chip moves the
+            // camera as it does on iOS (`PilgrimMapView.swift:242-243@7c200bf`).
+            bottomInsetDp = if (honor?.session != null) {
+                honorSheetInset(measuredSheetHeightPx, sheetInsetDp, density)
+            } else {
+                sheetInsetDp
+            },
             waypoints = waypoints,
             modifier = Modifier.fillMaxSize(),
+            // Seek fog + pulse ring + crescent (U9 feeds the U6/U7
+            // renderer params): null fog keeps wander walks off the
+            // style entirely; the pulse token advances per heartbeat.
+            seekFog = seekFog,
+            seekPulse = seekPulse,
             proximityPins = proximityPins,
             onProximityPinTap = { pin ->
                 when (pin) {
@@ -689,6 +891,15 @@ fun ActiveWalkScreen(
                     }
                 }
             },
+            honorWay = honor?.line,
+            wayPins = honorMapPins,
+            onWayPinTap = honorWalkViewModel::onWayPinTap,
+            wayMarks = honorMarkPins,
+            onCameraChanged = if (honorHasMarks) honorWalkViewModel::onCameraChanged else null,
+            companion = honorCompanion,
+            honorFocus = honorFocus,
+            // The arrival's signpost, the same mark the summary draws for it.
+            honorArrivalGlyph = honor != null,
         )
         tappedCairn?.let { cairn ->
             CairnDetailSheet(
@@ -709,6 +920,9 @@ fun ActiveWalkScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = PilgrimSpacing.big * 3),
+            // Accumulator-sourced (not the nav arg) so a recovered seek
+            // walk still speaks seek (iOS ActiveWalkView.swift:691-693).
+            isSeek = navWalkState.walkModeOrNull == WalkMode.Seek,
         )
         // Celestial greeting overlay — same anchor as weather, but
         // schedules its own 5s pre-delay before fading in so the
@@ -785,11 +999,10 @@ fun ActiveWalkScreen(
             LeaveWalkDialog(
                 onConfirm = {
                     showLeaveConfirm = false
-                    // iOS parity `MainCoordinatorView.cancelWalk()` — see
-                    // [performLeaveWalk] kdoc.
                     performLeaveWalk(
+                        walkInProgress = navWalkState.isInProgress,
                         discardWalk = viewModel::discardWalk,
-                        onDiscarded = onDiscarded,
+                        leaveScreen = onDiscarded,
                     )
                 },
                 onDismiss = { showLeaveConfirm = false },
@@ -836,21 +1049,13 @@ fun ActiveWalkScreen(
                     // present animations don't fight. Android's overlay
                     // system doesn't strictly need this (single overlay
                     // layer), but the user-perceived rhythm matches.
-                    handoffJob.value?.cancel()
-                    handoffJob.value = handoffScope.launch {
-                        kotlinx.coroutines.delay(SHEET_HANDOFF_DELAY_MS)
-                        showPreWalkIntention = true
-                    }
+                    sheetHandoff.open { showPreWalkIntention = true }
                 },
                 waypointCount = waypointCount,
                 canDropWaypoint = activeWalk?.lastLocation != null,
                 onDropWaypoint = {
                     showOptions = false
-                    handoffJob.value?.cancel()
-                    handoffJob.value = handoffScope.launch {
-                        kotlinx.coroutines.delay(SHEET_HANDOFF_DELAY_MS)
-                        showWaypointMarking = true
-                    }
+                    sheetHandoff.open { showWaypointMarking = true }
                 },
                 onDismiss = { showOptions = false },
                 isWhisperUnlocked = isWhisperUnlocked,
@@ -858,22 +1063,14 @@ fun ActiveWalkScreen(
                 whispersRemaining = (7 - whispersPlacedThisWalk).coerceAtLeast(0),
                 onLeaveWhisper = {
                     showOptions = false
-                    handoffJob.value?.cancel()
-                    handoffJob.value = handoffScope.launch {
-                        kotlinx.coroutines.delay(SHEET_HANDOFF_DELAY_MS)
-                        showWhisperSheet = true
-                    }
+                    sheetHandoff.open { showWhisperSheet = true }
                 },
                 isStoneUnlocked = isStoneUnlocked,
                 canPlaceStone = canPlaceStone,
                 stonePlaced = stonePlacedThisWalk,
                 onPlaceStone = {
                     showOptions = false
-                    handoffJob.value?.cancel()
-                    handoffJob.value = handoffScope.launch {
-                        kotlinx.coroutines.delay(SHEET_HANDOFF_DELAY_MS)
-                        showStoneSheet = true
-                    }
+                    sheetHandoff.open { showStoneSheet = true }
                 },
                 soundscapeName = soundscapeName,
                 isSoundscapePlaying = soundscapeEnabled,
@@ -881,19 +1078,58 @@ fun ActiveWalkScreen(
                 availableSoundscapes = availableSoundscapes,
                 onToggleSoundscape = viewModel::onToggleSoundscape,
                 onSelectSoundscape = viewModel::onSelectSoundscape,
+                // Seek section (85373c1): alive from setup-ready (pending
+                // session, pre-departure) through the whole engine
+                // session; iOS gates on `seekEngine != nil`
+                // (ActiveWalkView.swift:272-277@c1745e8).
+                isSeekActive = seekEnginePhase != null || seekPendingSession != null,
+                isSeekComplete = seekEnginePhase == SeekEnginePhase.COMPLETE,
+                sonarEnabled = seekSonarEnabled,
+                sonarVolume = seekSonarVolume,
+                onToggleSonar = seekWalkViewModel::setSonarEnabled,
+                onSonarVolumeChange = seekWalkViewModel::setSonarVolume,
+                onSeekAnew = {
+                    // Dismiss then reroll — the engine's immediate pulse
+                    // is the confirmation (ece26a7).
+                    showOptions = false
+                    seekWalkViewModel.seekAnewRequested()
+                },
+                // "the day" (pilgrimage-stage spec P5 §10, C12, C13): the
+                // walk's own stage, before Start too, handed from this
+                // sheet to the morning card as Set Intention hands off.
+                stageDay = honor?.way?.stage,
+                onOpenStageDay = {
+                    showOptions = false
+                    // The maps line's read starts at the tap, as iOS's does (spec D C4 §2.3).
+                    honorWalkViewModel.openStageDay()
+                    sheetHandoff.open { showStageDay = true }
+                },
+            )
+        }
+        if (showStageDay) {
+            val stageDayWeather by viewModel.stageDayWeather.collectAsStateWithLifecycle()
+            val stageDayMapsSaved by honorWalkViewModel.stageDayMapsSaved.collectAsStateWithLifecycle()
+            val resources = LocalResources.current
+            StageDaySheet(
+                honor = honor,
+                weather = stageDayWeather,
+                units = distanceUnits,
+                mapsLine = stageDayMapsSaved?.let { StageMorningCardModel.mapsLine(resources, it) },
+                onShown = honorWalkViewModel::stageDayShown,
+                onClose = { showStageDay = false },
             )
         }
         if (showWhisperSheet) {
             val isWhisperPreviewing by viewModel.isWhisperPreviewing.collectAsStateWithLifecycle()
             WhisperPlacementSheet(
-                onPlace = { category, _ ->
+                onPlace = { category, expiry ->
                     showWhisperSheet = false
                     // Fire-and-forget — the VM launches into
                     // viewModelScope so the HTTP round-trip survives
                     // rotation (UI's rememberCoroutineScope would
                     // cancel the in-flight request, losing the cap
                     // increment after server-success).
-                    viewModel.placeWhisper(category)
+                    viewModel.placeWhisper(category, expiry)
                 },
                 onDismiss = {
                     viewModel.stopWhisperPreview()
@@ -942,12 +1178,19 @@ fun ActiveWalkScreen(
                     preWalkIntention = text.takeIf { it.isNotBlank() }
                     showPreWalkIntention = false
                     preWalkIntentionResetKey++
+                    // Guarded no-op for wander / wrong stage — mirrors iOS
+                    // calling advanceSeekSetupIntentionSet from the shared
+                    // onSet handler (ActiveWalkView.swift:286-291@c1745e8).
+                    seekSetupViewModel.advanceIntentionSet(text)
                 },
                 onDismiss = {
                     showPreWalkIntention = false
                     preWalkIntentionResetKey++
                 },
                 resetKey = preWalkIntentionResetKey,
+                // Seek requires an intention: no Cancel, no swipe/back/scrim
+                // dismissal (iOS allowsSkip + interactiveDismissDisabled).
+                allowsSkip = mode != WalkMode.Seek,
             )
         }
         // iOS parity `ActiveWalkView.swift:80-96, 138-141@db4196e`:
@@ -984,6 +1227,9 @@ fun ActiveWalkScreen(
         // branch — there it shows the Start button, here it shows zero
         // stats above it).
         val isPreWalk = navWalkState is WalkState.Idle || navWalkState is WalkState.Finished
+        val cards = honorCards
+        val walkInProgress = navWalkState is WalkState.Active || navWalkState is WalkState.Paused
+        val showsHonorCard = honor?.session != null && walkInProgress && cards != null && cards.isShowingCard
         WalkStatsSheet(
             state = sheetState,
             onStateChange = { sheetState = it },
@@ -1018,7 +1264,7 @@ fun ActiveWalkScreen(
             // pre-walk path doesn't write to Room until commit.
             intention = preWalkIntention ?: intention,
             onStartWalk = {
-                viewModel.startWalk(intention = preWalkIntention)
+                startWalk(preWalkIntention)
                 preWalkIntention = null
             },
             onStartMeditation = viewModel::startMeditation,
@@ -1031,7 +1277,17 @@ fun ActiveWalkScreen(
             // button can't accidentally close out a session.
             onFinish = { showEndConfirm = true },
             peekHintTrigger = peekHintTrigger.value,
-            modifier = Modifier.align(Alignment.BottomCenter),
+            honor = honorSheet,
+            onHonorPauseResume = honorWalkViewModel::toggleListening,
+            onHonorSkip = honorWalkViewModel::skipVoice,
+            // iOS stacks the card under the sheet and over the ambient row
+            // (`ActiveWalkView.swift:160-167@7c200bf`); the sparkline paints
+            // over the sheet here (manual-QA B1), so while a card shows the
+            // sheet rises over both, and covers the card as it moves.
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .zIndex(if (showsHonorCard) SHEET_OVER_HONOR_CARD_Z else 0f)
+                .onSizeChanged { measuredSheetHeightPx = it.height },
         )
         // iOS parity `ActiveWalkView.swift:120-146` — the ambient
         // overlay (sparkline) is positioned ABOVE the minimized sheet.
@@ -1043,6 +1299,47 @@ fun ActiveWalkScreen(
             sheetState = sheetState,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+        // The Way's card (parity spec E §1, §7): directly above the sheet,
+        // over the ambient row and the sparkline, only on an honor walk that
+        // has begun, and only while it carries a card, so every other touch
+        // is the map's. Declared after the sparkline so it draws over it.
+        if (showsHonorCard && cards != null) {
+            HonorCardLayer(
+                cards = cards,
+                units = distanceUnits,
+                replyingToMomentId = honorReplyingTo,
+                isRecording = recorderState is VoiceRecorderUiState.Recording,
+                actionsFor = { moment ->
+                    WayPlaceCardActions(
+                        onFly = { honorWalkViewModel.flyTo(moment) },
+                        onTouch = { honorWalkViewModel.touch(moment.id) },
+                        onDismiss = honorWalkViewModel::dismissTopCard,
+                        onPlayPause = { honorWalkViewModel.togglePlayback(moment) },
+                        onSeek = { fraction -> honorWalkViewModel.scrub(moment, fraction) },
+                        onCycleRate = honorWalkViewModel::cycleRate,
+                        onPlayReply = { honorWalkViewModel.playReply(moment) },
+                        onReply = { replyHere(ReplyRequest(cards.walkId, cards.wayId, moment.id, moment.recordingPath)) },
+                        onStopReply = viewModel::toggleRecording,
+                        onSit = viewModel::startSitting,
+                    )
+                },
+                onContinue = honorWalkViewModel::dismissArrival,
+                // The reply to a stage's closing line (P5 §8.3): the same
+                // "reply here" and microphone ask as a voice's, stopped with
+                // the talk button's toggle, played through `:tracker`.
+                stageReplyActions = StageReplyActions(
+                    onReply = {
+                        replyHere(ReplyRequest(cards.walkId, cards.wayId, HonorPersistence.STAGE_REFLECTION_MOMENT_ID))
+                    },
+                    onStopReply = viewModel::toggleRecording,
+                    onPlayReply = honorWalkViewModel::playStageReflectionReply,
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = honorSheetInset(measuredSheetHeightPx, sheetInsetDp, density) + PilgrimSpacing.small)
+                    .padding(horizontal = PilgrimSpacing.normal),
+            )
+        }
         // iOS parity `ProximityNotificationView.swift@db4196e` — placement
         // result banner. iOS uses a custom floating banner; Android MVP
         // uses Material 3 Snackbar (auto-dismissal, accessible) at the
@@ -1068,7 +1365,149 @@ fun ActiveWalkScreen(
                 .align(Alignment.TopCenter)
                 .padding(top = PilgrimSpacing.big * 2),
         )
+        // ---- Seek setup presentations (U8) ----------------------------
+        // The Android equivalent of iOS's SeekSetupFlowModifier: duration
+        // sheet, gateway overlay, and the two cancel alerts. All inert
+        // for wander — the stage machine is born Ready and none of these
+        // branches ever render. Declared LAST so the gateway paints over
+        // every other layer (iOS presents it as a full-screen overlay).
+        if (seekStage == SeekSetupStage.DurationQuestion) {
+            SeekDurationSheet(
+                lastUsedMinutes = seekSetupViewModel.lastUsedDurationMinutes(),
+                showsSafetyCaption = seekSetupViewModel.showsSafetyCaption,
+                onSelect = seekSetupViewModel::rememberDurationSelection,
+                onBegin = seekSetupViewModel::advanceDuration,
+                onCancel = {
+                    // Only a dismissal while STILL on the question is a
+                    // cancel — a Begin-driven teardown has already advanced
+                    // the stage (iOS SeekSetupFlowModifier.swift:17-29).
+                    if (seekSetupViewModel.stage.value == SeekSetupStage.DurationQuestion) {
+                        seekSetupViewModel.cancelSetup()
+                    }
+                },
+            )
+        }
+        if (seekStage == SeekSetupStage.Transition) {
+            SeekGatewayOverlay(
+                celestialLineRes = seekSetupViewModel.tint?.gatewayLineRes,
+                onBreathMoment = seekSetupViewModel::fireGatewayBreath,
+                onComplete = seekSetupViewModel::advanceTransitionComplete,
+            )
+        }
+        // Owner decision 5: the two Begin refusals iOS has no copy for. A
+        // walk that went away returns the walker home, as a seek cancel
+        // does; a staging failure stays, so Start can be tried again.
+        honorRefusal?.let { refusal ->
+            HonorAlert(
+                body = stringResource(
+                    when (refusal) {
+                        HonorStartRefusal.CouldNotPrepare -> R.string.honor_start_refused_prepare
+                        HonorStartRefusal.Gone -> R.string.honor_start_refused_gone
+                    },
+                ),
+                onDismiss = {
+                    honorRefusal = null
+                    if (refusal == HonorStartRefusal.Gone) onDiscarded()
+                },
+            )
+        }
+        val seekCancelReason = (seekStage as? SeekSetupStage.Cancelled)?.reason
+        if (seekCancelReason == SeekSetupCancelReason.AccuracyDeclined) {
+            SeekCancelAlert(
+                titleRes = R.string.seek_accuracy_declined_title,
+                bodyRes = R.string.seek_accuracy_declined_body,
+                onAcknowledged = onDiscarded,
+            )
+        }
+        if (seekCancelReason == SeekSetupCancelReason.GpsTimeout) {
+            SeekCancelAlert(
+                titleRes = R.string.seek_gps_timeout_title,
+                bodyRes = R.string.seek_gps_timeout_body,
+                onAcknowledged = onDiscarded,
+            )
+        }
     }
+}
+
+/** A card's "reply here", held while the microphone permission is asked. */
+private data class ReplyRequest(
+    val walkId: Long,
+    val wayId: String,
+    val momentId: String,
+    val recordingPath: String? = null,
+)
+
+/**
+ * "the day" (`ActiveWalkView.swift:310-320@7c200bf`, pilgrimage-stage spec
+ * P5 §10, gap 12): the morning card over the walk screen, with the Way's
+ * own stage, the walk's [weather], its [mapsLine] once read, and "close",
+ * which only closes it. As iOS's `if let stage = viewModel.way?.stage`, a
+ * Way that loads with no stage block shows nothing and closes; one still
+ * loading after a restore shows nothing yet. [onShown] runs once the card
+ * is on screen, so a sheet restored open, which had no tap, gets its read
+ * (spec D C4 §2.3, A5).
+ */
+@Composable
+internal fun StageDaySheet(
+    honor: HonorWalkUiState?,
+    weather: WeatherSnapshot?,
+    units: UnitSystem,
+    mapsLine: String?,
+    onShown: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val stage = honor?.way?.stage
+    val wayLoaded = honor != null
+    val close by rememberUpdatedState(onClose)
+    LaunchedEffect(wayLoaded, stage) {
+        if (wayLoaded && stage == null) close()
+    }
+    stage ?: return
+    val shown by rememberUpdatedState(onShown)
+    LaunchedEffect(Unit) { shown() }
+    StageMorningCard(
+        stage = stage,
+        weather = weather,
+        units = units,
+        mapsLine = mapsLine,
+        action = StageMorningCardAction.CLOSE,
+        onAction = onClose,
+        onDismiss = onClose,
+    )
+}
+
+/** The sheet's measured height, or its detent's before the first measure. */
+private fun honorSheetInset(measuredSheetHeightPx: Int, sheetInsetDp: Dp, density: Density): Dp =
+    if (measuredSheetHeightPx > 0) with(density) { measuredSheetHeightPx.toDp() } else sheetInsetDp
+
+/** Above the honor card layer, which is declared after the sheet. */
+private const val SHEET_OVER_HONOR_CARD_Z = 1f
+
+/**
+ * iOS `SeekSetupFlowModifier.swift:53-62@c1745e8` — the two seek-setup
+ * cancel alerts ("Precise Location Needed" / "Still Reaching for the
+ * Sky"). OK (and any dismissal) returns the walker home; no walk exists
+ * yet, so there is nothing to discard.
+ */
+@Composable
+private fun SeekCancelAlert(
+    titleRes: Int,
+    bodyRes: Int,
+    onAcknowledged: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onAcknowledged,
+        title = { Text(stringResource(titleRes)) },
+        text = { Text(stringResource(bodyRes)) },
+        confirmButton = {
+            TextButton(onClick = onAcknowledged) {
+                Text(stringResource(R.string.seek_alert_ok))
+            }
+        },
+        containerColor = pilgrimColors.parchment,
+        titleContentColor = pilgrimColors.ink,
+        textContentColor = pilgrimColors.ink,
+    )
 }
 
 @Composable

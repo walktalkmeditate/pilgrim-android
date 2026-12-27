@@ -9,9 +9,14 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStoreFile
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
+import java.io.File
+import java.time.ZoneId
+import java.util.Locale
+import javax.inject.Provider
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -21,8 +26,11 @@ import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -47,6 +55,7 @@ import org.robolectric.annotation.Config
 import org.walktalkmeditate.pilgrim.audio.AudioFocusCoordinator
 import org.walktalkmeditate.pilgrim.audio.FakeAudioCapture
 import org.walktalkmeditate.pilgrim.audio.FakeTranscriptionScheduler
+import org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags
 import org.walktalkmeditate.pilgrim.location.FakeLocationSource
 import org.walktalkmeditate.pilgrim.audio.VoiceRecorder
 import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
@@ -55,7 +64,9 @@ import org.walktalkmeditate.pilgrim.data.weather.FakeWeatherFetching
 import org.walktalkmeditate.pilgrim.data.weather.WeatherCondition
 import org.walktalkmeditate.pilgrim.data.weather.WeatherFetching
 import org.walktalkmeditate.pilgrim.data.weather.WeatherSnapshot
+import org.walktalkmeditate.pilgrim.data.FakePreferencesDataStore
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveCacheStore
+import org.walktalkmeditate.pilgrim.data.collective.ContributionLedger
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveCounterDelta
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveCounterService
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
@@ -69,9 +80,18 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
+import org.walktalkmeditate.pilgrim.data.entity.Walk
+import org.walktalkmeditate.pilgrim.data.entity.Waypoint
+import org.walktalkmeditate.pilgrim.data.honor.WayStore
+import org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem
 import org.walktalkmeditate.pilgrim.domain.Clock
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
+import org.walktalkmeditate.pilgrim.domain.WalkEventType
+import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.domain.WalkState
+import org.walktalkmeditate.pilgrim.honor.BeginHonorWalk
+import org.walktalkmeditate.pilgrim.honor.HonorStartRefusal
+import org.walktalkmeditate.pilgrim.honor.HonorWayChoice
 import org.walktalkmeditate.pilgrim.location.LocationSource
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.Hemisphere
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.HemisphereRepository
@@ -112,6 +132,9 @@ class WalkViewModelTest {
     private lateinit var collectiveRepository: CollectiveRepository
     private lateinit var fakeWidgetRefreshScheduler: FakeWidgetRefreshScheduler
     private val dispatcher = UnconfinedTestDispatcher()
+    private val viewModels = mutableListOf<WalkViewModel>()
+
+    private fun WalkViewModel.tracked(): WalkViewModel = also { viewModels += it }
 
     @Before
     fun setUp() {
@@ -148,7 +171,7 @@ class WalkViewModelTest {
             walkPhotoDao = db.walkPhotoDao(),
         )
         clock = FakeClock(initial = 1_000L)
-        controller = WalkControllerImpl(repository, clock, fakeStepCounter())
+        controller = WalkControllerImpl(repository, clock, fakeStepCounter(), FixedReleaseFlags(honor = true))
         fakeAudioCapture = FakeAudioCapture(bursts = listOf(ShortArray(1_600) { 500 }))
         val audioFocus = AudioFocusCoordinator(context.getSystemService(AudioManager::class.java))
         voiceRecorder = VoiceRecorder(context, fakeAudioCapture, audioFocus, clock)
@@ -180,13 +203,13 @@ class WalkViewModelTest {
             service = fakeCollectiveService,
             scope = collectiveScope,
             milestoneChecker = NoopMilestoneChecker,
+            contributionLedger = ContributionLedger(FakePreferencesDataStore(), collectiveJson),
         )
         fakeWidgetRefreshScheduler = FakeWidgetRefreshScheduler()
         fakeVoiceGuidePauseController =
             org.walktalkmeditate.pilgrim.audio.voiceguide.FakeVoiceGuidePauseController()
         viewModel = WalkViewModel(
             context, controller, repository, clock, voiceRecorder, FakeLocationSource(),
-            org.walktalkmeditate.pilgrim.data.recovery.FakeWalkRecoveryRepository(),
             org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
             org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository(),
             FakeWeatherFetching(),
@@ -202,11 +225,21 @@ class WalkViewModelTest {
             intentionHistory = org.walktalkmeditate.pilgrim.data.intention.FakeIntentionHistoryRepository(),
             voiceGuidePauseController = fakeVoiceGuidePauseController,
             soundscapeUiController = FakeWalkSoundscapeUiController(),
-        )
+            releaseFlags = org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags(honor = false),
+            beginHonorWalk = { error("no honor start in this test") },
+            honorPreferences = { error("no honor start in this test") },
+        ).tracked()
     }
 
     @After
     fun tearDown() {
+        // A view model's IO flows (the walk's voice recordings among them)
+        // outlive the test unless its scope is joined before the database
+        // closes; a late query then fails the NEXT test with "connection
+        // pool has been closed" as UncaughtExceptionsBeforeTest.
+        runBlocking {
+            withTimeout(10_000L) { viewModels.forEach { it.viewModelScope.coroutineContext[Job]?.cancelAndJoin() } }
+        }
         db.close()
         hemisphereScope.coroutineContext[Job]?.cancel()
         collectiveScope.coroutineContext[Job]?.cancel()
@@ -263,6 +296,277 @@ class WalkViewModelTest {
             }
             assertTrue(controller.state.value is WalkState.Idle)
         }
+
+    // U17: the Honor entry point rides the same start path.
+
+    @Test
+    fun `startHonorWalk starts an honor walk through Begin, with the start path's greeting`() = runTest(dispatcher) {
+        val waysDir = File(context.cacheDir, "ways-${java.util.UUID.randomUUID()}")
+        val store = WayStore({ waysDir }, clock)
+        val honorRepository = WalkRepository(
+            database = db,
+            walkDao = db.walkDao(),
+            routeDao = db.routeDataSampleDao(),
+            altitudeDao = db.altitudeSampleDao(),
+            walkEventDao = db.walkEventDao(),
+            activityIntervalDao = db.activityIntervalDao(),
+            waypointDao = db.waypointDao(),
+            voiceRecordingDao = db.voiceRecordingDao(),
+            walkPhotoDao = db.walkPhotoDao(),
+            wayStore = store,
+        )
+        val honorController = WalkControllerImpl(honorRepository, clock, fakeStepCounter(), FixedReleaseFlags(honor = true))
+        val sourceId = db.walkDao().insert(
+            Walk(uuid = "0e8d6f8a-5b1c-4f1e-9a53-2f1d8c7b6a50", startTimestamp = 100L, endTimestamp = 700_000L),
+        )
+        (0..10).forEach { i ->
+            db.routeDataSampleDao().insert(
+                RouteDataSample(walkId = sourceId, timestamp = 100L + i * 60_000L, latitude = 0.0, longitude = i * 0.001),
+            )
+        }
+        val mintedUuid = "11111111-2222-4333-8444-555555555555"
+        val begin = BeginHonorWalk(
+            repository = honorRepository,
+            wayStore = store,
+            walkController = honorController,
+            recordingFiles = VoiceRecordingFileSystem(context),
+            releaseFlags = FixedReleaseFlags(honor = true),
+            ioDispatcher = Dispatchers.IO,
+            mintWalkUuid = { mintedUuid },
+            zone = { ZoneId.of("UTC") },
+            locale = { Locale.US },
+        )
+        val vm = newHonorViewModel(honorController, honorEnabled = true) { begin }
+
+        try {
+            honorController.state.test(timeout = 10.seconds) {
+                assertTrue(awaitItem() is WalkState.Idle)
+                vm.startHonorWalk(HonorWayChoice.OwnWalk(sourceId), intention = "for her")
+                val active = awaitItem() as WalkState.Active
+                assertEquals(WalkMode.Honor, active.walk.mode)
+                assertEquals(mintedUuid, repository.getWalk(active.walk.walkId)!!.uuid)
+                assertTrue(db.honorDao().getSession(active.walk.walkId)!!.voicesEnabled)
+                cancelAndIgnoreRemainingEvents()
+            }
+            assertTrue("the start path's greeting ran", vm.activeCelestialGreeting.value != null)
+        } finally {
+            waysDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `a refused honor start ends like a refused start, with no walk`() = runTest(dispatcher) {
+        var resolved = 0
+        val begin = BeginHonorWalk(
+            repository = repository,
+            wayStore = WayStore({ File(context.cacheDir, "ways-unused") }, clock),
+            walkController = controller,
+            recordingFiles = VoiceRecordingFileSystem(context),
+            releaseFlags = FixedReleaseFlags(honor = true),
+            ioDispatcher = Dispatchers.IO,
+            mintWalkUuid = { "11111111-2222-4333-8444-555555555555" },
+            zone = { ZoneId.of("UTC") },
+            locale = { Locale.US },
+        )
+        val vm = newHonorViewModel(controller, honorEnabled = true) {
+            resolved++
+            begin
+        }
+
+        vm.startHonorWalk(HonorWayChoice.OwnWalk(999L))
+        runCurrent()
+
+        assertEquals(1, resolved)
+        assertTrue(controller.state.value is WalkState.Idle)
+        assertTrue(repository.allWalks().isEmpty())
+        assertNull(vm.activeCelestialGreeting.value)
+    }
+
+    @Test
+    fun `with the release flag off startHonorWalk touches nothing Honor`() = runTest(dispatcher) {
+        val vm = newHonorViewModel(
+            controller,
+            honorEnabled = false,
+            honorPreferences = { error("the Honor preferences resolved with the flag off") },
+        ) { error("Begin resolved with the flag off") }
+
+        vm.startHonorWalk(HonorWayChoice.OwnWalk(1L))
+        runCurrent()
+
+        assertTrue(controller.state.value is WalkState.Idle)
+    }
+
+    @Test
+    fun `an honor start without location permission asks for it, and Begin never runs`() = runTest(dispatcher) {
+        shadowOf(context as Application).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        val vm = newHonorViewModel(controller, honorEnabled = true) { error("Begin ran without permission") }
+
+        vm.locationPermissionRequired.test(timeout = 10.seconds) {
+            vm.startHonorWalk(HonorWayChoice.OwnWalk(1L), intention = "for her")
+            assertEquals("for her", awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    // U21: the overview's toggle is read again at Start, AND-ed with Sounds.
+
+    @Test
+    fun `the honor Start reads the sticky voice toggle switched off`() = runTest(dispatcher) {
+        assertEquals(false, honorSessionVoices(voicesToggle = false, soundsEnabled = true))
+    }
+
+    @Test
+    fun `the honor Start reads the sticky voice toggle switched on`() = runTest(dispatcher) {
+        assertEquals(true, honorSessionVoices(voicesToggle = true, soundsEnabled = true))
+    }
+
+    // pilgrim-ios #109, matched: the toggle reads on while Sounds is off,
+    // and the walk then plays no voice.
+    @Test
+    fun `with Sounds off the toggle's on still plays no voice`() = runTest(dispatcher) {
+        assertEquals(false, honorSessionVoices(voicesToggle = true, soundsEnabled = false))
+    }
+
+    // Correctness F1: the refusal carries the intention back, so the walk
+    // screen can put the draft back for "Try again".
+    @Test
+    fun `a staging failure refuses the Start as could-not-prepare, with its intention`() = runTest(dispatcher) {
+        val blocked = File(context.cacheDir, "blocked-${java.util.UUID.randomUUID()}")
+            .apply { writeText("not a folder") }
+        val world = honorWorld(store = WayStore({ File(blocked, "Ways") }, clock))
+        val vm = newHonorViewModel(world.controller, honorEnabled = true) { world.begin }
+
+        try {
+            vm.honorStartRefusals.test(timeout = 10.seconds) {
+                vm.startHonorWalk(HonorWayChoice.OwnWalk(world.sourceId), intention = "for her")
+                assertEquals(HonorStartRefused(HonorStartRefusal.CouldNotPrepare, "for her"), awaitItem())
+            }
+            assertTrue(world.controller.state.value is WalkState.Idle)
+            assertTrue(repository.allWalks().none { it.id != world.sourceId })
+        } finally {
+            blocked.delete()
+            world.close()
+        }
+    }
+
+    @Test
+    fun `a source walk deleted while the overview was open refuses the Start as gone`() = runTest(dispatcher) {
+        val world = honorWorld()
+        val vm = newHonorViewModel(world.controller, honorEnabled = true) { world.begin }
+        repository.deleteWalkById(world.sourceId)
+
+        try {
+            vm.honorStartRefusals.test(timeout = 10.seconds) {
+                vm.startHonorWalk(HonorWayChoice.OwnWalk(world.sourceId))
+                assertEquals(HonorStartRefused(HonorStartRefusal.Gone, intention = null), awaitItem())
+            }
+            assertTrue(world.controller.state.value is WalkState.Idle)
+            assertTrue(repository.allWalks().isEmpty())
+        } finally {
+            world.close()
+        }
+    }
+
+    // Correctness F5: Start stays tappable while an honor Start reads and
+    // stages its Way, so a double tap must not build a second one.
+    @Test
+    fun `a second honor Start while the first is still starting builds and stages nothing`() = runTest(dispatcher) {
+        val world = honorWorld()
+        var begins = 0
+        val vm = newHonorViewModel(world.controller, honorEnabled = true) {
+            begins++
+            world.begin
+        }
+
+        try {
+            world.controller.state.test(timeout = 10.seconds) {
+                assertTrue(awaitItem() is WalkState.Idle)
+                vm.startHonorWalk(HonorWayChoice.OwnWalk(world.sourceId))
+                vm.startHonorWalk(HonorWayChoice.OwnWalk(world.sourceId))
+                assertTrue(awaitItem() is WalkState.Active)
+                cancelAndIgnoreRemainingEvents()
+            }
+            assertEquals(1, begins)
+        } finally {
+            world.close()
+        }
+    }
+
+    /** One own walk to honor, in a Ways store of its own, with the Begin use case over it. */
+    private inner class HonorWorld(val store: WayStore, val waysDir: File?) {
+        val honorRepository = WalkRepository(
+            database = db,
+            walkDao = db.walkDao(),
+            routeDao = db.routeDataSampleDao(),
+            altitudeDao = db.altitudeSampleDao(),
+            walkEventDao = db.walkEventDao(),
+            activityIntervalDao = db.activityIntervalDao(),
+            waypointDao = db.waypointDao(),
+            voiceRecordingDao = db.voiceRecordingDao(),
+            walkPhotoDao = db.walkPhotoDao(),
+            wayStore = store,
+        )
+        val controller = WalkControllerImpl(honorRepository, clock, fakeStepCounter(), FixedReleaseFlags(honor = true))
+        var sourceId = 0L
+        val begin = BeginHonorWalk(
+            repository = honorRepository,
+            wayStore = store,
+            walkController = controller,
+            recordingFiles = VoiceRecordingFileSystem(context),
+            releaseFlags = FixedReleaseFlags(honor = true),
+            ioDispatcher = Dispatchers.IO,
+            mintWalkUuid = { "11111111-2222-4333-8444-555555555555" },
+            zone = { ZoneId.of("UTC") },
+            locale = { Locale.US },
+        )
+
+        fun close() {
+            waysDir?.deleteRecursively()
+        }
+    }
+
+    private suspend fun honorWorld(store: WayStore? = null): HonorWorld {
+        val waysDir = if (store == null) File(context.cacheDir, "ways-${java.util.UUID.randomUUID()}") else null
+        val world = HonorWorld(store ?: WayStore({ waysDir!! }, clock), waysDir)
+        world.sourceId = db.walkDao().insert(
+            Walk(uuid = "0e8d6f8a-5b1c-4f1e-9a53-2f1d8c7b6a50", startTimestamp = 100L, endTimestamp = 700_000L),
+        )
+        (0..10).forEach { i ->
+            db.routeDataSampleDao().insert(
+                RouteDataSample(
+                    walkId = world.sourceId,
+                    timestamp = 100L + i * 60_000L,
+                    latitude = 0.0,
+                    longitude = i * 0.001,
+                ),
+            )
+        }
+        return world
+    }
+
+    /** Starts an honor walk with the overview's toggle and Sounds as given; returns what the session froze. */
+    private suspend fun honorSessionVoices(voicesToggle: Boolean, soundsEnabled: Boolean): Boolean? {
+        val world = honorWorld()
+        val vm = newHonorViewModel(
+            world.controller,
+            honorEnabled = true,
+            honorPreferences = { org.walktalkmeditate.pilgrim.data.honor.FakeHonorPreferencesRepository(voicesToggle) },
+            soundsEnabled = soundsEnabled,
+        ) { world.begin }
+        try {
+            var voices: Boolean? = null
+            world.controller.state.test(timeout = 10.seconds) {
+                assertTrue(awaitItem() is WalkState.Idle)
+                vm.startHonorWalk(HonorWayChoice.OwnWalk(world.sourceId))
+                val active = awaitItem() as WalkState.Active
+                voices = db.honorDao().getSession(active.walk.walkId)!!.voicesEnabled
+                cancelAndIgnoreRemainingEvents()
+            }
+            return voices
+        } finally {
+            world.close()
+        }
+    }
 
     @Test
     fun `pauseWalk and resumeWalk transition controller state correctly`() = runTest(dispatcher) {
@@ -482,6 +786,52 @@ class WalkViewModelTest {
         }
     }
 
+    @Test
+    fun `a walk screen opened after a finished walk draws none of that walk`() = runTest(dispatcher) {
+        finishWalkWithRouteAndWaypoint()
+
+        val next = newViewModelWithWeather(FakeWeatherFetching(), lastKnown = stubLastKnown)
+        backgroundScope.launch { next.routePoints.collect {} }
+        backgroundScope.launch { next.waypoints.collect {} }
+        runCurrent()
+
+        assertTrue(controller.state.value is WalkState.Finished)
+        assertEquals(emptyList<LocationPoint>(), next.routePoints.value)
+        assertEquals(emptyList<Waypoint>(), next.waypoints.value)
+    }
+
+    @Test
+    fun `a walk screen opened after a finished walk draws its own walk once started`() = runTest(dispatcher) {
+        finishWalkWithRouteAndWaypoint()
+        val next = newViewModelWithWeather(FakeWeatherFetching(), lastKnown = stubLastKnown)
+        backgroundScope.launch { next.routePoints.collect {} }
+        runCurrent()
+
+        controller.startWalk(intention = null)
+        repository.recordLocation(
+            RouteDataSample(walkId = requireActiveWalkId(), timestamp = 4_100L, latitude = 48.0, longitude = 2.0),
+        )
+        runCurrent()
+
+        assertEquals(listOf(48.0), next.routePoints.value.map { it.latitude })
+    }
+
+    private suspend fun finishWalkWithRouteAndWaypoint() {
+        controller.startWalk(intention = null)
+        val walkId = requireActiveWalkId()
+        repository.recordLocations(
+            listOf(
+                RouteDataSample(walkId = walkId, timestamp = 1_100L, latitude = 35.0, longitude = 139.0),
+                RouteDataSample(walkId = walkId, timestamp = 1_200L, latitude = 35.001, longitude = 139.001),
+            ),
+        )
+        repository.addWaypoint(
+            Waypoint(walkId = walkId, timestamp = 1_150L, latitude = 35.0, longitude = 139.0),
+        )
+        clock.advanceTo(3_000L)
+        controller.finishWalk()
+    }
+
     // ---------- Stage 2-C: recording surface ----------
 
     @Test
@@ -490,7 +840,13 @@ class WalkViewModelTest {
         viewModel.voiceRecorderState.test(timeout = 10.seconds) {
             assertEquals(VoiceRecorderUiState.Idle, awaitItem())
             viewModel.toggleRecording()
-            assertEquals(VoiceRecorderUiState.Recording, awaitItem())
+            // The state carries the recorder's own session start, which is
+            // the clock reading at the moment capture opened — the Talk
+            // chip measures elapsed time against exactly this stamp.
+            assertEquals(
+                VoiceRecorderUiState.Recording(startedAtMillis = clock.now()),
+                awaitItem(),
+            )
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -514,6 +870,41 @@ class WalkViewModelTest {
     }
 
     @Test
+    fun `startMeditation stops an in-flight recording before the sitting begins`() = runTest(dispatcher) {
+        // iOS `startMeditation()` stops the take first; otherwise talk and
+        // meditation overlap and the walk's share is rejected by the worker.
+        controller.startWalk(intention = null)
+        val walkId = requireActiveWalkId()
+        viewModel.toggleRecording()
+        viewModel.voiceRecorderState.first { it is VoiceRecorderUiState.Recording }
+        viewModel.audioLevel.first { it > 0f }
+
+        clock.advanceTo(3_000L)
+        viewModel.startMeditation()
+        controller.state.first { it is WalkState.Meditating }
+
+        assertEquals(VoiceRecorderUiState.Idle, viewModel.voiceRecorderState.value)
+        val recordings = repository.voiceRecordingsFor(walkId)
+        assertEquals(1, recordings.size)
+        val sittingStart = repository.eventsFor(walkId)
+            .first { it.eventType == WalkEventType.MEDITATION_START }
+            .timestamp
+        assertTrue(recordings[0].endTimestamp <= sittingStart)
+    }
+
+    @Test
+    fun `startMeditation with no recording just starts the sitting`() = runTest(dispatcher) {
+        controller.startWalk(intention = null)
+        val walkId = requireActiveWalkId()
+
+        viewModel.startMeditation()
+        controller.state.first { it is WalkState.Meditating }
+
+        assertEquals(VoiceRecorderUiState.Idle, viewModel.voiceRecorderState.value)
+        assertEquals(0, repository.voiceRecordingsFor(walkId).size)
+    }
+
+    @Test
     fun `stop on empty recording maps to Cancelled Idle and no DB row`() = runTest(dispatcher) {
         // Empty bursts → read() returns -1 immediately → VoiceRecorder.stop
         // returns EmptyRecording, which the ViewModel maps to Idle (silent).
@@ -522,7 +913,6 @@ class WalkViewModelTest {
         voiceRecorder = VoiceRecorder(context, fakeAudioCapture, audioFocus, clock)
         viewModel = WalkViewModel(
             context, controller, repository, clock, voiceRecorder, FakeLocationSource(),
-            org.walktalkmeditate.pilgrim.data.recovery.FakeWalkRecoveryRepository(),
             org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
             org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository(),
             FakeWeatherFetching(),
@@ -538,7 +928,10 @@ class WalkViewModelTest {
             intentionHistory = org.walktalkmeditate.pilgrim.data.intention.FakeIntentionHistoryRepository(),
             voiceGuidePauseController = org.walktalkmeditate.pilgrim.audio.voiceguide.FakeVoiceGuidePauseController(),
             soundscapeUiController = FakeWalkSoundscapeUiController(),
-        )
+            releaseFlags = org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags(honor = false),
+            beginHonorWalk = { error("no honor start in this test") },
+            honorPreferences = { error("no honor start in this test") },
+        ).tracked()
 
         controller.startWalk(intention = null)
         val walkId = requireActiveWalkId()
@@ -569,7 +962,6 @@ class WalkViewModelTest {
         voiceRecorder = VoiceRecorder(context, fakeAudioCapture, audioFocus, clock)
         viewModel = WalkViewModel(
             context, controller, repository, clock, voiceRecorder, FakeLocationSource(),
-            org.walktalkmeditate.pilgrim.data.recovery.FakeWalkRecoveryRepository(),
             org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
             org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository(),
             FakeWeatherFetching(),
@@ -585,7 +977,10 @@ class WalkViewModelTest {
             intentionHistory = org.walktalkmeditate.pilgrim.data.intention.FakeIntentionHistoryRepository(),
             voiceGuidePauseController = org.walktalkmeditate.pilgrim.audio.voiceguide.FakeVoiceGuidePauseController(),
             soundscapeUiController = FakeWalkSoundscapeUiController(),
-        )
+            releaseFlags = org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags(honor = false),
+            beginHonorWalk = { error("no honor start in this test") },
+            honorPreferences = { error("no honor start in this test") },
+        ).tracked()
 
         controller.startWalk(intention = null)
         viewModel.toggleRecording()
@@ -680,7 +1075,7 @@ class WalkViewModelTest {
     }
 
     @Test
-    fun `initialCameraCenter seeds from lastKnownLocation when available`() = runTest(dispatcher) {
+    fun `initialCameraSeed seeds from lastKnownLocation at the follow zoom`() = runTest(dispatcher) {
         val cachedFix = org.walktalkmeditate.pilgrim.domain.LocationPoint(
             timestamp = 123L,
             latitude = 37.7749,
@@ -689,7 +1084,6 @@ class WalkViewModelTest {
         val seededSource = FakeLocationSource(lastKnown = cachedFix)
         val vm = WalkViewModel(
             context, controller, repository, clock, voiceRecorder, seededSource,
-            org.walktalkmeditate.pilgrim.data.recovery.FakeWalkRecoveryRepository(),
             org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
             org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository(),
             FakeWeatherFetching(),
@@ -705,14 +1099,18 @@ class WalkViewModelTest {
             intentionHistory = org.walktalkmeditate.pilgrim.data.intention.FakeIntentionHistoryRepository(),
             voiceGuidePauseController = org.walktalkmeditate.pilgrim.audio.voiceguide.FakeVoiceGuidePauseController(),
             soundscapeUiController = FakeWalkSoundscapeUiController(),
-        )
+            releaseFlags = org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags(honor = false),
+            beginHonorWalk = { error("no honor start in this test") },
+            honorPreferences = { error("no honor start in this test") },
+        ).tracked()
 
-        val seen = vm.initialCameraCenter.first { it != null }
-        assertEquals(cachedFix, seen)
+        // iOS MapCameraSeed.forActiveWalk@7c200bf: a current fix → zoom 16.
+        val seen = vm.initialCameraSeed.first { it != null }
+        assertEquals(MapCameraSeed(center = cachedFix, zoom = 16.0), seen)
     }
 
     @Test
-    fun `initialCameraCenter falls back to prior walks last route sample when no cached fix`() = runTest(dispatcher) {
+    fun `initialCameraSeed falls back to prior walks last route sample when no cached fix`() = runTest(dispatcher) {
         val priorWalk = repository.startWalk(startTimestamp = 0L)
         repository.recordLocation(
             org.walktalkmeditate.pilgrim.data.entity.RouteDataSample(
@@ -731,7 +1129,6 @@ class WalkViewModelTest {
         val vm = WalkViewModel(
             context, controller, repository, clock, voiceRecorder,
             FakeLocationSource(lastKnown = null),
-            org.walktalkmeditate.pilgrim.data.recovery.FakeWalkRecoveryRepository(),
             org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
             org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository(),
             FakeWeatherFetching(),
@@ -747,14 +1144,19 @@ class WalkViewModelTest {
             intentionHistory = org.walktalkmeditate.pilgrim.data.intention.FakeIntentionHistoryRepository(),
             voiceGuidePauseController = org.walktalkmeditate.pilgrim.audio.voiceguide.FakeVoiceGuidePauseController(),
             soundscapeUiController = FakeWalkSoundscapeUiController(),
-        )
+            releaseFlags = org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags(honor = false),
+            beginHonorWalk = { error("no honor start in this test") },
+            honorPreferences = { error("no honor start in this test") },
+        ).tracked()
 
-        val seen = vm.initialCameraCenter.first { it != null }
+        val seen = vm.initialCameraSeed.first { it != null }
         // Cascade should pick the LAST sample chronologically — where
         // the user finished their prior walk, a better seed than where
         // they started it.
-        assertEquals(3.0, seen!!.latitude, 0.0001)
-        assertEquals(4.0, seen.longitude, 0.0001)
+        assertEquals(3.0, seen!!.center.latitude, 0.0001)
+        assertEquals(4.0, seen.center.longitude, 0.0001)
+        // iOS MapCameraSeed.forActiveWalk@7c200bf: the last walk's end → zoom 14.
+        assertEquals(14.0, seen.zoom, 0.0)
     }
 
     // --- Stage 3-E: finishWalk caches hemisphere -------------------
@@ -801,7 +1203,6 @@ class WalkViewModelTest {
         val throwingRepo = HemisphereRepository(throwingDataStore, throwingSource, throwingScope)
         val vm = WalkViewModel(
             context, controller, repository, clock, voiceRecorder, FakeLocationSource(),
-            org.walktalkmeditate.pilgrim.data.recovery.FakeWalkRecoveryRepository(),
             org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
             org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository(),
             FakeWeatherFetching(),
@@ -817,7 +1218,10 @@ class WalkViewModelTest {
             intentionHistory = org.walktalkmeditate.pilgrim.data.intention.FakeIntentionHistoryRepository(),
             voiceGuidePauseController = org.walktalkmeditate.pilgrim.audio.voiceguide.FakeVoiceGuidePauseController(),
             soundscapeUiController = FakeWalkSoundscapeUiController(),
-        )
+            releaseFlags = org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags(honor = false),
+            beginHonorWalk = { error("no honor start in this test") },
+            honorPreferences = { error("no honor start in this test") },
+        ).tracked()
         controller.startWalk(intention = null)
         // Must not propagate the SecurityException. The repository's
         // internal try/catch is what absorbs it; this test guards
@@ -985,6 +1389,64 @@ class WalkViewModelTest {
         assertEquals(1, fakeWeather.callCount.get())
     }
 
+    // --- Phase 21 U38: "the day"'s weather (pilgrimage-stage spec P4 §7.3, A-6) ---
+
+    @Test
+    fun `the day reads nothing before Start, then the walk's own weather once its fetch lands`() = runTest(dispatcher) {
+        val vm = newViewModelWithWeather(FakeWeatherFetching(snapshot = stubSnapshot), lastKnown = stubLastKnown)
+        backgroundScope.launch { vm.stageDayWeather.collect {} }
+        runCurrent()
+        assertNull("before Start", vm.stageDayWeather.value)
+
+        vm.startWalk()
+        runCurrent()
+        assertNull("before the walk's fetch lands", vm.stageDayWeather.value)
+        advanceTimeBy(2_001L)
+        runCurrent()
+
+        assertEquals(stubSnapshot, vm.stageDayWeather.value)
+        vm.viewModelScope.coroutineContext[Job]!!.cancelAndJoin()
+    }
+
+    @Test
+    fun `after a UI restart the day reads the weather the walk row kept`() = runTest(dispatcher) {
+        val first = newViewModelWithWeather(FakeWeatherFetching(snapshot = stubSnapshot), lastKnown = stubLastKnown)
+        first.startWalk()
+        runCurrent()
+        advanceTimeBy(2_001L)
+        runCurrent()
+        first.viewModelScope.coroutineContext[Job]!!.cancelAndJoin()
+
+        val restarted = newViewModelWithWeather(FakeWeatherFetching(), lastKnown = null)
+        backgroundScope.launch { restarted.stageDayWeather.collect {} }
+        runCurrent()
+
+        assertNull("the in-memory snapshot is gone", restarted.activeWeather.value)
+        // Awaited, not read: `first`'s cancelAndJoin above can resume this body
+        // on the thread that finished its last child, so the restarted VM's
+        // walk-row read may still be in flight when a bare `.value` is read.
+        assertEquals(stubSnapshot, restarted.stageDayWeather.first { it != null })
+        restarted.viewModelScope.coroutineContext[Job]!!.cancelAndJoin()
+    }
+
+    @Test
+    fun `a finished walk's weather is never the next walk's day`() = runTest(dispatcher) {
+        val vm = newViewModelWithWeather(FakeWeatherFetching(snapshot = stubSnapshot), lastKnown = stubLastKnown)
+        backgroundScope.launch { vm.stageDayWeather.collect {} }
+        vm.startWalk()
+        runCurrent()
+        advanceTimeBy(2_001L)
+        runCurrent()
+        assertEquals(stubSnapshot, vm.stageDayWeather.value)
+
+        clock.advanceTo(5_000L)
+        controller.finishWalk()
+        runCurrent()
+
+        assertNull(vm.stageDayWeather.value)
+        vm.viewModelScope.coroutineContext[Job]!!.cancelAndJoin()
+    }
+
     private fun newViewModelWithWeather(
         weather: WeatherFetching,
         lastKnown: LocationPoint?,
@@ -992,7 +1454,6 @@ class WalkViewModelTest {
         val locationSource = FakeLocationSource(lastKnown = lastKnown)
         return WalkViewModel(
             context, controller, repository, clock, voiceRecorder, locationSource,
-            org.walktalkmeditate.pilgrim.data.recovery.FakeWalkRecoveryRepository(),
             org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
             org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository(),
             weather,
@@ -1008,14 +1469,47 @@ class WalkViewModelTest {
             intentionHistory = org.walktalkmeditate.pilgrim.data.intention.FakeIntentionHistoryRepository(),
             voiceGuidePauseController = org.walktalkmeditate.pilgrim.audio.voiceguide.FakeVoiceGuidePauseController(),
             soundscapeUiController = FakeWalkSoundscapeUiController(),
-        )
+            releaseFlags = org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags(honor = false),
+            beginHonorWalk = { error("no honor start in this test") },
+            honorPreferences = { error("no honor start in this test") },
+        ).tracked()
     }
+
+    private fun newHonorViewModel(
+        walkController: WalkController,
+        honorEnabled: Boolean,
+        honorPreferences: Provider<org.walktalkmeditate.pilgrim.data.honor.HonorPreferencesRepository> =
+            Provider { org.walktalkmeditate.pilgrim.data.honor.FakeHonorPreferencesRepository() },
+        soundsEnabled: Boolean = true,
+        beginHonorWalk: Provider<BeginHonorWalk>,
+    ): WalkViewModel = WalkViewModel(
+        context, walkController, repository, clock, voiceRecorder, FakeLocationSource(),
+        org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
+        org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository(),
+        FakeWeatherFetching(),
+        collectiveStats = org.walktalkmeditate.pilgrim.data.collective.CollectiveStatsSource.of(),
+        soundsPreferences = org.walktalkmeditate.pilgrim.data.sounds.FakeSoundsPreferencesRepository(
+            initialSoundsEnabled = soundsEnabled,
+        ),
+        whisperService = org.walktalkmeditate.pilgrim.data.whisper.FakeWhisperService(),
+        cairnService = org.walktalkmeditate.pilgrim.data.cairn.FakeCairnService(),
+        whisperManifestService = org.walktalkmeditate.pilgrim.data.whisper.FakeWhisperManifestService(),
+        geoCacheService = org.walktalkmeditate.pilgrim.data.proximity.FakeGeoCacheService(),
+        proximityService = org.walktalkmeditate.pilgrim.data.proximity.FakeProximityDetectionService(),
+        whisperPlayer = org.walktalkmeditate.pilgrim.data.whisper.FakeWhisperPlayer(),
+        stonePlayer = org.walktalkmeditate.pilgrim.data.cairn.FakeStonePlayer(),
+        intentionHistory = org.walktalkmeditate.pilgrim.data.intention.FakeIntentionHistoryRepository(),
+        voiceGuidePauseController = org.walktalkmeditate.pilgrim.audio.voiceguide.FakeVoiceGuidePauseController(),
+        soundscapeUiController = FakeWalkSoundscapeUiController(),
+        releaseFlags = FixedReleaseFlags(honor = honorEnabled),
+        beginHonorWalk = beginHonorWalk,
+        honorPreferences = honorPreferences,
+    ).tracked()
 
     private fun newViewModelWithSoundscape(
         soundscape: FakeWalkSoundscapeUiController,
     ): WalkViewModel = WalkViewModel(
         context, controller, repository, clock, voiceRecorder, FakeLocationSource(),
-        org.walktalkmeditate.pilgrim.data.recovery.FakeWalkRecoveryRepository(),
         org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
         org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository(),
         FakeWeatherFetching(),
@@ -1031,7 +1525,10 @@ class WalkViewModelTest {
         intentionHistory = org.walktalkmeditate.pilgrim.data.intention.FakeIntentionHistoryRepository(),
         voiceGuidePauseController = org.walktalkmeditate.pilgrim.audio.voiceguide.FakeVoiceGuidePauseController(),
         soundscapeUiController = soundscape,
-    )
+        releaseFlags = org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags(honor = false),
+        beginHonorWalk = { error("no honor start in this test") },
+        honorPreferences = { error("no honor start in this test") },
+    ).tracked()
 
     @Test
     fun `onToggleSoundscape flips optimistic state and routes the command`() = runTest(dispatcher) {
@@ -1081,7 +1578,6 @@ class WalkViewModelTest {
         )
         val vm = WalkViewModel(
             context, controller, repository, clock, voiceRecorder, FakeLocationSource(),
-            org.walktalkmeditate.pilgrim.data.recovery.FakeWalkRecoveryRepository(),
             org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
             prefs,
             FakeWeatherFetching(),
@@ -1097,7 +1593,10 @@ class WalkViewModelTest {
             intentionHistory = org.walktalkmeditate.pilgrim.data.intention.FakeIntentionHistoryRepository(),
             voiceGuidePauseController = org.walktalkmeditate.pilgrim.audio.voiceguide.FakeVoiceGuidePauseController(),
             soundscapeUiController = FakeWalkSoundscapeUiController(),
-        )
+            releaseFlags = org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags(honor = false),
+            beginHonorWalk = { error("no honor start in this test") },
+            honorPreferences = { error("no honor start in this test") },
+        ).tracked()
         assertTrue(vm.beginWithIntention.value)
         prefs.setBeginWithIntention(false)
         assertEquals(false, vm.beginWithIntention.value)

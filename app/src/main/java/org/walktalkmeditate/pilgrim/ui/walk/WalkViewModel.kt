@@ -11,6 +11,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
+import javax.inject.Provider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
@@ -43,21 +45,43 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.audio.VoiceRecorder
 import org.walktalkmeditate.pilgrim.audio.VoiceRecorderError
+import org.walktalkmeditate.pilgrim.core.flags.ReleaseFlags
 import org.walktalkmeditate.pilgrim.data.WalkRepository
+import org.walktalkmeditate.pilgrim.data.honor.HonorPreferencesRepository
+import org.walktalkmeditate.pilgrim.honor.BeginHonorWalk
+import org.walktalkmeditate.pilgrim.honor.HonorReplies
+import org.walktalkmeditate.pilgrim.honor.HonorStartRefusal
+import org.walktalkmeditate.pilgrim.honor.HonorWayChoice
+import org.walktalkmeditate.pilgrim.honor.SuggestedSitting
+import org.walktalkmeditate.pilgrim.honor.TheirSitting
 import org.walktalkmeditate.pilgrim.location.LocationSource
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.practice.PracticePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.data.units.UnitsPreferencesRepository
+import org.walktalkmeditate.pilgrim.data.weather.WeatherCondition
 import org.walktalkmeditate.pilgrim.data.weather.WeatherFetching
+import org.walktalkmeditate.pilgrim.data.weather.WeatherSnapshot
 import org.walktalkmeditate.pilgrim.domain.Clock
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
+import org.walktalkmeditate.pilgrim.data.walk.ActivityWindow
+import org.walktalkmeditate.pilgrim.data.walk.RouteSegment
+import org.walktalkmeditate.pilgrim.data.walk.computeLiveRouteSegments
+import org.walktalkmeditate.pilgrim.data.walk.deriveActivityIntervals
+import org.walktalkmeditate.pilgrim.domain.ActivityType
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
+import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.domain.WalkState
 import org.walktalkmeditate.pilgrim.domain.WalkStats
+import org.walktalkmeditate.pilgrim.domain.inProgressWalkId
 import org.walktalkmeditate.pilgrim.permissions.PermissionChecks
 import org.walktalkmeditate.pilgrim.service.WalkTrackingService
+import org.walktalkmeditate.pilgrim.walk.HonorSettings
+import org.walktalkmeditate.pilgrim.walk.WalkStartRequest
+import org.walktalkmeditate.pilgrim.walk.WalkStartTimeoutException
+import org.walktalkmeditate.pilgrim.walk.seek.SeekHandOff
+import org.walktalkmeditate.pilgrim.walk.seek.SeekPlacement
 import org.walktalkmeditate.pilgrim.walk.WalkController
 
 /**
@@ -94,8 +118,6 @@ class WalkViewModel @Inject constructor(
     private val clock: Clock,
     private val voiceRecorder: VoiceRecorder,
     private val locationSource: LocationSource,
-    private val walkRecoveryRepository:
-        org.walktalkmeditate.pilgrim.data.recovery.WalkRecoveryRepository,
     unitsPreferences: UnitsPreferencesRepository,
     private val practicePreferences: PracticePreferencesRepository,
     private val weatherFetching: WeatherFetching,
@@ -121,7 +143,30 @@ class WalkViewModel @Inject constructor(
     private val voiceGuidePauseController:
         org.walktalkmeditate.pilgrim.audio.voiceguide.VoiceGuidePauseController,
     private val soundscapeUiController: WalkSoundscapeUiController,
+    private val releaseFlags: ReleaseFlags,
+    /** These two are resolved only for an honor start, so a flag-off build never builds them. */
+    private val beginHonorWalk: Provider<BeginHonorWalk>,
+    private val honorPreferences: Provider<HonorPreferencesRepository>,
+    // A default keeps the many named test constructions source-compatible;
+    // Hilt ignores defaults and always injects the queue in production.
+    private val whisperQueue: org.walktalkmeditate.pilgrim.audio.walk.UiWhisperQueue =
+        org.walktalkmeditate.pilgrim.audio.walk.UiWhisperQueue.unqueued(whisperPlayer),
+    private val honorReplies: HonorReplies = HonorReplies.inert(),
+    private val theirSitting: TheirSitting = TheirSitting(),
+    /** Begin's seek hand-off to `:tracker` (plan U25); called only with the release flag on. */
+    private val seekHandOff: SeekHandOff = SeekHandOff.None,
 ) : ViewModel() {
+
+    /**
+     * The last walk, when it was already over as this screen opened: the
+     * @Singleton controller stays `Finished` until the next Start. iOS
+     * builds an `ActiveWalkViewModel` per walk and never sees it, so
+     * [walkIdOrNull] leaves it out; its route would otherwise be drawn
+     * before Start and keep the map off the walker's own location.
+     * Declared first: the eager flows below read it as they start.
+     */
+    private val walkOverBeforeOpening: Long? =
+        (controller.state.value as? WalkState.Finished)?.walk?.walkId
 
     /**
      * iOS parity `ActiveWalkViewModel.swift:weatherSnapshot@db4196e`.
@@ -140,6 +185,21 @@ class WalkViewModel @Inject constructor(
         MutableStateFlow<org.walktalkmeditate.pilgrim.data.weather.WeatherSnapshot?>(null)
     val activeWeather: StateFlow<org.walktalkmeditate.pilgrim.data.weather.WeatherSnapshot?> =
         _activeWeather.asStateFlow()
+
+    /**
+     * "the day"'s weather on a pilgrimage stage (pilgrimage-stage spec P4
+     * §7.3, P5 §10): the walk's own snapshot, as iOS's card reads
+     * `viewModel.weatherSnapshot`, so nothing before Start or before the
+     * fetch lands. Once a UI restart has lost the snapshot, the walk row's
+     * stored weather stands in (P4 A-6); iOS has one process.
+     */
+    val stageDayWeather: StateFlow<WeatherSnapshot?> = combine(
+        _activeWeather,
+        controller.state.map { it.inProgressWalkId() }.distinctUntilChanged().flatMapLatest { walkId ->
+            if (walkId == null) flowOf<WeatherSnapshot?>(null) else flow { emit(storedWeather(repository.getWalk(walkId))) }
+        },
+    ) { live, stored -> live ?: stored }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS), null)
 
     /**
      * iOS parity `ActiveWalkView.swift:735-764@db4196e` — celestial
@@ -204,6 +264,17 @@ class WalkViewModel @Inject constructor(
      * either retries [startWalk] or surfaces a Settings deep-link.
      */
     val locationPermissionRequired: SharedFlow<String?> = _locationPermissionRequired.asSharedFlow()
+
+    private val _honorStartRefusals = MutableSharedFlow<HonorStartRefused>(extraBufferCapacity = 1)
+
+    /**
+     * An honor Start that started nothing; the walk screen shows why as an
+     * alert and puts the intention back, so "Try again" starts with it.
+     */
+    val honorStartRefusals: SharedFlow<HonorStartRefused> = _honorStartRefusals.asSharedFlow()
+
+    /** Set while a Start builds or starts its walk, so a second tap starts nothing. */
+    private val startInFlight = AtomicBoolean(false)
 
     /**
      * iOS parity `ActiveWalkView.swift:handleProximityEvent@db4196e`.
@@ -338,20 +409,32 @@ class WalkViewModel @Inject constructor(
         practicePreferences.celestialAwarenessEnabled
 
     /**
-     * Id of a walk that was auto-finalized by `WalkTrackingService.onTaskRemoved`
-     * (user swiped the app away from recents while a walk was in progress).
-     * Path screen renders the recovery banner while non-null and clears via
-     * [dismissRecovery] after the banner auto-times-out.
+     * The screen's single 1 Hz heartbeat. [uiState] (walk / meditation /
+     * pause timers) and [talkMillis] (the Talk chip's live recording
+     * elapsed) both ride it, so a walk runs ONE ticker coroutine rather
+     * than one per derived timer — iOS drives every one of those numbers
+     * off a single `Timer.TimerPublisher(interval: 1, ...)`
+     * (`ActiveWalkViewModel.swift:440-464@2ee1185`).
+     *
+     * `replay = 1` so a late subscriber starts from the last tick instead
+     * of waiting up to a second for the next one, and `onStart` emits one
+     * synchronously on subscribe: `shareIn` only spins the upstream up
+     * once the subscription registers, so without it a `combine` riding
+     * this flow would sit on its `stateIn` seed until that handshake
+     * completed — long enough for a derived timer to lag a sibling flow
+     * fed by the same Room emission.
      */
-    val recoveredWalkId: StateFlow<Long?> = walkRecoveryRepository.recoveredWalkId
-
-    fun dismissRecovery() {
-        viewModelScope.launch { walkRecoveryRepository.clearRecovered() }
-    }
+    private val ticker: Flow<Long> = tickerFlow(TICK_INTERVAL_MS)
+        .shareIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
+            replay = 1,
+        )
+        .onStart { emit(clock.now()) }
 
     val uiState: StateFlow<WalkUiState> = combine(
         controller.state,
-        tickerFlow(TICK_INTERVAL_MS),
+        ticker,
     ) { walkState, _ ->
         WalkUiState(walkState = walkState, nowMillis = clock.now())
     }.stateIn(
@@ -584,15 +667,14 @@ class WalkViewModel @Inject constructor(
     val audioLevel: StateFlow<Float> = voiceRecorder.audioLevel
 
     /**
-     * One-shot last-known GPS fix to seed the Active Walk map's initial
-     * camera so the first paint lands near the user rather than at
-     * Mapbox Android's global default (which historically renders over
-     * the US east coast). Populates asynchronously on VM init via
-     * [LocationSource.lastKnownLocation]. Null until either the call
-     * completes or the device has no cached fix.
+     * One-shot seed for the Active Walk map's initial camera so the first
+     * paint lands near the user rather than at Mapbox Android's global
+     * default (which historically renders over the US east coast).
+     * Populates asynchronously on VM init via [seedLocation]. Null until
+     * either the lookup completes or there is nothing to seed from.
      */
-    private val _initialCameraCenter = MutableStateFlow<LocationPoint?>(null)
-    val initialCameraCenter: StateFlow<LocationPoint?> = _initialCameraCenter.asStateFlow()
+    private val _initialCameraSeed = MutableStateFlow<MapCameraSeed?>(null)
+    val initialCameraSeed: StateFlow<MapCameraSeed?> = _initialCameraSeed.asStateFlow()
 
     /**
      * Optimistic walk-long soundscape on/off for the options-sheet row.
@@ -604,7 +686,7 @@ class WalkViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             try {
-                _initialCameraCenter.value = seedLocation()
+                _initialCameraSeed.value = seedLocation()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (t: Throwable) {
@@ -672,13 +754,13 @@ class WalkViewModel @Inject constructor(
 
     /**
      * Cascading fallback for the Active Walk map's initial camera, in
-     * order of freshness:
+     * order of freshness (iOS `MapCameraSeed.forActiveWalk`,
+     * `MapCameraSeed.swift:29-37@7c200bf`):
      *
      *  1. [LocationSource.lastKnownLocation] — typically the most recent
-     *     system-cached GPS fix (FusedLocationProvider).
+     *     system-cached GPS fix (FusedLocationProvider), at zoom 16.
      *  2. Most recent finished walk's LAST route sample — where the user
-     *     was when they last finished a walk. Usually close to where
-     *     they are now if they're walking from the same starting point.
+     *     was when they last finished a walk — at the wider zoom 14.
      *  3. null — caller (PilgrimMap) leaves Mapbox's default camera.
      *
      * (A walk with zero route samples — service killed before any GPS
@@ -686,18 +768,21 @@ class WalkViewModel @Inject constructor(
      * fallback would behave identically because both queries are LIMIT 1
      * over the same row set.)
      */
-    private suspend fun seedLocation(): LocationPoint? {
-        locationSource.lastKnownLocation()?.let { return it }
+    private suspend fun seedLocation(): MapCameraSeed? {
+        locationSource.lastKnownLocation()?.let {
+            return MapCameraSeed(center = it, zoom = MapCameraSeed.CURRENT_LOCATION_ZOOM)
+        }
         // LIMIT 1 SELECTs so a long history (thousands of walks, tens
         // of thousands of samples) doesn't slurp the whole dataset on
         // every cold app start for a one-point seed.
         val mostRecent = repository.mostRecentFinishedWalk() ?: return null
         val sample = repository.lastLocationSampleFor(mostRecent.id) ?: return null
-        return LocationPoint(
+        val lastEnd = LocationPoint(
             timestamp = sample.timestamp,
             latitude = sample.latitude,
             longitude = sample.longitude,
         )
+        return MapCameraSeed(center = lastEnd, zoom = MapCameraSeed.LAST_WALK_END_ZOOM)
     }
 
     /**
@@ -742,17 +827,183 @@ class WalkViewModel @Inject constructor(
         )
 
     /**
-     * Live total voice-recording duration, summed across all rows for
-     * the current walk. Drives the Talk time chip in the active-walk
-     * sheet.
+     * Recordings the recorder has already finalized and inserted, held
+     * until each row surfaces through [voiceRecordings]. A list, not a
+     * single slot: two recordings can be un-landed at the same time when
+     * they stop back-to-back faster than Room's invalidation tracker can
+     * propagate the first insert. A single slot drops the earlier
+     * recording's contribution the instant the later one publishes over
+     * it — reviewer-caught regression, reproduced with two talks whose
+     * rows both landed after the second stop. See [PendingTalkBridge] for
+     * why the seam needs covering at all.
      */
-    val talkMillis: StateFlow<Long> = voiceRecordings
-        .map { rows -> rows.sumOf { it.durationMillis } }
-        .stateIn(
+    private val _pendingTalkBridges = MutableStateFlow<List<PendingTalkBridge>>(emptyList())
+
+    /**
+     * Append [recording]'s bridge, dropping any existing bridge whose row
+     * has already landed in [voiceRecordings] — idempotent hygiene so the
+     * list can't accumulate stale entries across a long walk with many
+     * talks. Reads [voiceRecordings] directly rather than the walk-scoped
+     * [talkWindows]/[talkTotalMillis] filtering: this is bookkeeping on
+     * the publish side, independent of any particular consumer.
+     */
+    private fun publishTalkBridge(recording: VoiceRecording) {
+        val landedStarts = voiceRecordings.value.mapTo(HashSet()) { it.startTimestamp }
+        _pendingTalkBridges.update { current ->
+            current.filterNot { it.startTimestamp in landedStarts } + PendingTalkBridge.of(recording)
+        }
+    }
+
+    /**
+     * Drop exactly one bridge — used when its recording's insert throws,
+     * so no row will ever land to self-neutralize it. Other in-flight
+     * bridges (e.g. a second talk that stopped before this one's insert
+     * failed) are untouched.
+     */
+    private fun removeTalkBridge(walkId: Long, startTimestamp: Long) {
+        _pendingTalkBridges.update { current ->
+            current.filterNot { it.walkId == walkId && it.startTimestamp == startTimestamp }
+        }
+    }
+
+    /**
+     * Live total voice-recording duration for the current walk: completed
+     * rows, plus the elapsed time of a recording that is happening right
+     * now, plus the stop-seam bridge. Drives the Talk time chip in the
+     * active-walk sheet.
+     *
+     * iOS parity `ActiveWalkViewModel.swift:455-458@2ee1185` — the same
+     * 1 Hz timer that refreshes the walk duration recomputes
+     * `recordings.reduce(duration) + Date().timeIntervalSince(recordingStart)`,
+     * so the Talk chip advances second by second during a talk. Before
+     * this, Android summed Room rows alone and the chip sat frozen for
+     * the whole recording (#217).
+     */
+    val talkMillis: StateFlow<Long> = combine(
+        voiceRecordings,
+        voiceRecorderState,
+        _pendingTalkBridges,
+        controller.state,
+        ticker,
+    ) { rows, recorder, bridges, walkState, _ ->
+        talkTotalMillis(
+            completed = rows,
+            recorder = recorder,
+            bridges = bridges,
+            walkId = walkIdOrNull(walkState),
+            nowMillis = clock.now(),
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
+        initialValue = 0L,
+    )
+
+    /**
+     * Closed talk spans for the walk in progress — every finished
+     * recording's row, plus every span held by [_pendingTalkBridges]
+     * while Room's invalidation is still in flight. Without the bridged
+     * spans the stretch a walker just talked through would flick back to
+     * walking green for the frames between the recorder stopping and the
+     * row landing, and take the whole polyline set down with it.
+     *
+     * The recording happening RIGHT NOW is not here: iOS classifies it
+     * with an open-ended `timestamp >= recStart` test instead
+     * (`ActiveWalkViewModel.swift:597-601@2ee1185`), which
+     * [computeLiveRouteSegments] takes as its own parameter.
+     */
+    private val talkWindows: StateFlow<List<ActivityWindow>> = combine(
+        voiceRecordings,
+        _pendingTalkBridges,
+        controller.state,
+    ) { rows, bridges, walkState ->
+        val closed = rows.map { ActivityWindow(it.startTimestamp, it.endTimestamp) }
+        val walkId = walkIdOrNull(walkState)
+        val unlanded = bridges.filter { pending ->
+            pending.walkId == walkId &&
+                rows.none { row -> row.startTimestamp == pending.startTimestamp }
+        }
+        closed + unlanded.map { ActivityWindow(it.startTimestamp, it.endTimestamp) }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
+        initialValue = emptyList(),
+    )
+
+    /**
+     * Closed meditation spans for the walk in progress, replayed from the
+     * walk-event log by the same [deriveActivityIntervals] the Walk Summary
+     * and the share payload use — `activity_intervals` has no production
+     * writer, so the event log is the source of truth on every surface.
+     *
+     * `closeAt = null` drops a dangling MEDITATION_START rather than
+     * closing it at "now": that dangling start IS the meditation in
+     * progress, and iOS handles it with a separate open-ended
+     * `timestamp >= meditationStartDate` test
+     * (`ActiveWalkViewModel.swift:589-591@2ee1185`) rather than a closed
+     * interval. Closing it here instead would rewrite the tail window on
+     * every tick and rebuild the polyline under it.
+     */
+    private val meditationWindows: StateFlow<List<ActivityWindow>> = controller.state
+        .map { walkIdOrNull(it) }
+        .distinctUntilChanged()
+        .flatMapLatest { walkId ->
+            if (walkId == null) {
+                flowOf(emptyList())
+            } else {
+                repository.observeEventsForWalk(walkId).map { events ->
+                    deriveActivityIntervals(events = events, walkId = walkId, closeAt = null)
+                        .filter { it.activityType == ActivityType.MEDITATING }
+                        .map { ActivityWindow(it.startTimestamp, it.endTimestamp) }
+                }
+            }
+        }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
-            initialValue = 0L,
+            initialValue = emptyList(),
         )
+
+    /**
+     * The Active Walk route, split into activity-tinted segments as the
+     * fixes arrive — the walker sees the line turn rust the moment they
+     * start talking, dawn while they sit, instead of one flat green trace
+     * that only gains its colors on the summary map (#218).
+     *
+     * iOS classifies every live fix the same way
+     * (`ActiveWalkViewModel.activityType(at:)@2ee1185:583-602`, grouped by
+     * `buildActivitySegments@2ee1185:605`) and renders through the route
+     * source's match expression — meditating to dawn, talking to rust,
+     * everything else to the walking color
+     * (`PilgrimMapView+RouteSource.swift:134-143@2ee1185`).
+     *
+     * Recomputed whole per GPS fix on [Dispatchers.Default]: the walk's
+     * fixes times its activity windows is a few hundred thousand
+     * comparisons on a long walk, which is far too much for the main
+     * thread but cheap off it. The renderer, not this flow, is what keeps
+     * the cost bounded — settled segments come back structurally identical
+     * so their annotations are never touched (see [diffRouteSegments]).
+     */
+    val liveRouteSegments: StateFlow<List<RouteSegment>> = combine(
+        routePoints,
+        meditationWindows,
+        talkWindows,
+        voiceRecorderState,
+        controller.state,
+    ) { points, meditations, talks, recorder, walkState ->
+        computeLiveRouteSegments(
+            points = points,
+            meditationWindows = meditations,
+            liveMeditationStartMillis =
+                (walkState as? WalkState.Meditating)?.meditationStartedAt,
+            talkWindows = talks,
+            liveTalkStartMillis =
+                (recorder as? VoiceRecorderUiState.Recording)?.startedAtMillis,
+        )
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
+        initialValue = emptyList(),
+    )
 
     /**
      * Live count of Waypoint rows for the current walk. Drives the
@@ -900,10 +1151,22 @@ class WalkViewModel @Inject constructor(
         val info = walkInfoOrNull() ?: return // walk ended between tap and dispatch
         val result = voiceRecorder.start(walkId = info.walkId, walkUuid = info.walkUuid)
         result.fold(
-            onSuccess = { _voiceRecorderState.value = VoiceRecorderUiState.Recording },
+            onSuccess = { _voiceRecorderState.value = recordingState() },
             onFailure = { _voiceRecorderState.value = mapStartFailure(it) },
         )
     }
+
+    /**
+     * Recording state stamped with the recorder's own session start, so
+     * the Talk chip measures the same span the finished row will carry.
+     * The recorder can only report null if an audio-focus loss finalized
+     * the session between `start()` returning and this read — a
+     * sub-millisecond window, where `clock.now()` is the same reading.
+     */
+    private fun recordingState(): VoiceRecorderUiState.Recording =
+        VoiceRecorderUiState.Recording(
+            startedAtMillis = voiceRecorder.recordingStartedAtMillis ?: clock.now(),
+        )
 
     /**
      * The recorder finalized an in-flight recording because the OS
@@ -923,16 +1186,31 @@ class WalkViewModel @Inject constructor(
     internal suspend fun handleRecordingInterruption(result: Result<VoiceRecording>) {
         val recording = result.getOrNull()
         if (recording != null) {
+            publishTalkBridge(recording)
             try {
                 repository.recordVoice(recording)
+                fileReplyIfPending(recording)
             } catch (cancel: CancellationException) {
+                // Not cleared here: a cancellation only reaches this catch
+                // via viewModelScope teardown (the VM being cleared), and
+                // the bridge's state dies with it — there is no surviving
+                // Talk chip left to over-count.
                 throw cancel
             } catch (t: Exception) {
+                // No row will ever land, so the bridge must stop claiming
+                // one — otherwise the Talk chip counts audio that was lost.
+                removeTalkBridge(recording.walkId, recording.startTimestamp)
+                // Path's view model lives on under the walk screen's and hears
+                // the same interruption: the row, and the reply, may be the
+                // other's, landed first.
+                if (!isSaved(recording)) honorReplies.clear()
                 // Orphan .wav with no DB row — the sweeper reclaims it. Log so
                 // an interrupted-but-not-saved recording is diagnosable rather
                 // than silently lost (e.g. the walk was purged mid-interruption).
                 Log.w(TAG, "failed to persist interrupted recording", t)
             }
+        } else {
+            honorReplies.clear()
         }
         // Whether or not any PCM was captured before the interruption, tell
         // the user recording stopped (a failure payload is EmptyRecording).
@@ -942,26 +1220,54 @@ class WalkViewModel @Inject constructor(
         )
     }
 
+    private suspend fun isSaved(recording: VoiceRecording): Boolean =
+        repository.voiceRecordingsFor(recording.walkId).any { it.uuid == recording.uuid }
+
+    /**
+     * "reply here"'s mapping, filed once the take's row has landed (parity
+     * spec D §7.2). Only an armed origin costs the hop to the store.
+     */
+    private suspend fun fileReplyIfPending(recording: VoiceRecording) {
+        if (honorReplies.pending.value == null) return
+        withContext(Dispatchers.IO) { honorReplies.fileIfPending(recording) }
+    }
+
     private suspend fun stopRecording() {
         val result = voiceRecorder.stop()
         result.fold(
             onSuccess = { recording ->
+                // Publish the bridge BEFORE the insert: Room's invalidation
+                // can surface the new row before this coroutine resumes, and
+                // the seam has to be covered from the moment the recorder
+                // stopped, not from whenever the insert returns.
+                publishTalkBridge(recording)
                 // If the insert fails we have a .wav on disk with no DB
                 // row — Stage 2-E's sweeper cleans orphans. Surface the
                 // failure to the user as a generic Other-kind banner.
                 try {
                     repository.recordVoice(recording)
+                    fileReplyIfPending(recording)
                     _voiceRecorderState.value = VoiceRecorderUiState.Idle
                 } catch (cancel: CancellationException) {
+                    // Not cleared here: reachable only via viewModelScope
+                    // teardown (the VM being cleared), so the bridge's
+                    // state dies with it — nothing left to over-count.
                     throw cancel
                 } catch (_: Exception) {
+                    removeTalkBridge(recording.walkId, recording.startTimestamp)
+                    honorReplies.clear()
                     _voiceRecorderState.value = errorState(
                         "couldn't save the recording",
                         VoiceRecorderUiState.Kind.Other,
                     )
                 }
             },
-            onFailure = { _voiceRecorderState.value = mapStopFailure(it) },
+            onFailure = {
+                // A second tap finds nothing recording while the first tap's
+                // take is still being saved, and that take is the reply.
+                if (it !is VoiceRecorderError.NoActiveRecording) honorReplies.clear()
+                _voiceRecorderState.value = mapStopFailure(it)
+            },
         )
     }
 
@@ -987,7 +1293,7 @@ class WalkViewModel @Inject constructor(
         // the first start's state propagation. The first start succeeded;
         // surfacing a banner for the second tap is noise. Stay in
         // Recording (which the first start is about to set anyway).
-        is VoiceRecorderError.ConcurrentRecording -> VoiceRecorderUiState.Recording
+        is VoiceRecorderError.ConcurrentRecording -> recordingState()
         else -> errorState(
             err.message ?: "recording failed",
             VoiceRecorderUiState.Kind.Other,
@@ -1021,7 +1327,19 @@ class WalkViewModel @Inject constructor(
         is WalkState.Active -> state.walk.walkId
         is WalkState.Paused -> state.walk.walkId
         is WalkState.Meditating -> state.walk.walkId
-        is WalkState.Finished -> state.walk.walkId
+        is WalkState.Finished -> state.walk.walkId.takeUnless { it == walkOverBeforeOpening }
+    }
+
+    /** The snapshot [fetchAndPersistWeather] wrote to the walk row, read back; null until it has. */
+    private fun storedWeather(walk: Walk?): WeatherSnapshot? {
+        val condition = WeatherCondition.fromRawValue(walk?.weatherCondition) ?: return null
+        val temperature = walk?.weatherTemperature ?: return null
+        return WeatherSnapshot(
+            condition = condition,
+            temperatureCelsius = temperature,
+            humidityFraction = walk.weatherHumidity,
+            windSpeedMps = walk.weatherWindSpeed,
+        )
     }
 
     init {
@@ -1173,71 +1491,162 @@ class WalkViewModel @Inject constructor(
         }
     }
 
-    fun startWalk(intention: String? = null) {
-        viewModelScope.launch {
-            // AF45: don't begin a doomed walk without location permission —
-            // the :tracker service would hit SecurityException on
-            // requestLocationUpdates and finish the walk with no feedback.
-            // Hand the intention to the UI so it can request the permission
-            // and retry (or deep-link to Settings on a hard denial).
-            if (!PermissionChecks.isFineLocationGranted(context)) {
-                // Suspending emit (we're already in a coroutine) so the event
-                // is never dropped by the 1-slot buffer; the UI collector is
-                // always subscribed (the Start control lives on the same screen).
-                _locationPermissionRequired.emit(intention)
-                return@launch
-            }
-            // Two separate try blocks with different semantics. Catching
-            // both in one block would let an IllegalStateException from
-            // the controller trigger the service-start rollback, which
-            // would finish a walk that's ALREADY running — effectively
-            // cancelling a legitimate earlier startWalk call.
-            val started = try {
-                controller.startWalk(intention)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (e: IllegalStateException) {
-                // Controller rejects start from non-Idle/non-Finished
-                // state — usually a double-tap race where the first
-                // startWalk already succeeded. Treat as a no-op and let
-                // the first call's state transition drive the UI.
-                Log.d(TAG, "startWalk ignored — controller is not idle: ${e.message}")
-                return@launch
-            }
-            // Stage 12-A: schedule the +2s/+10s weather fetch as soon
-            // as we have the new walkId. Runs independently of the
-            // foreground-service start below — even if the service
-            // refuses to start (rollback path), the +2s delay's
-            // CancellationException from the rollback's transition
-            // through Finished tears the weatherJob down before any
-            // fetch is issued.
-            scheduleWeatherFetch(started.id)
-            // Compute celestial greeting text once per walk start. Cheap
-            // (pure math); cleared on terminal transition by the
-            // controller-state observer below.
-            try {
-                val snapshot = org.walktalkmeditate.pilgrim.core.celestial
-                    .CelestialSnapshotCalc.snapshot(
-                        atEpochMillis = started.startTimestamp,
-                    )
-                _activeCelestialGreeting.value =
-                    celestialGreetingText(snapshot, context.resources)
-                _activeCelestialSnapshot.value = snapshot
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (t: Throwable) {
-                Log.w(TAG, "celestial greeting compute failed", t)
-            }
-            // No explicit startForegroundService call here under the
-            // `:tracker` process split — [UiWalkController.startWalk]
-            // fires ACTION_START via [WalkActionPublisher] inside the
-            // controller, which is the same channel notification-button
-            // taps already use. The 5s await inside that call gives the
-            // tracker process time to spin up + insert the walk row;
-            // a timeout there bubbles as IllegalStateException which
-            // the catch above handles identically to the same-process
-            // start-rejection path.
+    fun startWalk(
+        intention: String? = null,
+        mode: WalkMode = WalkMode.Wander,
+    ) {
+        if (mode == WalkMode.Seek && SeekPlacement.of(releaseFlags.honor) == SeekPlacement.TRACKER) {
+            launchWalkStart(intention) { startSeekInTracker(intention) }
+            return
         }
+        launchWalkStart(intention) { controller.startWalk(intention, mode) }
+    }
+
+    /**
+     * A seek Start with Seek in `:tracker` (plan U25): the staged session
+     * rides ACTION_START under a walk uuid minted here, the replay guard a
+     * redelivered start is resolved by, as an honor Begin's is. A start that
+     * fails hands the session back to the ready screen; one that only timed
+     * out may still land and take it, so the ready screen stays quiet
+     * rather than sound beside `:tracker`.
+     */
+    private suspend fun startSeekInTracker(intention: String?): Walk {
+        val seek = seekHandOff.begin()
+        val request = WalkStartRequest(
+            intention = intention,
+            mode = WalkMode.Seek,
+            walkUuid = seek?.let { java.util.UUID.randomUUID().toString() },
+            seek = seek,
+        )
+        return try {
+            controller.startWalk(request)
+        } catch (t: Throwable) {
+            if (seek != null && t !is WalkStartTimeoutException) seekHandOff.cancel()
+            throw t
+        }
+    }
+
+    /**
+     * The walk screen's Start on an honor walk of [way], one of the
+     * walker's own walks or a listed shared Way (parity spec correction 1:
+     * the overview's Begin only navigates here). The Begin use case finds
+     * the Way, stages an own walk's, and starts the walk through the same
+     * path as [startWalk], so the permission check, weather, and greeting
+     * run as for any walk.
+     * [honorVoicesEnabled] is the overview's sticky "walk with their voice";
+     * null reads the stored preference here, off the disk, and either way
+     * it is AND-ed with Sounds, as iOS reads both at Start
+     * (`ActiveWalkViewModel+Honor.swift:58@7c200bf`). A refusal starts
+     * nothing and emits [honorStartRefusals].
+     */
+    fun startHonorWalk(
+        way: HonorWayChoice,
+        intention: String? = null,
+        honorVoicesEnabled: Boolean? = null,
+    ) {
+        if (!releaseFlags.honor) return
+        launchWalkStart(intention) {
+            val settings = HonorSettings.atStart(
+                honorVoicesEnabled = honorVoicesEnabled ?: honorPreferences.get().awaitVoicesEnabled(),
+                soundsEnabled = soundsPreferences.soundsEnabled.value,
+            )
+            val request = BeginHonorWalk.Request(way, intention, settings)
+            when (val result = beginHonorWalk.get().invoke(request)) {
+                is BeginHonorWalk.Result.Started -> result.walk
+                is BeginHonorWalk.Result.Refused -> {
+                    Log.w(TAG, "honor walk refused: ${result.reason}")
+                    HonorStartRefusal.of(result.reason)?.let {
+                        _honorStartRefusals.emit(HonorStartRefused(it, intention))
+                    }
+                    null
+                }
+            }
+        }
+    }
+
+    /**
+     * [start] returns the walk it started, or null when it refused before
+     * starting one. A Start while another is still building or starting
+     * its walk is ignored: an honor Start reads and stages a whole Way
+     * before the walk exists, so a double tap would otherwise build two.
+     */
+    private fun launchWalkStart(intention: String?, start: suspend () -> Walk?) {
+        if (!startInFlight.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                runWalkStart(intention, start)
+            } finally {
+                startInFlight.set(false)
+            }
+        }
+    }
+
+    private suspend fun runWalkStart(intention: String?, start: suspend () -> Walk?) {
+        // AF45: don't begin a doomed walk without location permission —
+        // the :tracker service would hit SecurityException on
+        // requestLocationUpdates and finish the walk with no feedback.
+        // Hand the intention to the UI so it can request the permission
+        // and retry (or deep-link to Settings on a hard denial). The
+        // retry re-invokes with the screen's own mode value (the mode
+        // is a nav-arg constant for the surface, so it doesn't need to
+        // ride the event payload).
+        if (!PermissionChecks.isFineLocationGranted(context)) {
+            // Suspending emit (we're already in a coroutine) so the event
+            // is never dropped by the 1-slot buffer; the UI collector is
+            // always subscribed (the Start control lives on the same screen).
+            _locationPermissionRequired.emit(intention)
+            return
+        }
+        // Two separate try blocks with different semantics. Catching
+        // both in one block would let an IllegalStateException from
+        // the controller trigger the service-start rollback, which
+        // would finish a walk that's ALREADY running — effectively
+        // cancelling a legitimate earlier startWalk call.
+        val started = try {
+            start()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (e: IllegalStateException) {
+            // Controller rejects start from non-Idle/non-Finished
+            // state — usually a double-tap race where the first
+            // startWalk already succeeded. Treat as a no-op and let
+            // the first call's state transition drive the UI.
+            Log.d(TAG, "startWalk ignored — controller is not idle: ${e.message}")
+            return
+        } ?: return
+        // Stage 12-A: schedule the +2s/+10s weather fetch as soon
+        // as we have the new walkId. Runs independently of the
+        // foreground-service start below — even if the service
+        // refuses to start (rollback path), the +2s delay's
+        // CancellationException from the rollback's transition
+        // through Finished tears the weatherJob down before any
+        // fetch is issued.
+        scheduleWeatherFetch(started.id)
+        // Compute celestial greeting text once per walk start. Cheap
+        // (pure math); cleared on terminal transition by the
+        // controller-state observer below.
+        try {
+            val snapshot = org.walktalkmeditate.pilgrim.core.celestial
+                .CelestialSnapshotCalc.snapshot(
+                    atEpochMillis = started.startTimestamp,
+                )
+            _activeCelestialGreeting.value =
+                celestialGreetingText(snapshot, context.resources)
+            _activeCelestialSnapshot.value = snapshot
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (t: Throwable) {
+            Log.w(TAG, "celestial greeting compute failed", t)
+        }
+        // No explicit startForegroundService call here under the
+        // `:tracker` process split — [UiWalkController.startWalk]
+        // fires ACTION_START via [WalkActionPublisher] inside the
+        // controller, which is the same channel notification-button
+        // taps already use. The 5s await inside that call gives the
+        // tracker process time to spin up + insert the walk row;
+        // a timeout there bubbles as IllegalStateException which
+        // the catch above handles identically to the same-process
+        // start-rejection path.
     }
 
     /**
@@ -1306,8 +1715,21 @@ class WalkViewModel @Inject constructor(
         viewModelScope.launch { controller.resumeWalk() }
     }
 
+    /**
+     * A recording never runs into a sitting: an in-flight take is stopped
+     * and saved first, as iOS's `startMeditation()` does
+     * (`ActiveWalkViewModel.swift:473-481@7c200bf`). Otherwise talk and
+     * meditation overlap, and a share of the walk sends more meditate +
+     * talk than active time, which the share worker rejects.
+     */
     fun startMeditation() {
-        viewModelScope.launch { controller.startMeditation() }
+        viewModelScope.launch {
+            if (_voiceRecorderState.value is VoiceRecorderUiState.Recording) {
+                // Stop blocks until the capture loop drains its last buffer.
+                withContext(Dispatchers.IO) { stopRecording() }
+            }
+            controller.startMeditation()
+        }
     }
 
     /**
@@ -1318,7 +1740,46 @@ class WalkViewModel @Inject constructor(
      *   `clock.now()` for non-ceremony paths.
      */
     fun endMeditation(endMillis: Long = clock.now()) {
+        theirSitting.withdraw()
         viewModelScope.launch { controller.endMeditation(endMillis) }
+    }
+
+    /**
+     * A place card's "Sit?" (iOS `startMeditation(minutes:)`,
+     * `ActiveWalkViewModel+Honor.swift:379-382@7c200bf`): the sitting starts
+     * as the sheet's Meditate starts one, a recording stopped first, and the
+     * sitting goes only to the meditation screen's caption. Nothing happens
+     * while the walk is paused, which the reducer would refuse anyway
+     * (owner decision 1); iOS has no reachable pause.
+     */
+    fun startSitting(sitting: SuggestedSitting) {
+        val walk = (controller.state.value as? WalkState.Active)?.walk ?: return
+        theirSitting.offer(walkId = walk.walkId, sitting = sitting, nowMillis = clock.now())
+        startMeditation()
+    }
+
+    /**
+     * What the card said of its sitting, under the meditation timer (parity spec E
+     * §12), for the sitting a card's "Sit?" began; null for any other.
+     */
+    val suggestedSitting: StateFlow<SuggestedSitting?> = combine(controller.state, theirSitting.offer) { state, offer ->
+        val sitting = state as? WalkState.Meditating ?: return@combine null
+        offer?.takeIf { it.walkId == sitting.walk.walkId && sitting.meditationStartedAt >= it.offeredAtMillis }?.sitting
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS), null)
+
+    /**
+     * A card's "reply here" (iOS `replyHere(to:)`, `ActiveWalkViewModel+Replies.swift:20-32@7c200bf`):
+     * arms the voice the walk's next completed recording answers, then
+     * starts a recording unless one is already running, which then becomes
+     * the reply (pilgrim-ios #99, matched). A recorder that doesn't start
+     * leaves nothing armed.
+     */
+    fun replyHere(walkId: Long, wayId: String, momentId: String, recordingPath: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            honorReplies.arm(walkId, wayId, momentId, recordingPath)
+            if (_voiceRecorderState.value !is VoiceRecorderUiState.Recording) startRecording()
+            if (_voiceRecorderState.value !is VoiceRecorderUiState.Recording) honorReplies.disarm(walkId)
+        }
     }
 
     /**
@@ -1407,6 +1868,8 @@ class WalkViewModel @Inject constructor(
         // cancel, a fetch in flight under its delay() could resume
         // post-purge and try to UPDATE a deleted walk row.
         weatherJob?.cancel()
+        // A discarded walk files no reply (iOS `cancel()`); its take is dropped, not saved.
+        honorReplies.clear()
         viewModelScope.launch { controller.discardWalk() }
     }
 
@@ -1421,7 +1884,9 @@ class WalkViewModel @Inject constructor(
      * iOS parity `ActiveWalkView.swift:911-919@db4196e` — tap-on-pin
      * plays a random placeable whisper from [category] at full volume.
      * Always fires (no `autoPlayWhisperOnProximity` gate); only
-     * gated by `soundsEnabled` inside WhisperPlayer.
+     * gated by `soundsEnabled` inside WhisperPlayer. With the release
+     * flag on it waits behind a prompt or a Way voice, as every in-walk
+     * whisper does on iOS (parity spec C §5.1).
      */
     fun playRandomWhisperInCategory(
         category: org.walktalkmeditate.pilgrim.data.whisper.WhisperCategory,
@@ -1434,7 +1899,7 @@ class WalkViewModel @Inject constructor(
                 }
                 whisperManifestService.randomWhisper(category)
             } ?: return@launch
-            whisperPlayer.play(def)
+            whisperQueue.play(def)
         }
     }
 
@@ -1499,14 +1964,18 @@ class WalkViewModel @Inject constructor(
      * cap-check-then-suspend-then-increment had a TOCTOU window —
      * `Mutex.withLock` closes it).
      */
-    fun placeWhisper(category: org.walktalkmeditate.pilgrim.data.whisper.WhisperCategory) {
+    fun placeWhisper(
+        category: org.walktalkmeditate.pilgrim.data.whisper.WhisperCategory,
+        expiry: org.walktalkmeditate.pilgrim.data.whisper.ExpiryDuration,
+    ) {
         viewModelScope.launch {
-            placementMutex.withLock { placeWhisperImpl(category) }
+            placementMutex.withLock { placeWhisperImpl(category, expiry) }
         }
     }
 
     private suspend fun placeWhisperImpl(
         category: org.walktalkmeditate.pilgrim.data.whisper.WhisperCategory,
+        expiry: org.walktalkmeditate.pilgrim.data.whisper.ExpiryDuration,
     ) {
         if (_whispersPlacedThisWalk.value >= WHISPER_PER_WALK_CAP) return
         if (whisperManifestService.manifest.value == null) {
@@ -1542,7 +2011,7 @@ class WalkViewModel @Inject constructor(
                 longitude = location.longitude,
                 whisperId = whisper.id,
                 category = category,
-                expiry = org.walktalkmeditate.pilgrim.data.whisper.ExpiryDuration.DEFAULT,
+                expiry = expiry,
             )
             // Walk-id guard: if the user ended/discarded the walk while
             // the HTTP call was in-flight, the cap reset has already
@@ -1564,14 +2033,13 @@ class WalkViewModel @Inject constructor(
                 // proximity banner on their own placement.
                 proximityService.suppressTarget(
                     org.walktalkmeditate.pilgrim.data.proximity
-                        .ProximityTarget.whisperId(whisper.id),
+                        .ProximityTarget.whisperId(placeResult.id),
                 )
                 // iOS parity `ActiveWalkView.swift:826-833` — append the
                 // just-placed whisper to the geo cache so its map marker
                 // appears immediately (the next refetch is gated on a
                 // ~10km move, so without this the user never sees the
                 // whisper they just left).
-                val expiry = org.walktalkmeditate.pilgrim.data.whisper.ExpiryDuration.DEFAULT
                 geoCacheService.addPlacedWhisper(
                     org.walktalkmeditate.pilgrim.data.whisper.CachedWhisper(
                         id = placeResult.id,
@@ -1587,8 +2055,9 @@ class WalkViewModel @Inject constructor(
                 // iOS parity `ActiveWalkView.swift:817-819@db4196e` —
                 // play the just-placed whisper after server confirm.
                 // WhisperPlayer.play short-circuits when soundsEnabled
-                // is off, so the gate stays at the player not here.
-                whisperPlayer.play(whisper)
+                // is off, so the gate stays at the player not here. It
+                // queues like the pin tap; the sheet's preview does not.
+                whisperQueue.play(whisper)
             }
         } catch (e: CancellationException) {
             throw e
@@ -1605,7 +2074,7 @@ class WalkViewModel @Inject constructor(
                         .PendingPlacement.PlacementType.Whisper,
                     latitude = location.latitude,
                     longitude = location.longitude,
-                    payload = buildWhisperPayload(whisper.id, category),
+                    payload = buildWhisperPayload(whisper.id, category, expiry),
                     timestampMs = clock.now(),
                 ),
             )
@@ -1626,6 +2095,7 @@ class WalkViewModel @Inject constructor(
     private fun buildWhisperPayload(
         whisperId: String,
         category: org.walktalkmeditate.pilgrim.data.whisper.WhisperCategory,
+        expiry: org.walktalkmeditate.pilgrim.data.whisper.ExpiryDuration,
     ): String {
         // Coordinates omitted — `GeoCacheService.injectCoords` adds
         // them at replay time from the stored lat/lon. Use the
@@ -1638,8 +2108,7 @@ class WalkViewModel @Inject constructor(
             WhisperReplayPayload(
                 whisperId = whisperId,
                 category = category.apiValue,
-                expiryOption = org.walktalkmeditate.pilgrim.data.whisper
-                    .ExpiryDuration.DEFAULT.apiValue,
+                expiryOption = expiry.apiValue,
             ),
         )
     }
@@ -1765,6 +2234,107 @@ class WalkViewModel @Inject constructor(
 }
 
 /**
+ * A recording the recorder has finalized and the view model has handed to
+ * Room, held until the matching row surfaces through
+ * `observeVoiceRecordings`.
+ *
+ * The seam it covers: `VoiceRecorder.stop()` hands back the entity, the
+ * view model inserts it and flips the recorder state out of Recording.
+ * Room's invalidation tracker delivers the new row asynchronously, so
+ * between the state flip and that delivery the Talk total would be
+ * "completed rows only" — visibly dipping by the whole recording the user
+ * just finished before snapping back. iOS has the same shape (its
+ * `stopRecording` clears `recordingStartDate` at
+ * `VoiceRecordingManagement.swift:141@2ee1185` while the finished
+ * recording only reaches the relay later, from the AVAudioRecorder
+ * delegate's `commitRecording` → `finalizeRecording`) but samples the
+ * total on a 1 Hz timer, so its window closes before the next read.
+ * Android's total recomputes on every input change, so the dip is
+ * reachable and gets bridged explicitly.
+ *
+ * [startTimestamp] is the identity: it is the recorder's session start,
+ * unique per walk because recordings are serialized and `stop()` blocks
+ * for a full capture cycle. [walkId] scopes the bridge so a recording
+ * held at the end of one walk can never inflate the next walk's total.
+ */
+internal data class PendingTalkBridge(
+    val walkId: Long,
+    val startTimestamp: Long,
+    val endTimestamp: Long,
+    val durationMillis: Long,
+) {
+    companion object {
+        fun of(recording: VoiceRecording) = PendingTalkBridge(
+            walkId = recording.walkId,
+            startTimestamp = recording.startTimestamp,
+            endTimestamp = recording.endTimestamp,
+            durationMillis = recording.durationMillis,
+        )
+    }
+}
+
+/**
+ * Talk-chip total for an in-progress walk: [completed] row durations, the
+ * elapsed time of a recording in flight right now, and every span in
+ * [bridges] whose just-finished recording's row is still in Room's
+ * pipeline. More than one bridge can be unlanded at once — two talks
+ * stopped back-to-back, the second before the first's row has propagated
+ * — and each contributes its own duration.
+ *
+ * iOS parity `ActiveWalkViewModel.swift:455-458@2ee1185`:
+ * ```swift
+ * var talk = recordings.reduce(0.0) { $0 + $1.duration }
+ * if let recordingStart = self.voiceRecordingManagement.recordingStartDate {
+ *     talk += Date().timeIntervalSince(recordingStart)
+ * }
+ * ```
+ */
+internal fun talkTotalMillis(
+    completed: List<VoiceRecording>,
+    recorder: VoiceRecorderUiState,
+    bridges: List<PendingTalkBridge>,
+    walkId: Long?,
+    nowMillis: Long,
+): Long {
+    val completedSum = completed.sumOf { it.durationMillis }
+    val liveStart = (recorder as? VoiceRecorderUiState.Recording)?.startedAtMillis
+    // Stopping a recording inserts the row and only then flips the
+    // recorder out of Recording, so a combine can observe the finished row
+    // while the state still says a talk is in flight. [completedSum]
+    // already carries it there — measuring elapsed time on top would count
+    // the same talk twice.
+    val liveAlreadyLanded = liveStart != null &&
+        completed.any { row -> row.startTimestamp == liveStart }
+    // coerceAtLeast: a wall-clock correction landing mid-recording must
+    // shrink the chip's growth rate, never push the total backwards.
+    val live = if (liveStart != null && !liveAlreadyLanded) {
+        (nowMillis - liveStart).coerceAtLeast(0L)
+    } else {
+        0L
+    }
+    val unlandedBridges = bridges.filter { pending ->
+        pending.walkId == walkId &&
+            completed.none { row -> row.startTimestamp == pending.startTimestamp }
+    }
+    // The bridge for the recording that's CURRENTLY live (if any) is
+    // published one `MutableStateFlow` write before the recorder state
+    // leaves Recording, so a combine can see both terms describing the
+    // SAME recording. `now - startedAt` already spans everything that
+    // bridge would add, so take it once via maxOf rather than summing.
+    // Every OTHER unlanded bridge — an earlier, already-stopped recording
+    // whose row hasn't landed yet — describes a disjoint span and
+    // contributes its own duration in full.
+    val liveBridgeDuration = unlandedBridges
+        .firstOrNull { it.startTimestamp == liveStart }
+        ?.durationMillis
+    val liveTerm = if (liveBridgeDuration != null) maxOf(live, liveBridgeDuration) else live
+    val otherBridgesSum = unlandedBridges
+        .filter { it.startTimestamp != liveStart }
+        .sumOf { it.durationMillis }
+    return completedSum + liveTerm + otherBridgesSum
+}
+
+/**
  * One-shot UI event surfaced by [WalkViewModel.placementEvents]. The
  * ActiveWalkScreen collector maps these to a haptic + banner per
  * iOS's server-confirm-then-haptic ordering.
@@ -1776,6 +2346,25 @@ sealed class PlacementEvent {
 }
 
 enum class PlacementKind { Whisper, Stone }
+
+/** An honor Start that started nothing, with the intention it carried, for the walk screen to put back. */
+data class HonorStartRefused(val refusal: HonorStartRefusal, val intention: String?)
+
+/**
+ * iOS `MapCameraSeed.Seed` (`MapCameraSeed.swift:14-17@7c200bf`): where the
+ * Active Walk map's first frame lands, and at which zoom. The zoom carries
+ * the seed's source.
+ */
+@androidx.compose.runtime.Immutable
+data class MapCameraSeed(val center: LocationPoint, val zoom: Double) {
+    companion object {
+        /** A current fix: the follow-puck zoom, so nothing rescales when follow engages. */
+        const val CURRENT_LOCATION_ZOOM = 16.0
+
+        /** The last walk's end: wider, since the walker has likely moved since. */
+        const val LAST_WALK_END_ZOOM = 14.0
+    }
+}
 
 /**
  * Convenience for placement code paths: a [WalkAccumulator] exists

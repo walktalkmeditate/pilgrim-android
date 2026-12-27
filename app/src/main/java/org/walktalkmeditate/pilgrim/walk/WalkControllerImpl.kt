@@ -13,21 +13,32 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.walktalkmeditate.pilgrim.core.flags.ReleaseFlags
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.entity.AltitudeSample
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
 import org.walktalkmeditate.pilgrim.data.entity.Waypoint
+import org.walktalkmeditate.pilgrim.data.honor.HonorFinishKind
+import org.walktalkmeditate.pilgrim.data.honor.HonorSessionEntity
+import org.walktalkmeditate.pilgrim.data.honor.WayArrival
 import org.walktalkmeditate.pilgrim.domain.Clock
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.WalkAccumulator
 import org.walktalkmeditate.pilgrim.domain.WalkAction
 import org.walktalkmeditate.pilgrim.domain.WalkEffect
+import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.domain.WalkReducer
 import org.walktalkmeditate.pilgrim.domain.WalkState
+import org.walktalkmeditate.pilgrim.domain.honor.HonorPersistence
 import org.walktalkmeditate.pilgrim.domain.replayWalkEventTotals
 import org.walktalkmeditate.pilgrim.domain.walkDistanceMeters
+import org.walktalkmeditate.pilgrim.domain.walkModeFromEvents
+import org.walktalkmeditate.pilgrim.walk.honor.HonorArrivalRecorder
+import org.walktalkmeditate.pilgrim.walk.honor.honorSourceKind
+import org.walktalkmeditate.pilgrim.walk.seek.SeekSessionWriter
+import org.walktalkmeditate.pilgrim.walk.seek.SeekStart
 
 /**
  * Full implementation of [WalkController]: owns the in-memory state
@@ -44,7 +55,8 @@ class WalkControllerImpl @Inject constructor(
     private val repository: WalkRepository,
     private val clock: Clock,
     private val stepCounter: org.walktalkmeditate.pilgrim.sensor.StepCounter,
-) : WalkController {
+    private val releaseFlags: ReleaseFlags,
+) : WalkController, HonorArrivalRecorder, SeekSessionWriter {
     private val _state = MutableStateFlow<WalkState>(WalkState.Idle)
     override val state: StateFlow<WalkState> = _state.asStateFlow()
 
@@ -78,33 +90,102 @@ class WalkControllerImpl @Inject constructor(
      * [WalkState.Finished] (subsequent walks after reviewing the summary);
      * throws otherwise.
      */
-    override suspend fun startWalk(intention: String?): Walk = dispatchMutex.withLock {
-        val current = _state.value
-        check(current is WalkState.Idle || current is WalkState.Finished) {
-            "startWalk requires Idle or Finished state but controller is currently $current"
+    override suspend fun startWalk(intention: String?, mode: WalkMode): Walk =
+        startWalk(WalkStartRequest(intention = intention, mode = mode))
+
+    /**
+     * An Honor start needs the release flag, a Way, and the uuid its Begin
+     * minted; short of any, the walk starts as a wander, as iOS writes no
+     * marker without a Way (`guard mode == .honor, way != nil`). A Way that
+     * doesn't validate or load, or a uuid already in Room (a redelivered
+     * start), refuses the start before any row is written.
+     *
+     * A seek start with the release flag on carries Begin's hand-off, and
+     * its session row lands with the SEEK_MODE marker (plan U25); without
+     * one, the seek walk starts as it always has.
+     */
+    override suspend fun startWalk(request: WalkStartRequest): Walk =
+        dispatchMutex.withLock {
+            val current = _state.value
+            check(current is WalkState.Idle || current is WalkState.Finished) {
+                "startWalk requires Idle or Finished state but controller is currently $current"
+            }
+            val honor = request.honor?.takeIf { releaseFlags.honor && request.mode == WalkMode.Honor }
+            val seek = request.seek?.takeIf { releaseFlags.honor && request.mode == WalkMode.Seek }
+            val mode = if (request.mode == WalkMode.Honor && honor == null) WalkMode.Wander else request.mode
+            val walkUuid = request.walkUuid
+            if (honor != null) {
+                checkNotNull(walkUuid) { "an Honor start carries the walk uuid its Begin minted" }
+                check(repository.canStartHonorWalk(walkUuid, honor.wayId)) {
+                    "Honor start refused: its Way does not validate or load"
+                }
+            }
+            if (walkUuid != null) {
+                check(repository.walkByUuid(walkUuid) == null) { "a walk with this uuid already exists" }
+            }
+            val startedAt = clock.now()
+            // Same trim/truncate/blank-check as `setIntention` so a future
+            // caller (test, restore, deep-link) passing `"   "` or a 200-char
+            // string can't land malformed text in Room.
+            val sanitized = request.intention?.trim()
+                ?.take(WalkController.MAX_INTENTION_CHARS)
+                ?.takeIf { it.isNotBlank() }
+            val walk = repository.startWalk(startTimestamp = startedAt, intention = sanitized, uuid = walkUuid)
+            stepCounter.start()
+            // A seek Start's effect is the SEEK_MODE marker event (U4/U8),
+            // an honor Start's the HONOR_MODE marker; wander's is None.
+            // Applied inside the same mutex hold as the row insert so the
+            // marker can never race a concurrent finish.
+            val (reduced, effect) = WalkReducer.reduce(
+                current,
+                WalkAction.Start(walkId = walk.id, at = startedAt, mode = mode),
+            )
+            var next = reduced
+            // Best effort, like PersistLocation: the walk must start even
+            // if the marker row fails. Callers (WalkTrackingService) catch
+            // only IllegalStateException around startWalk, so an escaping
+            // SQLiteException would crash the recording process. Without
+            // the marker a restored walk re-derives as wander — an
+            // acceptable degrade for a walk that still records.
+            try {
+                if (honor != null && effect is WalkEffect.PersistEvent) {
+                    repository.recordHonorStart(
+                        marker = WalkEvent(walkId = walk.id, timestamp = effect.timestamp, eventType = effect.eventType),
+                        session = honorSessionRow(walk.id, honor),
+                    )
+                } else if (seek != null && effect is WalkEffect.PersistEvent) {
+                    repository.recordSeekStart(
+                        marker = WalkEvent(walkId = walk.id, timestamp = effect.timestamp, eventType = effect.eventType),
+                        session = seek.sessionRow(walk.id),
+                    )
+                } else {
+                    applyEffect(effect)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                Log.w(
+                    TAG,
+                    "startWalk effect ${effect::class.simpleName} dropped for walk ${walk.id} " +
+                        "(mode=$mode): ${t.message}",
+                )
+                // With neither marker nor session row nothing Honor or Seek
+                // can run, so the walk is the wander a restore would derive.
+                if ((honor != null || seek != null) && reduced is WalkState.Active) {
+                    next = WalkState.Active(reduced.walk.copy(mode = WalkMode.Wander))
+                }
+            }
+            _state.value = next
+            // Log presence, not content — intentions can carry privacy-sensitive
+            // text ("mourning Y", "anxiety about Z") that we don't want landing
+            // in logcat where other debug tooling might capture it.
+            Log.i(
+                TAG,
+                "startWalk id=${walk.id} mode=$mode intentionSet=${sanitized != null} at=$startedAt",
+            )
+            _bellTriggers.tryEmit(BellTrigger.WalkStart)
+            walk
         }
-        val startedAt = clock.now()
-        // Same trim/truncate/blank-check as `setIntention` so a future
-        // caller (test, restore, deep-link) passing `"   "` or a 200-char
-        // string can't land malformed text in Room.
-        val sanitized = intention?.trim()
-            ?.take(WalkController.MAX_INTENTION_CHARS)
-            ?.takeIf { it.isNotBlank() }
-        val walk = repository.startWalk(startTimestamp = startedAt, intention = sanitized)
-        stepCounter.start()
-        val (next, effect) = WalkReducer.reduce(
-            current,
-            WalkAction.Start(walkId = walk.id, at = startedAt),
-        )
-        applyEffect(effect)
-        _state.value = next
-        // Log presence, not content — intentions can carry privacy-sensitive
-        // text ("mourning Y", "anxiety about Z") that we don't want landing
-        // in logcat where other debug tooling might capture it.
-        Log.i(TAG, "startWalk id=${walk.id} intentionSet=${sanitized != null} at=$startedAt")
-        _bellTriggers.tryEmit(BellTrigger.WalkStart)
-        walk
-    }
 
     override suspend fun pauseWalk() {
         Log.i(TAG, "pauseWalk invoked from state=${_state.value::class.simpleName}")
@@ -240,6 +321,117 @@ class WalkControllerImpl @Inject constructor(
         }
     }
 
+    /**
+     * Under the dispatch mutex, so arrival can't interleave with a finish:
+     * a walk this controller no longer holds in progress refuses it.
+     * iOS places the waypoint at the current fix, else the route's last
+     * point, else skips it while the event still lands
+     * (`ActiveWalkViewModel.swift:440-464@7c200bf`).
+     */
+    override suspend fun recordHonorArrival(
+        walkId: Long,
+        arrival: WayArrival,
+        walkedMeters: Double,
+        waypointLabel: String,
+        at: LocationPoint?,
+    ): Boolean = dispatchMutex.withLock {
+        val accumulator = activeAccumulatorOrNull(_state.value)
+            ?.takeIf { it.walkId == walkId } ?: return@withLock false
+        try {
+            val place = (at ?: accumulator.lastLocation)?.let { it.latitude to it.longitude }
+                ?: repository.lastLocationSampleFor(walkId)?.let { it.latitude to it.longitude }
+            val now = clock.now()
+            val waypoint = place?.let { (latitude, longitude) ->
+                Waypoint(
+                    walkId = walkId,
+                    timestamp = now,
+                    latitude = latitude,
+                    longitude = longitude,
+                    label = waypointLabel,
+                    icon = HonorPersistence.ARRIVAL_WAYPOINT_ICON,
+                )
+            }
+            val won = repository.recordHonorArrival(
+                walkId = walkId,
+                theirSeconds = arrival.theirSeconds,
+                yourSeconds = arrival.yourSeconds,
+                walkedMeters = walkedMeters,
+                eventAt = now,
+                waypoint = waypoint,
+            )
+            Log.i(TAG, "recordHonorArrival walk=$walkId won=$won")
+            won
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (t: Throwable) {
+            Log.w(TAG, "recordHonorArrival failed for walk $walkId", t)
+            false
+        }
+    }
+
+    /**
+     * Under the dispatch mutex, as Honor's arrival is: a walk this
+     * controller no longer holds in progress refuses it. The waypoint goes
+     * at the current fix, else the walk's last, else is skipped while the
+     * event still lands, as the UI process's orchestrator places it.
+     */
+    override suspend fun recordSeekArrival(
+        walkId: Long,
+        clearingIndex: Int,
+        at: LocationPoint?,
+        label: (ordinal: Int) -> String,
+    ): Boolean = dispatchMutex.withLock {
+        val accumulator = activeAccumulatorOrNull(_state.value)
+            ?.takeIf { it.walkId == walkId } ?: return@withLock false
+        try {
+            val place = (at ?: accumulator.lastLocation)?.let { it.latitude to it.longitude }
+            val won = repository.recordSeekArrival(
+                walkId = walkId,
+                activeIndex = clearingIndex,
+                eventAt = clock.now(),
+                place = place,
+                label = label,
+            )
+            Log.i(TAG, "recordSeekArrival walk=$walkId clearing=$clearingIndex won=$won")
+            won
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (t: Throwable) {
+            Log.w(TAG, "recordSeekArrival failed for walk $walkId", t)
+            false
+        }
+    }
+
+    /** Under the dispatch mutex, so the row can't land on a walk a concurrent finish just closed. */
+    override suspend fun attachSeekSession(start: SeekStart): Long? = dispatchMutex.withLock {
+        if (!releaseFlags.honor) return@withLock null
+        val walk = activeAccumulatorOrNull(_state.value)
+            ?.takeIf { it.mode == WalkMode.Seek } ?: return@withLock null
+        try {
+            walk.walkId.takeIf { repository.attachSeekSession(start.sessionRow(it)) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (t: Throwable) {
+            Log.w(TAG, "attachSeekSession failed for walk ${walk.walkId}", t)
+            null
+        }
+    }
+
+    private fun activeAccumulatorOrNull(state: WalkState): WalkAccumulator? = when (state) {
+        is WalkState.Active -> state.walk
+        is WalkState.Paused -> state.walk
+        is WalkState.Meditating -> state.walk
+        else -> null
+    }
+
+    private fun honorSessionRow(walkId: Long, honor: HonorStart) = HonorSessionEntity(
+        walkId = walkId,
+        wayId = honor.wayId,
+        sourceKind = checkNotNull(honorSourceKind(honor.wayId)) { "a validated Way id names its source" },
+        voicesEnabled = honor.settings.voicesEnabled,
+        softTapEnabled = honor.settings.softTapEnabled,
+    )
+
     override suspend fun recoverStaleWalks(): Long? = dispatchMutex.withLock {
         val all = repository.allWalks()
         val unfinished = all.filter { it.endTimestamp == null }
@@ -257,7 +449,12 @@ class WalkControllerImpl @Inject constructor(
         for (walk in unfinished) {
             val lastSample = repository.lastLocationSampleFor(walk.id)
             val endTs = lastSample?.timestamp ?: (walk.startTimestamp + 1L)
-            val finalized = repository.finishWalkAtomic(walkId = walk.id, endTimestamp = endTs)
+            val finalized = repository.finishWalkAtomic(
+                walkId = walk.id,
+                endTimestamp = endTs,
+                finishKind = HonorFinishKind.RECOVERED,
+            )
+            if (finalized) repository.runHonorFinalize(walk.id)
             if (finalized) {
                 Log.i(
                     TAG,
@@ -367,6 +564,11 @@ class WalkControllerImpl @Inject constructor(
             distanceMeters = distance,
             totalPausedMillis = totals.totalPausedMillis,
             totalMeditatedMillis = totals.totalMeditatedMillis,
+            // Walks stay ordinary Room rows; the mode is re-derived from
+            // the SEEK_MODE or HONOR_MODE marker persisted at start. A
+            // restored seek walk must keep speaking seek (greeting, U9
+            // orchestrator gates, U10 glance) across a process kill.
+            mode = walkModeFromEvents(events, honorEnabled = releaseFlags.honor),
         )
         val pendingPause = totals.pendingPauseAt
         val pendingMeditation = totals.pendingMeditationAt
@@ -381,14 +583,15 @@ class WalkControllerImpl @Inject constructor(
         // Without this, a tracker o-kill + REDELIVER_INTENT revival
         // leaves the controller in Active state but the sensor
         // unregistered — every step the user walks after revival is
-        // silently dropped, walk.steps stays at the last flushed
-        // value (or null if nothing flushed pre-revival). Only fire
-        // start() on Active restoration; for Paused/Meditating the
-        // sensor should stay off (iOS parity StepCounter.swift:75-83),
-        // and the next resume/end-meditation transition's
-        // syncStepCounter() will resume the counter at that point.
+        // silently dropped. The counter goes on from the saved count,
+        // or the next flush would replace it with the steps since the
+        // revival. For Paused/Meditating the sensor stays off (iOS
+        // parity StepCounter.swift:75-83) until the next resume /
+        // end-meditation transition's syncStepCounter().
         if (restored is WalkState.Active) {
-            stepCounter.start()
+            stepCounter.start(countedBefore = walk.steps)
+        } else {
+            stepCounter.startPaused(countedBefore = walk.steps)
         }
         Log.i(
             TAG,
@@ -497,14 +700,19 @@ class WalkControllerImpl @Inject constructor(
                 val finalized = repository.finishWalkAtomic(
                     walkId = effect.walkId,
                     endTimestamp = effect.endTimestamp,
+                    finishKind = HonorFinishKind.CLEAN,
                 )
                 check(finalized) {
                     "Finalize requested for walk ${effect.walkId}, but no row exists in " +
                         "the database. The in-memory state and persisted walk have diverged."
                 }
                 // iOS parity Walk.steps: capture step-counter diff at finish.
-                val steps = stepCounter.stop()
-                repository.updateSteps(walkId = effect.walkId, steps = steps)
+                // Null says the sensor never answered, not that the count
+                // saved during the walk is wrong.
+                stepCounter.stop()?.let { repository.updateSteps(walkId = effect.walkId, steps = it) }
+                // Before the state flips, so the service's SelfStop can't
+                // cancel it; a step that fails is retried at the next launch.
+                repository.runHonorFinalize(effect.walkId)
             }
 
             is WalkEffect.PurgeWalk -> {

@@ -20,6 +20,8 @@ import org.walktalkmeditate.pilgrim.data.dao.WalkDao
 import org.walktalkmeditate.pilgrim.data.dao.WalkEventDao
 import org.walktalkmeditate.pilgrim.data.dao.WalkPhotoDao
 import org.walktalkmeditate.pilgrim.data.dao.WaypointDao
+import org.walktalkmeditate.pilgrim.data.honor.HonorDao
+import org.walktalkmeditate.pilgrim.data.seek.SeekDao
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -33,14 +35,7 @@ object DatabaseModule {
         PilgrimDatabase::class.java,
         PilgrimDatabase.DATABASE_NAME,
     )
-        .addMigrations(
-            PilgrimDatabase.MIGRATION_2_3,
-            PilgrimDatabase.MIGRATION_3_4,
-            PilgrimDatabase.MIGRATION_4_5,
-            PilgrimDatabase.MIGRATION_5_6,
-            PilgrimDatabase.MIGRATION_6_7,
-            PilgrimDatabase.MIGRATION_7_8,
-        )
+        .addMigrations(*PilgrimDatabase.MIGRATIONS)
         // WalkTrackingService runs in the `:tracker` process (manifest
         // android:process). Both processes open this same SQLite file;
         // without multi-instance invalidation the UI process's Room
@@ -76,4 +71,10 @@ object DatabaseModule {
 
     @Provides
     fun provideWalkPhotoDao(db: PilgrimDatabase): WalkPhotoDao = db.walkPhotoDao()
+
+    @Provides
+    fun provideHonorDao(db: PilgrimDatabase): HonorDao = db.honorDao()
+
+    @Provides
+    fun provideSeekDao(db: PilgrimDatabase): SeekDao = db.seekDao()
 }

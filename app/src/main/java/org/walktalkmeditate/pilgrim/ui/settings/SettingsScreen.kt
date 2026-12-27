@@ -50,11 +50,15 @@ import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.ui.settings.about.PilgrimLogo
 import org.walktalkmeditate.pilgrim.ui.settings.connect.ConnectCard
 import org.walktalkmeditate.pilgrim.ui.settings.data.DataCard
+import org.walktalkmeditate.pilgrim.ui.settings.data.MapsRowViewModel
+import org.walktalkmeditate.pilgrim.ui.settings.data.WaysRowViewModel
 import org.walktalkmeditate.pilgrim.ui.settings.permissions.PermissionsCard
 import org.walktalkmeditate.pilgrim.ui.settings.practice.PracticeCard
 import org.walktalkmeditate.pilgrim.ui.settings.voice.VoiceCard
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
+import org.walktalkmeditate.pilgrim.ui.walk.ModelDownloadSheet
+import org.walktalkmeditate.pilgrim.ui.walk.ModelDownloadViewModel
 import org.walktalkmeditate.pilgrim.ui.walk.reliquary.isPhotosPermissionGranted
 import org.walktalkmeditate.pilgrim.ui.walk.reliquary.photoPermissionsToRequest
 
@@ -75,8 +79,20 @@ import org.walktalkmeditate.pilgrim.ui.walk.reliquary.photoPermissionsToRequest
 fun SettingsScreen(
     onAction: (SettingsAction) -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
+    modelDownloadViewModel: ModelDownloadViewModel = hiltViewModel(),
+    waysRowViewModel: WaysRowViewModel = hiltViewModel(),
+    mapsRowViewModel: MapsRowViewModel = hiltViewModel(),
 ) {
+    val showsWays by waysRowViewModel.shown.collectAsStateWithLifecycle()
+    val waysTotals by waysRowViewModel.totals.collectAsStateWithLifecycle()
+    val mapsDetail by mapsRowViewModel.detail.collectAsStateWithLifecycle()
+    // iOS counts on each appearance of the card; returning from the list re-enters here.
+    LaunchedEffect(Unit) {
+        waysRowViewModel.refresh()
+        mapsRowViewModel.refresh()
+    }
     val stats by viewModel.stats.collectAsStateWithLifecycle()
+    val routeCatalog by viewModel.routeCatalog.collectAsStateWithLifecycle()
     val optIn by viewModel.optIn.collectAsStateWithLifecycle()
     val appearanceMode by viewModel.appearanceMode.collectAsStateWithLifecycle()
     val soundsEnabled by viewModel.soundsEnabled.collectAsStateWithLifecycle()
@@ -87,6 +103,12 @@ fun SettingsScreen(
     val walkReliquary by viewModel.walkReliquaryEnabled.collectAsStateWithLifecycle()
     val autoPlayWhisper by viewModel.autoPlayWhisperOnProximity.collectAsStateWithLifecycle()
     val voiceCardState by viewModel.voiceCardState.collectAsStateWithLifecycle()
+    // U11: model delivery state for the VoiceCard row + download sheet
+    // (parity spec docs/parity/2026-07-26-port-download-ux-u11.md,
+    // section 1). Rides the shared ModelDownloadViewModel rather than
+    // SettingsViewModel so the row and the sheet read one source.
+    val whisperModelState by modelDownloadViewModel.modelState.collectAsStateWithLifecycle()
+    var showModelDownloadSheet by rememberSaveable { mutableStateOf(false) }
     val practiceSummary by viewModel.practiceSummary.collectAsStateWithLifecycle()
     val milestone by viewModel.milestone.collectAsStateWithLifecycle()
     // iOS parity: enabling the reliquary requests photo access. The
@@ -98,7 +120,11 @@ fun SettingsScreen(
         ActivityResultContracts.RequestMultiplePermissions()
     }
     val photoPermLauncher = rememberLauncherForActivityResult(photoPermContract) {
-        showPhotosDeniedNote = !isPhotosPermissionGranted(context)
+        val granted = isPhotosPermissionGranted(context)
+        viewModel.onPhotoPermissionResult(granted)
+        // The revert goes through the ViewModel, not onSetWalkReliquary,
+        // so the note survives it, as iOS intends.
+        showPhotosDeniedNote = !granted
     }
     // rememberLazyListState wraps a rememberSaveable internally — without
     // it, rotating the device would yank the user back to the top of
@@ -141,6 +167,7 @@ fun SettingsScreen(
                     firstWalkInstant = practiceSummary.firstWalkInstant,
                     distanceUnits = distanceUnits,
                     collectiveStats = stats,
+                    routeCatalog = routeCatalog,
                     milestone = milestone,
                     onMilestoneShown = viewModel::onMilestoneShown,
                     onMilestoneDismiss = viewModel::dismissMilestone,
@@ -162,8 +189,11 @@ fun SettingsScreen(
                     onSetAutoPlayWhisper = viewModel::setAutoPlayWhisperOnProximity,
                     walkReliquary = walkReliquary,
                     onSetWalkReliquary = { enabled ->
-                        // Persist the preference regardless (iOS keeps
-                        // the toggle on and shows the denied note).
+                        // Persist ON now; the permission callback reverts
+                        // it on denial and shows the note. iOS writes
+                        // only after a grant, but likewise snaps the
+                        // switch back off on denial and keeps the note
+                        // (`PracticeCard.swift:95-98@7c200bf`).
                         viewModel.setWalkReliquaryEnabled(enabled)
                         when {
                             !enabled -> showPhotosDeniedNote = false
@@ -192,17 +222,26 @@ fun SettingsScreen(
             item {
                 VoiceCard(
                     state = voiceCardState,
+                    modelState = whisperModelState,
                     onSetVoiceGuideEnabled = viewModel::setVoiceGuideEnabled,
                     onSetAutoTranscribe = viewModel::setAutoTranscribe,
+                    onSetThreadsEnabled = viewModel::setThreadsEnabled,
                     onOpenVoiceGuides = { onAction(SettingsAction.OpenVoiceGuides) },
                     onOpenRecordings = { onAction(SettingsAction.OpenRecordings) },
+                    onOpenModelDownload = { showModelDownloadSheet = true },
                 )
             }
             item {
                 PermissionsCard(onAction = onAction)
             }
             item {
-                DataCard(onAction = onAction)
+                DataCard(
+                    onAction = onAction,
+                    showsWays = showsWays,
+                    waysTotals = waysTotals,
+                    showsMaps = showsWays,
+                    mapsDetail = mapsDetail,
+                )
             }
             item {
                 ConnectCard(onAction = onAction)
@@ -272,6 +311,13 @@ fun SettingsScreen(
                 textAlign = TextAlign.Center,
             )
         }
+    }
+
+    if (showModelDownloadSheet) {
+        ModelDownloadSheet(
+            onDismiss = { showModelDownloadSheet = false },
+            viewModel = modelDownloadViewModel,
+        )
     }
 }
 

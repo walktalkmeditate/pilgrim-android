@@ -5,45 +5,29 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Manual-QA batch 1, BUG 2: tapping Leave from the pre-walk surface
- * did nothing.
- *
- * The Leave-confirm action ([performLeaveWalk]) mirrors iOS
- * `MainCoordinatorView.cancelWalk()`: it MUST always purge walk state
- * AND navigate away, regardless of whether a walk was ever in
- * progress. The previous code relied on the `hasSeenInProgress`-gated
- * Idle observer for the navigation, which never fired on the pre-walk
- * (Finished / Idle) path.
+ * The Leave-confirm action ([performLeaveWalk]), before a walk and during one.
  */
 class ActiveWalkLeaveTest {
 
+    private val calls = mutableListOf<String>()
+
+    private fun leave(walkInProgress: Boolean) = performLeaveWalk(
+        walkInProgress = walkInProgress,
+        discardWalk = { calls += "discard" },
+        leaveScreen = { calls += "leave" },
+    )
+
+    // A discard sent with no walk to discard stayed queued for redelivery, and deleted the next walk after a kill.
     @Test
-    fun `Leave from pre-walk (Finished) purges state and navigates`() {
-        val calls = mutableListOf<String>()
-        performLeaveWalk(
-            discardWalk = { calls += "discard" },
-            onDiscarded = { calls += "discarded" },
-        )
-        assertEquals(listOf("discard", "discarded"), calls)
+    fun `leaving before a walk starts goes back without discarding anything`() {
+        leave(walkInProgress = false)
+        assertEquals(listOf("leave"), calls)
     }
 
+    // Going back while the walk was still live made the Path screen send the walker into a new pre-walk screen.
     @Test
-    fun `Leave from Active still purges and navigates (in-walk path unchanged)`() {
-        val calls = mutableListOf<String>()
-        performLeaveWalk(
-            discardWalk = { calls += "discard" },
-            onDiscarded = { calls += "discarded" },
-        )
-        assertEquals(listOf("discard", "discarded"), calls)
-    }
-
-    @Test
-    fun `discard runs before navigation so the FGS stops before the screen pops`() {
-        val order = mutableListOf<Int>()
-        performLeaveWalk(
-            discardWalk = { order += 1 },
-            onDiscarded = { order += 2 },
-        )
-        assertEquals(listOf(1, 2), order)
+    fun `leaving a walk discards it and waits for it to end before going back`() {
+        leave(walkInProgress = true)
+        assertEquals(listOf("discard"), calls)
     }
 }

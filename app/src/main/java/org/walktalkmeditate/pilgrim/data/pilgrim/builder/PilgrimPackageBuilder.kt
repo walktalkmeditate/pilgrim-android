@@ -8,6 +8,7 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.time.Instant
 import java.util.UUID
 import java.util.zip.ZipEntry
@@ -22,6 +23,7 @@ import org.walktalkmeditate.pilgrim.BuildConfig
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.dao.WalkPhotoDao
 import org.walktalkmeditate.pilgrim.data.export.BackupTimeCode
+import org.walktalkmeditate.pilgrim.data.pilgrim.ArchivedWalkRegistry
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimManifest
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimSchema
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimWalk
@@ -35,7 +37,8 @@ import org.walktalkmeditate.pilgrim.di.PilgrimJson
  *
  * 1. Load all finished walks + per-walk related entities via
  *    [WalkRepository] reads (Dispatchers.IO).
- * 2. Convert each via [PilgrimPackageConverter.convert].
+ * 2. Convert each via [PilgrimPackageConverter.convert]. An archived walk
+ *    goes into the manifest's `archived` list and gets no file of its own.
  * 3. If `includePhotos`, run [AndroidPilgrimPhotoEmbedder]; rewrite
  *    `embeddedPhotoFilename` on each walk's photos and drop entries
  *    that were skipped.
@@ -52,6 +55,7 @@ class PilgrimPackageBuilder @Inject constructor(
     private val practicePreferences: PracticePreferencesRepository,
     private val unitsPreferences: UnitsPreferencesRepository,
     private val photoEmbedder: AndroidPilgrimPhotoEmbedder,
+    private val archivedRegistry: ArchivedWalkRegistry,
     @PilgrimJson private val json: Json,
     @ApplicationContext private val context: Context,
 ) {
@@ -69,9 +73,18 @@ class PilgrimPackageBuilder @Inject constructor(
             val finishedWalks = walkRepository.allWalks().filter { it.endTimestamp != null }
             if (finishedWalks.isEmpty()) throw PilgrimPackageError.NoWalksFound
 
+            // Read from storage, not from the snapshot, which is empty just
+            // after launch: a walk missed here would be written as a plain one.
+            val archivedAt = try {
+                archivedRegistry.current()
+            } catch (e: IOException) {
+                throw PilgrimPackageError.FileSystemError(e)
+            }
+            val (archivedWalks, wholeWalks) = finishedWalks.partition { it.uuid in archivedAt }
+
             var skippedFromConverter = 0
 
-            val pilgrimWalks: MutableList<PilgrimWalk> = finishedWalks.map { walk ->
+            val pilgrimWalks: MutableList<PilgrimWalk> = wholeWalks.map { walk ->
                 val bundle = WalkExportBundle(
                     walk = walk,
                     routeSamples = walkRepository.locationSamplesFor(walk.id),
@@ -107,6 +120,7 @@ class PilgrimPackageBuilder @Inject constructor(
                     zodiacSystem = practicePreferences.zodiacSystem.value.storageValue(),
                     beginWithIntention = practicePreferences.beginWithIntention.value,
                     exportInstant = Instant.now(),
+                    archived = archivedWalks.map { PilgrimPackageConverter.archivedEntry(it, archivedAt.getValue(it.uuid)) },
                 )
 
                 writePayload(tempDir, pilgrimWalks, manifest)

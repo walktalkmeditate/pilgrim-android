@@ -12,18 +12,21 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 
 /**
- * ML Kit-backed [ImageLabelerClient] tuned for the prompt pipeline.
+ * The app's only image labeler, on ML Kit's bundled 447-class model.
  *
- * Distinct instance from
- * [org.walktalkmeditate.pilgrim.data.photo.MlKitPhotoLabeler]: that
- * client uses 0.6 confidence for the goshuin-grid top-label use case
- * (one strong label per photo), whereas the prompt context wants the
- * top 8 weak-or-strong tags above 0.3 to feed scene context to the
- * LLM. Two different interpreter instances is fine — TFLite startup
- * cost is per-instance but the long-lived Singletons keep both warm.
+ * There must never be a second one. `getClient` starts loading the model at
+ * once, on a thread of its own, and when two load at the same moment ML Kit
+ * aborts the process ("AnalyticsReceiver was already registered for
+ * namespace"). The goshuin seals used to have their own, and opening a walk
+ * with new photos could start both.
+ *
+ * The prompt context wants the top 8 weak-or-strong tags above 0.3 to feed
+ * scene context to the LLM. The seals want one strong label per photo, so
+ * [org.walktalkmeditate.pilgrim.data.photo.MlKitPhotoLabeler] asks here and
+ * drops the weak ones.
  *
  * Concurrent `process` calls aren't safe per ML Kit docs, so the
- * [Mutex] serializes them within this instance.
+ * [Mutex] serializes them.
  */
 @Singleton
 class MlKitImageLabelerClient @Inject constructor() : ImageLabelerClient {

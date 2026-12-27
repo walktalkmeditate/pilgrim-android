@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -122,8 +123,13 @@ class WalkSummaryViewModelReliquaryStateTest {
 
     @After
     fun tearDown() {
-        for (vm in createdViewModels) {
-            vm.viewModelScope.coroutineContext[Job]?.cancel()
+        // Join, not just cancel: buildState hops to Dispatchers.Default,
+        // so a cancelled VM can still reach Room after db.close() and
+        // land in a later test as an uncaught exception.
+        kotlinx.coroutines.runBlocking {
+            for (vm in createdViewModels) {
+                vm.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+            }
         }
         createdViewModels.clear()
         persistenceScope.coroutineContext[Job]?.cancel()
@@ -183,11 +189,32 @@ class WalkSummaryViewModelReliquaryStateTest {
             photoLibraryScanner = org.walktalkmeditate.pilgrim.data.photo.PhotoLibraryScanner(
                 context = context,
             ),
-            transcriptionScheduler = object : org.walktalkmeditate.pilgrim.audio.TranscriptionScheduler { override fun scheduleForWalk(walkId: Long) {} },
+            transcriptionScheduler = object : org.walktalkmeditate.pilgrim.audio.TranscriptionScheduler { override fun scheduleForWalk(walkId: Long) {}; override fun rescheduleForWalk(walkId: Long) {} },
+            recordingFiles = org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem(context),
             waveformCache = org.walktalkmeditate.pilgrim.audio.WaveformCache(
                 fileSystem = org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem(context),
             ),
+            whisperModelStore = org.walktalkmeditate.pilgrim.audio.model.WhisperModelStore(
+                context = context,
+                workSource = object : org.walktalkmeditate.pilgrim.audio.model.ModelDownloadWorkSource {
+                    override fun observe(): kotlinx.coroutines.flow.Flow<org.walktalkmeditate.pilgrim.audio.model.ModelDownloadWork?> =
+                        kotlinx.coroutines.flow.flowOf(null)
+                },
+                unmeteredProbe = { true },
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            ),
+            routeCatalogService = org.walktalkmeditate.pilgrim.data.collective.routes.bootstrapRouteCatalogService(
+                context,
+                CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            ),
+            contributionLedger =
+                org.walktalkmeditate.pilgrim.data.collective.routes.inMemoryContributionLedger(),
             persistenceScope = persistenceScope,
+            autoTranscriptionSkipState = org.walktalkmeditate.pilgrim.core.threads.FakeAutoTranscriptionSkipState(),
+            threadsAnalyzer = org.walktalkmeditate.pilgrim.core.threads.realTranscriptContextAnalyzerForTests(context),
+            releaseFlags = org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags(honor = false),
+            honorWalkRecords = org.walktalkmeditate.pilgrim.honor.honorWalkRecordsForTests(db, context),
+            honorMediaFiles = org.walktalkmeditate.pilgrim.honor.honorMediaFilesForTests(context),
             savedStateHandle = SavedStateHandle(mapOf(WalkSummaryViewModel.ARG_WALK_ID to walkId)),
         )
         createdViewModels += vm
@@ -241,6 +268,27 @@ class WalkSummaryViewModelReliquaryStateTest {
             practicePreferences = FakePracticePreferencesRepository(),
             unitsPreferences = FakeUnitsPreferencesRepository(),
             appContext = ctx,
+            threadsDossierBuilder = org.walktalkmeditate.pilgrim.core.threads.realThreadsDossierBuilderForTests(
+                ctx,
+                db,
+                org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository(initialThreadsAfterWalks = false),
+            ),
+            mlKitLanguageIdClient = org.walktalkmeditate.pilgrim.core.prompt.MlKitLanguageIdClient(
+                object : org.walktalkmeditate.pilgrim.core.prompt.LanguageIdentifierGateway {
+                    override suspend fun identifyPossibleLanguages(text: String) =
+                        emptyList<org.walktalkmeditate.pilgrim.core.prompt.LanguageGuess>()
+                },
+            ),
+            threadsAnalysisEnvironment = org.walktalkmeditate.pilgrim.core.threads.ThreadsAnalysisEnvironment(
+                ctx,
+                org.walktalkmeditate.pilgrim.core.threads.WordNetLexicon(
+                    ctx,
+                    kotlinx.serialization.json.Json { ignoreUnknownKeys = true },
+                ),
+            ),
+            releaseFlags = org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags(honor = false),
+            honorWalkRecords = org.walktalkmeditate.pilgrim.honor.honorWalkRecordsForTests(db, ctx),
+            installedRoute = { null },
         ) {
             override suspend fun buildContext(walkId: Long, zone: java.time.ZoneId) = null
             override suspend fun generateAll(walkId: Long, zone: java.time.ZoneId) =

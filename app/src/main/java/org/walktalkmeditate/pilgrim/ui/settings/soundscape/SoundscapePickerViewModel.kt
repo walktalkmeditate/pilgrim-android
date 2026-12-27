@@ -7,6 +7,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import org.walktalkmeditate.pilgrim.data.sounds.SittingMuteRepository
 import org.walktalkmeditate.pilgrim.data.soundscape.SoundscapeCatalogRepository
 import org.walktalkmeditate.pilgrim.data.soundscape.SoundscapeState
 import org.walktalkmeditate.pilgrim.walk.WalkActionPublisher
@@ -32,6 +33,7 @@ import org.walktalkmeditate.pilgrim.walk.WalkActionPublisher
 class SoundscapePickerViewModel @Inject constructor(
     private val catalog: SoundscapeCatalogRepository,
     private val actionPublisher: WalkActionPublisher,
+    private val sittingMute: SittingMuteRepository,
 ) : ViewModel() {
 
     init {
@@ -71,6 +73,7 @@ class SoundscapePickerViewModel @Inject constructor(
                 // (DataStore-mirrored `selectedAssetId` still holds the
                 // old id cross-process). Only the orchestrator's
                 // `Selection.cleared` flag masks the predicate.
+                viewModelScope.launch { sittingMute.unmute() }
                 if (state.isSelected) {
                     actionPublisher.clearSoundscapeSelection()
                     viewModelScope.launch { catalog.deselect() }

@@ -12,22 +12,27 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.time.Instant
 import java.time.ZoneId
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -38,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import androidx.core.net.toUri
 import org.walktalkmeditate.pilgrim.audio.OrphanRecordingSweeper
+import org.walktalkmeditate.pilgrim.audio.model.modelUsableIn
 import org.walktalkmeditate.pilgrim.audio.PlaybackState
 import org.walktalkmeditate.pilgrim.audio.VoicePlaybackController
 import org.walktalkmeditate.pilgrim.data.photo.PhotoLibraryScanner.DiscoveredPhoto
@@ -45,6 +51,7 @@ import org.walktalkmeditate.pilgrim.ui.walk.reliquary.PhotoCandidate
 import org.walktalkmeditate.pilgrim.core.celestial.CelestialSnapshot
 import org.walktalkmeditate.pilgrim.core.celestial.CelestialSnapshotCalc
 import org.walktalkmeditate.pilgrim.core.celestial.LightReading
+import org.walktalkmeditate.pilgrim.core.flags.ReleaseFlags
 import org.walktalkmeditate.pilgrim.core.prompt.ActivityContext
 import org.walktalkmeditate.pilgrim.core.prompt.CustomPromptStyle
 import org.walktalkmeditate.pilgrim.core.prompt.GeneratedPrompt
@@ -52,6 +59,8 @@ import org.walktalkmeditate.pilgrim.core.prompt.PromptsCoordinator
 import org.walktalkmeditate.pilgrim.data.PhotoPinRef
 import org.walktalkmeditate.pilgrim.data.UnpinPhotoResult
 import org.walktalkmeditate.pilgrim.data.WalkRepository
+import org.walktalkmeditate.pilgrim.data.collective.ContributionLedger
+import org.walktalkmeditate.pilgrim.data.collective.routes.CollectiveRouteCatalogService
 import org.walktalkmeditate.pilgrim.data.practice.PracticePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.data.units.UnitsPreferencesRepository
@@ -66,16 +75,20 @@ import org.walktalkmeditate.pilgrim.data.photo.PhotoAnalysisScheduler
 import org.walktalkmeditate.pilgrim.di.PersistenceScope
 import org.walktalkmeditate.pilgrim.data.walk.RouteSegment
 import org.walktalkmeditate.pilgrim.data.walk.WalkMapAnnotation
+import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsMath
 import org.walktalkmeditate.pilgrim.data.walk.computeAscend
 import org.walktalkmeditate.pilgrim.data.walk.computeRouteSegments
 import org.walktalkmeditate.pilgrim.data.walk.computeWalkMapAnnotations
+import org.walktalkmeditate.pilgrim.data.walk.deriveActivityIntervals
 import org.walktalkmeditate.pilgrim.domain.ActivityType
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
-import org.walktalkmeditate.pilgrim.domain.replayWalkEventTotals
 import org.walktalkmeditate.pilgrim.domain.walkDistanceMeters
+import org.walktalkmeditate.pilgrim.honor.HonorWalkRecord
+import org.walktalkmeditate.pilgrim.honor.HonorWalkRecords
+import org.walktalkmeditate.pilgrim.walk.honor.HonorMediaFiles
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.ui.design.seals.SealSpec
-import org.walktalkmeditate.pilgrim.ui.design.seals.toSealSpec
+import org.walktalkmeditate.pilgrim.ui.design.seals.sealSpec
 import org.walktalkmeditate.pilgrim.ui.etegami.EtegamiBitmapRenderer
 import org.walktalkmeditate.pilgrim.ui.etegami.EtegamiSpec
 import org.walktalkmeditate.pilgrim.data.seal.SealRevealStore
@@ -95,6 +108,10 @@ import org.walktalkmeditate.pilgrim.ui.theme.seasonal.HemisphereRepository
 import org.walktalkmeditate.pilgrim.ui.walk.reliquary.MAX_PINS_PER_WALK
 import org.walktalkmeditate.pilgrim.ui.walk.reliquary.ReliquaryState
 import org.walktalkmeditate.pilgrim.ui.walk.reliquary.resolveReliquaryState
+import org.walktalkmeditate.pilgrim.ui.walk.summary.HonorSummaryModel
+import org.walktalkmeditate.pilgrim.ui.walk.summary.HonorSummaryState
+import org.walktalkmeditate.pilgrim.ui.walk.summary.SeekSummaryData
+import org.walktalkmeditate.pilgrim.ui.walk.summary.SeekSummaryModel
 import org.walktalkmeditate.pilgrim.ui.walk.summary.WalkSummaryCalloutInputs
 import org.walktalkmeditate.pilgrim.ui.walk.summary.WalkSummaryCalloutProse
 
@@ -158,9 +175,8 @@ data class WalkSummary(
      */
     val voiceRecordings: List<VoiceRecording> = emptyList(),
     /**
-     * Stage 13-C: meditation intervals only — `activityIntervalsFor`
-     * filtered to [ActivityType.MEDITATING] in the VM so consumers don't
-     * each repeat the filter. Talk segments come from [voiceRecordings];
+     * Stage 13-C: the walk's sittings, derived from its events by
+     * `deriveActivityIntervals`. Talk segments come from [voiceRecordings];
      * walking is implicit (the bar's background fill).
      */
     val meditationIntervals: List<ActivityInterval> = emptyList(),
@@ -199,14 +215,7 @@ data class WalkSummary(
      * `isMilestone` flag and fires a 2-pulse haptic + 0.5s extra hold.
      */
     val milestone: GoshuinMilestone? = null,
-    /**
-     * Stage 6-B: Light Reading aggregate for this walk — moon phase,
-     * sun times (if GPS was available), planetary hour, and a
-     * deterministic koan. Null iff [LightReading.from] threw
-     * (unreachable in production since Room's autoGenerate gives
-     * walkId >= 1; guarded via `runCatching` for defensive logging).
-     * When null, the card simply doesn't render.
-     */
+    /** The sentence about this walk's sky; null only if making it failed. */
     val lightReading: LightReading? = null,
     /**
      * Stage 7-C: pre-composed inputs for the etegami postcard
@@ -241,6 +250,36 @@ data class WalkSummary(
      * row consumes the inputs to decide whether to render at all.
      */
     val calloutInputs: WalkSummaryCalloutInputs,
+    /**
+     * U11: the seek story for "The Seeking" card + provenance line —
+     * clearing groups with found-under captions, grouped signs, and the
+     * "Along the way" strays. Null for wander walks AND zero-arrival
+     * seeks (both render the standard summary untouched; iOS
+     * `WalkSummaryView.swift:12-14,24@c1745e8` computes the same model
+     * once per walk identity). Assembled in [WalkSummaryViewModel.buildState]
+     * via [SeekSummaryModel.summaryData].
+     */
+    val seekSummary: SeekSummaryData? = null,
+    /**
+     * U23: the walk carries a `HONOR_MODE` event and the release flag is
+     * on. Its section and ghost line come from
+     * [WalkSummaryViewModel.honorSummary], which follows the Honor step.
+     */
+    val isHonorWalk: Boolean = false,
+    /**
+     * U40: the walk carries a `HONOR_ARRIVAL` event, the one thing that
+     * lets a stage's closing line show (iOS reads the walk's events in
+     * `summaryData`, pilgrimage-stage spec P5 C11).
+     */
+    val honorArrived: Boolean = false,
+    /**
+     * U23: the Honor section and ghost line as the summary first read
+     * them, so they draw with the summary's first frame, as iOS computes
+     * them in `init` (`WalkSummaryView.swift:35-37@7c200bf`). Null on
+     * every walk that isn't an honor. The screen draws this until
+     * [WalkSummaryViewModel.honorSummary] has read.
+     */
+    val honorSummary: HonorSummaryState? = null,
 )
 
 @HiltViewModel
@@ -261,8 +300,19 @@ class WalkSummaryViewModel @Inject constructor(
     private val photoLibraryScanner: org.walktalkmeditate.pilgrim.data.photo.PhotoLibraryScanner,
     private val transcriptionScheduler:
         org.walktalkmeditate.pilgrim.audio.TranscriptionScheduler,
+    private val recordingFiles: org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem,
     private val waveformCache: org.walktalkmeditate.pilgrim.audio.WaveformCache,
+    whisperModelStore: org.walktalkmeditate.pilgrim.audio.model.WhisperModelStore,
+    routeCatalogService: CollectiveRouteCatalogService,
+    private val contributionLedger: ContributionLedger,
     @PersistenceScope private val persistenceScope: CoroutineScope,
+    private val autoTranscriptionSkipState:
+        org.walktalkmeditate.pilgrim.core.threads.AutoTranscriptionSkipState,
+    private val threadsAnalyzer: org.walktalkmeditate.pilgrim.core.threads.TranscriptContextAnalyzer,
+    private val releaseFlags: ReleaseFlags,
+    private val honorWalkRecords: HonorWalkRecords,
+    /** Resolves a stage's reflection reply to its recording, contained under the files root as the walk's replies are. */
+    private val honorMediaFiles: HonorMediaFiles,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -281,9 +331,8 @@ class WalkSummaryViewModel @Inject constructor(
     /**
      * Stage 10-C: passthrough of the units preference. The summary
      * stats card and stats sheet read this to format distance / pace
-     * in the user's chosen unit system. The seal artwork itself
-     * (built once into [WalkSummary.sealSpec]) currently bakes the
-     * metric label at generation time — see TODO in [buildState].
+     * in the user's chosen unit system. The seal ([WalkSummary.sealSpec])
+     * is written in the unit of the moment the summary loads.
      */
     val distanceUnits: StateFlow<UnitSystem> = unitsPreferences.distanceUnits
 
@@ -398,6 +447,115 @@ class WalkSummaryViewModel @Inject constructor(
         initialValue = WalkSummaryUiState.Loading,
     )
 
+    /** The release flag, for the map's honor-arrival signpost (a plain pin with it off, as in 1.5.0). */
+    val honorEnabled: Boolean get() = releaseFlags.honor
+
+    /**
+     * U23: the summary's Honor section and the map's ghost line, null on
+     * every walk that isn't an honor (parity spec G §2–§3). Rendered at
+     * once from the walk's live session row and the Way while the Honor
+     * step is still to run (or failed and waits for the next launch), then
+     * from the link, when the delta line appears: the record re-reads as
+     * the marker lands and the live rows go. A stage's "X of Y km of the
+     * stage" moves to this walk's ledger entry the same way (P5 A3), and
+     * its closing line follows the walk's arrival event (C11). Until it
+     * first reads, and after a failed read, the screen keeps
+     * [WalkSummary.honorSummary]. The model, the reply's file check and
+     * the ghost's slicing run off Main.
+     */
+    @kotlin.OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val honorSummary: StateFlow<HonorSummaryState?> = state
+        .flatMapLatest { s ->
+            val summary = (s as? WalkSummaryUiState.Loaded)?.summary
+            if (summary == null || !summary.isHonorWalk) {
+                kotlinx.coroutines.flow.flowOf(null)
+            } else {
+                honorWalkRecords.observe(summary.walk.id, summary.walk.uuid)
+                    .map<HonorWalkRecord, HonorSummaryState?> { record ->
+                        HonorSummaryModel.summaryState(record, summary.honorArrived, honorMediaFiles::recordingFile)
+                    }
+                    .flowOn(Dispatchers.Default)
+                    .catch { t ->
+                        if (t is CancellationException) throw t
+                        android.util.Log.w(TAG, "honor summary read failed for walk $walkId", t)
+                        emit(null)
+                    }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
+            initialValue = null,
+        )
+
+    /**
+     * U40: the stage's "your reply" plays now. iOS gives the section its
+     * own `AudioPlayerModel`; here the reply plays through the summary's
+     * one player under an id no recording row has, so a voice row never
+     * reads it as its own, and a row that starts playing takes it over.
+     */
+    val stageReplyPlaying: StateFlow<Boolean> = playback.state
+        .map { it is PlaybackState.Playing && it.recordingId == STAGE_REPLY_PLAYBACK_ID }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
+            initialValue = false,
+        )
+
+    /**
+     * iOS `player.toggle(url:)`: a reply playing pauses, a paused one
+     * resumes where it stopped, and otherwise [file] plays from its start.
+     * Always at 1x, as the section's own iOS player has no speed control
+     * (`AudioPlayerModel.swift:9,87-88@7c200bf`); the rows keep the speed
+     * their pills show.
+     */
+    fun toggleStageReply(file: java.io.File) {
+        val current = playback.state.value
+        if (current is PlaybackState.Playing && current.recordingId == STAGE_REPLY_PLAYBACK_ID) {
+            playback.pause()
+        } else {
+            playback.playFile(STAGE_REPLY_PLAYBACK_ID, file, rate = STAGE_REPLY_RATE)
+        }
+    }
+
+    /** iOS's `.onDisappear { player.stop() }`: the reply stops with its section, and nothing else does. */
+    fun stopStageReply() {
+        val id = when (val current = playback.state.value) {
+            is PlaybackState.Playing -> current.recordingId
+            is PlaybackState.Paused -> current.recordingId
+            else -> return
+        }
+        if (id == STAGE_REPLY_PLAYBACK_ID) playback.stop()
+    }
+
+    /**
+     * U6: whether THIS walk moved the collective counter — a
+     * past-tense fact from [ContributionLedger], never the live
+     * opt-in preference (toggling off must not erase a true line;
+     * toggling on must not fabricate one). Derived reactively from
+     * [ContributionLedger.contributedFlow] rather than seeded once in
+     * [buildState]: the ledger write is a late step in
+     * [org.walktalkmeditate.pilgrim.walk.WalkFinalizationObserver]'s
+     * async finalize chain, so an auto-opened summary can load before
+     * the claim lands — a one-shot read would leave the line blank
+     * for that whole visit. A ledger read failure degrades to
+     * "no line", never a broken summary.
+     */
+    @kotlin.OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val walkWasContributed: StateFlow<Boolean> = state
+        .flatMapLatest { s ->
+            if (s is WalkSummaryUiState.Loaded) {
+                contributionLedger.contributedFlow(s.summary.walk.uuid).catch { emit(false) }
+            } else {
+                kotlinx.coroutines.flow.flowOf(false)
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
+            initialValue = false,
+        )
+
     fun markSealRevealed() {
         _showSealReveal.value = false
         val uuid = (state.value as? WalkSummaryUiState.Loaded)?.summary?.walk?.uuid ?: return
@@ -495,12 +653,55 @@ class WalkSummaryViewModel @Inject constructor(
         )
 
     /**
-     * Stage 8-A: observer for the per-walk cached journey-share. Drives
-     * the Fresh / Active / Expired state of [WalkShareJourneyRow] on
-     * the summary. `flatMapLatest` re-opens the DataStore observer
-     * only when the Loaded state first arrives (one-shot
-     * transition). `Eagerly` is safe here because the flow is
-     * trivially cheap and the UI always subscribes when on summary.
+     * U6: the walk-summary collective line, resolved in the parent so
+     * [org.walktalkmeditate.pilgrim.ui.walk.summary.CollectiveTrailSection]
+     * stays a bare if-let (iOS
+     * `WalkSummaryView.resolveCollectiveContributionLine@9a418e4`;
+     * parity spec `docs/parity/2026-07-23-port-collective-trail-u6.md`).
+     * Anchored to the walk row's start timestamp, never `now` — the
+     * summary opens for any journal walk, and anchoring to today would
+     * silently re-route an old walk on every reopen. Needs NO
+     * collective total (unlike the Settings line), so it resolves on a
+     * fresh offline install from the bundled catalog. Null while the
+     * catalog is still `EMPTY` (half a line is worse than none) and
+     * for non-contributed walks (phrasing skipped outright, mirroring
+     * the iOS guard — most journal walks predate the feature). The
+     * catalog combine key is iOS's `.onReceive($catalog)`: a summary
+     * opened before the detached catalog load lands still fills its
+     * line. `walkKm` converts from [WalkSummary.distanceMeters] — the
+     * live event-replay value the adjacent stats row displays; the
+     * Room cached column races freshly-finished walks (D3).
+     */
+    val collectiveContributionLine: StateFlow<String?> =
+        combine(
+            state,
+            walkWasContributed,
+            routeCatalogService.catalog,
+            distanceUnits,
+        ) { s, contributed, catalog, units ->
+            if (s !is WalkSummaryUiState.Loaded || !contributed) return@combine null
+            catalog.contributionLine(
+                epochMillis = s.summary.walk.startTimestamp,
+                walkKm = s.summary.distanceMeters / 1_000.0,
+                units = units,
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
+            initialValue = null,
+        )
+
+    /**
+     * Stage 8-A / issue #222: observer for the per-walk cached
+     * journey-share. Drives the plain-button vs inline shared-state
+     * block branch in
+     * [org.walktalkmeditate.pilgrim.ui.walk.summary.WalkSharingButtons]
+     * on the summary (non-expired cached share ->
+     * [org.walktalkmeditate.pilgrim.ui.walk.summary.WalkSharingBlock]).
+     * `flatMapLatest` re-opens the DataStore observer only when the
+     * Loaded state first arrives (one-shot transition). `Eagerly` is
+     * safe here because the flow is trivially cheap and the UI always
+     * subscribes when on summary.
      */
     @kotlin.OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val cachedShareFlow: StateFlow<CachedShare?> = state
@@ -518,6 +719,21 @@ class WalkSummaryViewModel @Inject constructor(
         )
 
     /**
+     * U6: drives [org.walktalkmeditate.pilgrim.ui.walk.VoiceRecordingsSection]'s
+     * banner (parity spec UI-24/UI-21) — independent of any one row's
+     * [PendingTranscriptionSubstate], matching iOS's two separately-set
+     * `TranscriptionService.shared` properties.
+     */
+    val autoTranscriptionSkipped: StateFlow<Boolean> =
+        autoTranscriptionSkipState.skipReason
+            .map { it != null }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
+                initialValue = autoTranscriptionSkipState.skipReason.value != null,
+            )
+
+    /**
      * Live list of voice recordings for this walk. Backed by a Room
      * Flow so transcription updates from Stage 2-D's worker land in
      * the UI without a manual refresh.
@@ -533,6 +749,20 @@ class WalkSummaryViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
             initialValue = emptyList(),
         )
+
+    /** The recordings with no audio: files deleted on the Recordings screen, and imported walks. */
+    val unavailableRecordingIds: StateFlow<Set<Long>> = recordings
+        .map { rows ->
+            withContext(Dispatchers.IO) { rows.filterNot(::hasAudio).map { it.id }.toSet() }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
+            initialValue = emptySet(),
+        )
+
+    private fun hasAudio(recording: VoiceRecording): Boolean =
+        recordingFiles.fileExists(recording.fileRelativePath)
 
     val playbackUiState: StateFlow<PlaybackUiState> = playback.state
         .map { it.toUi() }
@@ -811,8 +1041,8 @@ class WalkSummaryViewModel @Inject constructor(
 
     /**
      * Best-effort cleanup for the displayed walk: handles orphan WAVs,
-     * dangling rows, zombie rows from mid-capture kills, and late-
-     * arriving auto-stop rows that need transcription rescheduling.
+     * zombie rows from mid-capture kills, and late-arriving auto-stop
+     * rows that need transcription rescheduling.
      * Triggered from [WalkSummaryScreen]'s LaunchedEffect on first
      * composition. Per-case errors are logged inside the sweeper.
      *
@@ -880,17 +1110,136 @@ class WalkSummaryViewModel @Inject constructor(
      * Walk Summary tap-to-edit save action. Trims the user text and
      * commits the updated transcription via [WalkRepository]. No-op on
      * blank input (matches iOS `onTranscriptionSave`).
+     *
+     * BEH-59 carry: after a successful write, [threadsAnalyzer] either
+     * eagerly (re)analyzes the hand-edited text (toggle on) or removes
+     * any stale stored context (toggle off) — see
+     * [org.walktalkmeditate.pilgrim.core.threads.TranscriptContextAnalyzer.analyzeOrForget].
      */
     fun saveTranscription(recordingId: Long, newText: String) {
         val trimmed = newText.trim()
         if (trimmed.isEmpty()) return
         // persistenceScope (not viewModelScope) — user navigating Back
         // immediately after tapping Done would otherwise cancel the
-        // DB write mid-flight and silently lose the edit.
+        // DB write mid-flight and silently lose the edit. Already IO-
+        // dispatched (WalkModule.providePersistenceScope), so
+        // analyzeOrForget's CPU-bound theme/marker extraction never
+        // lands on Main.
         persistenceScope.launch {
             repository.updateVoiceRecordingTranscription(recordingId, trimmed)
+            val uuid = repository.getVoiceRecording(recordingId)?.uuid ?: return@launch
+            analyzeOrForgetSafely(uuid, trimmed)
         }
     }
+
+    /**
+     * Analysis is strictly best-effort once the transcription write has
+     * landed: [persistenceScope] carries no CoroutineExceptionHandler
+     * (WalkModule.providePersistenceScope), so an unwrapped throw here
+     * would reach the default handler and crash the process (mirrors
+     * [org.walktalkmeditate.pilgrim.audio.TranscriptionRunner]'s
+     * `analyzeThreadsSafely`).
+     */
+    private suspend fun analyzeOrForgetSafely(uuid: String, transcription: String?) {
+        try {
+            threadsAnalyzer.analyzeOrForget(uuid, transcription)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "threads analyzeOrForget failed for recording $uuid", t)
+        }
+    }
+
+    /**
+     * U11 gate (parity spec `docs/parity/2026-07-26-port-download-ux-u11.md`
+     * section 5): retranscribe destroys the transcript BEFORE scheduling,
+     * so it stays disabled until a usable model is on disk — verified
+     * base OR the transitional tiny, open through the base download
+     * window. Derivation + Eagerly rationale live on [modelUsableIn].
+     */
+    val retranscribeEnabled: StateFlow<Boolean> = whisperModelStore.modelUsableIn(viewModelScope)
+
+    /**
+     * Optimistic post-press feedback for the pref-OFF manual path
+     * (v1.3.0 device-QA finding: pressing Transcribe gave zero feedback
+     * until the transcript popped in). Ids land here at the
+     * [transcribePendingRecordings] / [retranscribeRecording] press;
+     * [VoiceRecordingsSection] renders "Transcribing…" for rows in the
+     * set whose transcription is still null. VM-local only — no
+     * WorkManager plumbing; [manualTranscribingClearer] removes ids as
+     * their transcripts land.
+     */
+    private val _manualTranscribing = MutableStateFlow<Set<Long>>(emptySet())
+    val manualTranscribing: StateFlow<Set<Long>> = _manualTranscribing.asStateFlow()
+
+    /**
+     * U6/UI-25: ids marked pending by [transcribePendingRecordings]
+     * SPECIFICALLY — a strict subset of [_manualTranscribing], which
+     * [retranscribeRecording] (single-file retry) also populates.
+     * [retranscribeRecording] never touches
+     * [AutoTranscriptionSkipState] — iOS's `retranscribeSingle` doesn't
+     * either — only a batch "transcribe all pending" retry earning at
+     * least one real result clears the skip flag (iOS
+     * `WalkSummaryRecordingsSection.transcribeAll`).
+     */
+    private val _transcribeAllPendingIds = MutableStateFlow<Set<Long>>(emptySet())
+
+    @Suppress("unused")
+    private val manualTranscribingClearer: Job = viewModelScope.launch {
+        try {
+            repository.observeVoiceRecordings(walkId).collect { recs ->
+                val landed = recs.filter { it.transcription != null }.map { it.id }.toSet()
+                if (landed.isEmpty()) return@collect
+                _manualTranscribing.update { it - landed }
+                val landedFromTranscribeAll = _transcribeAllPendingIds.value intersect landed
+                if (landedFromTranscribeAll.isNotEmpty()) {
+                    // Non-empty results only — an all-failed retry must
+                    // leave the banner up so the user knows the skip
+                    // condition (or a fresh failure) is still unresolved.
+                    autoTranscriptionSkipState.clear()
+                    _transcribeAllPendingIds.update { it - landedFromTranscribeAll }
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            // Same defensive shape as [promptsCacheInvalidator]: a Room
+            // observer throw would otherwise kill the clearer for the
+            // VM's lifetime, freezing rows on "Transcribing…" after
+            // their transcripts land.
+            android.util.Log.e(TAG, "manualTranscribingClearer collect failed", t)
+        }
+    }
+
+    /**
+     * U6: whether a transcription batch is CURRENTLY in flight for this
+     * walk, derived from WorkManager's own record (not a VM-local flag —
+     * [_manualTranscribing] only reflects ids THIS VM instance marked,
+     * which would miss a batch another screen — or the post-walk
+     * auto-transcription trigger — started). Drives the transcribe-all
+     * affordance's visibility: it must disappear (not merely disable)
+     * while ANY batch for this walk is running, regardless of who
+     * started it.
+     *
+     * Wrapped in a cold `flow {}` builder so `WorkManager.getInstance`
+     * is called on first REAL subscription, not at VM construction —
+     * most WalkSummaryViewModel unit tests never touch this flow, and
+     * eagerly calling `getInstance` in a property initializer would
+     * require every one of them to also initialize a test WorkManager.
+     */
+    val isTranscribingBatch: StateFlow<Boolean> = kotlinx.coroutines.flow.flow {
+        emitAll(
+            androidx.work.WorkManager.getInstance(context)
+                .getWorkInfosForUniqueWorkFlow(
+                    org.walktalkmeditate.pilgrim.audio.TranscriptionScheduler.uniqueWorkName(walkId),
+                )
+                .map { infos -> infos.any { !it.state.isFinished } },
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
+        initialValue = false,
+    )
 
     /**
      * Walk Summary retranscribe-single action. Clears the existing
@@ -899,17 +1248,85 @@ class WalkSummaryViewModel @Inject constructor(
      * the row again (it queries `WHERE transcription IS NULL`). Matches
      * iOS `WalkSummaryView.retranscribeSingle` semantics with the
      * Android worker-queue equivalent.
+     *
+     * Fails closed pre-Ready, and for a recording whose audio is gone,
+     * whose transcript is the only copy: the UI disables the affordance,
+     * and this guard catches a stale-UI tap before the destructive null
+     * write (U11 spec section 5).
+     *
+     * BEH-59 carry: the null write has nothing worth analyzing yet, so
+     * [threadsAnalyzer] always removes any stale stored context here
+     * (regardless of the toggle) rather than leaving it to be read by a
+     * dossier build for a transcript that's about to be replaced — the
+     * real re-transcription this schedules will re-analyze normally via
+     * `TranscriptionRunner`'s own wiring once it lands.
      */
     fun retranscribeRecording(recordingId: Long) {
+        if (!retranscribeEnabled.value) return
         // persistenceScope — see [saveTranscription] for the
-        // back-nav-mid-write rationale.
+        // back-nav-mid-write rationale and off-main dispatch.
         persistenceScope.launch {
+            val recording = repository.getVoiceRecording(recordingId) ?: return@launch
+            if (!withContext(Dispatchers.IO) { hasAudio(recording) }) return@launch
             repository.updateVoiceRecordingTranscription(recordingId, null)
+            analyzeOrForgetSafely(recording.uuid, null)
+            // Marked AFTER the null write so the clearer can't drop the
+            // id against a stale still-transcribed emission.
+            _manualTranscribing.update { it + recordingId }
             transcriptionScheduler.scheduleForWalk(walkId)
         }
     }
 
-    fun seekPlayback(fraction: Float) = playback.seek(fraction)
+    /**
+     * Manual affordance for pref-OFF pending rows (U11 substate matrix,
+     * `ManualPending`): schedules the walk's transcription pass without
+     * touching any existing transcription — the worker only fills rows
+     * `WHERE transcription IS NULL`. Non-destructive, but gated the
+     * same way for consistency (spec section 5).
+     */
+    fun transcribePendingRecordings() {
+        if (!retranscribeEnabled.value) return
+        transcriptionScheduler.scheduleForWalk(walkId)
+        viewModelScope.launch {
+            val pendingIds = try {
+                val pending = repository.voiceRecordingsFor(walkId).filter { it.transcription == null }
+                withContext(Dispatchers.IO) { pending.filter(::hasAudio) }.map { it.id }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                // Feedback-only read: the schedule above already
+                // landed, so degrade to no optimistic marker rather
+                // than surfacing an error.
+                android.util.Log.w(TAG, "transcribe feedback read failed for walk $walkId", t)
+                emptyList()
+            }
+            if (pendingIds.isNotEmpty()) {
+                _manualTranscribing.update { it + pendingIds }
+                _transcribeAllPendingIds.update { it + pendingIds }
+            }
+        }
+    }
+
+    /**
+     * Waveform tap: seeks the loaded recording, or plays [recording] and seeks once the player has
+     * loaded it, which drops an earlier seek (`VoiceRecordingRow.swift:92-99@6b112a5`).
+     */
+    fun seekRecording(recording: VoiceRecording, fraction: Float) {
+        val loadedId = when (val state = playback.state.value) {
+            is PlaybackState.Playing -> state.recordingId
+            is PlaybackState.Paused -> state.recordingId
+            else -> null
+        }
+        if (loadedId == recording.id) {
+            playback.seek(fraction)
+            return
+        }
+        playback.play(recording)
+        viewModelScope.launch {
+            delay(SEEK_AFTER_START_DELAY_MILLIS)
+            playback.seek(fraction)
+        }
+    }
 
     /**
      * Live playback position passthrough so the [WaveformBarView]'s
@@ -1452,6 +1869,14 @@ class WalkSummaryViewModel @Inject constructor(
         // posted to the same main looper. Stop just halts current
         // playback; the next VM finds the player ready to use.
         playback.stop()
+        // U6: the fourth AutoTranscriptionSkipState clear-site (iOS
+        // MainCoordinator.handleSummaryDismiss) — this VM is scoped to
+        // the summary's NavBackStackEntry, so onCleared fires exactly
+        // when the summary is dismissed (Done tap or back/scrim), by
+        // either path. iOS pairs this clear with `homeViewModel.loadWalks()`;
+        // Android's walk list is a live Room Flow with no manual reload
+        // to mirror.
+        autoTranscriptionSkipState.clear()
         super.onCleared()
     }
 
@@ -1475,7 +1900,15 @@ class WalkSummaryViewModel @Inject constructor(
         _selectedFavicon.value = WalkFavicon.fromRawValue(walk.favicon)
         val samples = repository.locationSamplesFor(walkId)
         val events = repository.eventsFor(walkId)
-        val waypoints = repository.waypointsFor(walkId)
+        val waypoints = try {
+            repository.waypointsFor(walkId)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // A failed waypoint read degrades to no pins/halos/seek card
+            // rather than killing the whole summary.
+            emptyList()
+        }
 
         val points = samples.map {
             LocationPoint(
@@ -1485,15 +1918,22 @@ class WalkSummaryViewModel @Inject constructor(
             )
         }
         val distance = walkDistanceMeters(points)
-        // Close dangling PAUSED/MEDITATION_START intervals at the walk's
-        // end timestamp — the reducer folds them into the in-memory
-        // accumulator on Finish but does not persist synthetic close
-        // events, so the replay would otherwise undercount pause and
-        // meditation time (and overcount active walking).
-        val totals = replayWalkEventTotals(events = events, closeAt = walk.endTimestamp)
+        // A pause still open at Finish closes at the walk's end timestamp:
+        // the reducer persists no synthetic RESUMED for it.
+        val pauses = WalkMetricsMath.pauseSpans(walk, events)
+        val totalPausedMillis = pauses.sumOf { it.durationMillis }
+        // Stage 13-A: paused-excluded, meditation-included. Mirrors the
+        // iOS hero stat `walk.activeDuration`. Distinct from
+        // [activeWalking] below, which also excludes meditation (used by
+        // the Walk card stats).
+        val activeMillis = WalkMetricsMath.activeDurationMillis(walk, pauses)
+        // The clamped total the cache, export, and share payload carry
+        // (iOS's summary reads the clamped `walk.meditateDuration`), so
+        // every surface shows one number for the same walk.
+        val meditatedSeconds = WalkMetricsMath.computeMeditationSeconds(walk, events)
+        val meditatedMillis = meditatedSeconds * 1_000L
         val totalElapsed = (walk.endTimestamp ?: walk.startTimestamp) - walk.startTimestamp
-        val activeWalking = (totalElapsed - totals.totalPausedMillis - totals.totalMeditatedMillis)
-            .coerceAtLeast(0)
+        val activeWalking = (activeMillis - meditatedMillis).coerceAtLeast(0)
 
         val distanceKm = distance / 1_000.0
         val pace = if (distanceKm >= 0.01 && activeWalking >= 1_000L) {
@@ -1502,29 +1942,20 @@ class WalkSummaryViewModel @Inject constructor(
             null
         }
 
-        // TODO(stage 10-Z): Goshuin seal artwork stays metric for now —
-        // the seal is treated as a permanent record of the walk; re-
-        // rendering on a unit-toggle is a separate concern (cached
-        // bitmaps, share-sheet asset reuse). The surrounding card text
-        // (e.g. WalkSummaryScreen's `walk_stat_distance` row) DOES flip
-        // with [distanceUnits].
-        val distanceLabel = WalkFormat.distanceLabel(distance, UnitSystem.Metric)
-        val sealSpec = walk.toSealSpec(
-            // Reuse the haversine sum computed above — `toSealSpec`
-            // takes the distance directly so both the seal's center
-            // text and the summary stats share a single source of
-            // truth (future accuracy-filter changes apply uniformly).
-            distanceMeters = distance,
-            // Placeholder — resolved to the favicon-family palette ink in
-            // the @Composable layer (SealColorPalette).
-            ink = Color.Transparent,
-            displayDistance = distanceLabel.value,
-            unitLabel = distanceLabel.unit,
-            // Walk-location hemisphere from the first route coordinate (iOS
-            // SealColorPalette uses `routePoints.first`), not the device.
-            southernHemisphere =
-                Hemisphere.fromLatitude(points.firstOrNull()?.latitude ?: 0.0) == Hemisphere.Southern,
-        )
+        val eventTypes = events.map { it.eventType }
+        val isHonorWalk = HonorSummaryModel.isHonorWalk(eventTypes, releaseFlags.honor)
+        val honorArrived = HonorSummaryModel.arrived(eventTypes)
+        // The seal's Way line reads the summary's own record, live session
+        // row included: iOS renders a seal first at the reveal, after the
+        // link is written, so a fresh honor seal carries the line. It goes
+        // when the link does (owner decision 3). The same read gives the
+        // Honor section its first frame.
+        val honorRecord = if (isHonorWalk) honorWalkRecords.record(walkId, walk.uuid) else null
+        val (sealSpec, honorSummary) = withContext(Dispatchers.Default) {
+            repository.sealSpec(walk, points, honorRecord?.way, distanceUnits.value) to honorRecord?.let {
+                HonorSummaryModel.summaryState(it, honorArrived, honorMediaFiles::recordingFile)
+            }
+        }
 
         // Stage 4-D: detect milestone for THIS walk against the user's
         // entire finished-walk history. Reuses the cached `distance`
@@ -1533,32 +1964,19 @@ class WalkSummaryViewModel @Inject constructor(
         // per row. Same N+1 cost as `GoshuinViewModel`; acceptable
         // here because milestone detection is a once-per-summary-load
         // computation, not a hot path.
-        val milestone = detectMilestoneFor(walk, distance, totals.totalMeditatedMillis)
+        val milestone = detectMilestoneFor(walk, distance, meditatedMillis)
 
-        // Stage 6-B: compute Light Reading. Pure, deterministic from
-        // walkId + startedAt + first GPS location. `runCatching` is
-        // defense-in-depth — LightReading.from requires walkId > 0,
-        // which Room's autoGenerate guarantees. On failure we log
-        // and leave lightReading = null; the card simply doesn't
-        // render. Uses device `ZoneId.systemDefault()` at render time
-        // (documented iOS-parity limitation).
-        //
-        // Stage 10-C: ALWAYS compute the lightReading; the celestial-
-        // awareness gate is applied at the SCREEN level via the
-        // [lightReadingDisplay] flow (combine of summary + pref). This
-        // way the user can toggle the pref while the summary is open
-        // and the card appears/disappears immediately, rather than
-        // being frozen at summary-load time.
-        val firstLocation = points.firstOrNull()
+        // A walk's reading is a grace note: if it can't be made, the card
+        // stays away and the summary is whole without it.
         val lightReading = runCatching {
-            LightReading.from(
-                walkId = walkId,
-                startedAtEpochMs = walk.startTimestamp,
-                location = firstLocation,
-                zoneId = ZoneId.systemDefault(),
+            LightReading.of(
+                walkUuid = walk.uuid,
+                startedAt = Instant.ofEpochMilli(walk.startTimestamp),
+                location = points.firstOrNull(),
+                zone = ZoneId.systemDefault(),
             )
         }.onFailure {
-            android.util.Log.w(TAG, "LightReading.from failed for walk $walkId", it)
+            android.util.Log.w(TAG, "LightReading.of failed for walk $walkId", it)
         }.getOrNull()
 
         // Stage 13-A: hoisted repo reads — `voiceRecordings` and
@@ -1569,9 +1987,22 @@ class WalkSummaryViewModel @Inject constructor(
         // Stage 13-B: `activityIntervals` joins the same hoisted set —
         // both the route-segments classifier (top-level field) and the
         // etegami spec consume it.
+        //
+        // Sittings come from the walk's event log, never
+        // `activity_intervals` (#223), closing a dangling
+        // MEDITATION_START at the walk's end timestamp. See
+        // deriveActivityIntervals.
         val voiceRecordings = repository.voiceRecordingsFor(walkId)
         val altitudeSamples = repository.altitudeSamplesFor(walkId)
-        val activityIntervals = repository.activityIntervalsFor(walkId)
+        val activityIntervals = deriveActivityIntervals(
+            events = events,
+            walkId = walkId,
+            closeAt = walk.endTimestamp,
+        )
+        // U11: one-shot photo read for the seek-summary sign grouping
+        // (photos group to clearings by their EXIF capture fix). The
+        // reliquary carousel keeps its own live observePhotosFor flow.
+        val walkPhotos = repository.photosFor(walkId)
 
         // Stage 13-B: classify each GPS sample's activity (walking /
         // talking / meditating) and group into contiguous segments for
@@ -1579,8 +2010,8 @@ class WalkSummaryViewModel @Inject constructor(
         // [computeRouteSegments] for the priority rules.
         //
         // Stage 13-D: same Default-dispatcher hop also computes the
-        // map annotation pin set (start / end / meditation / voice
-        // recording). Pair-return keeps both pure computations on a
+        // map annotation pin set (start / end / meditation).
+        // Pair-return keeps both pure computations on a
         // single dispatcher hop instead of two.
         //
         // Hopped to Dispatchers.Default because `buildState()` runs on
@@ -1589,25 +2020,25 @@ class WalkSummaryViewModel @Inject constructor(
         // ~5400 samples × ~120 predicate evals = ~640K compares — tens
         // of ms on mid-range hardware, enough to trip ANR thresholds
         // when stacked with the other Main-thread work in this build.
-        val (routeSegments, walkAnnotations) = withContext(Dispatchers.Default) {
+        val (routeSegments, walkAnnotations, seekSummary) = withContext(Dispatchers.Default) {
             val seg = computeRouteSegments(
                 samples = samples,
                 intervals = activityIntervals,
                 recordings = voiceRecordings,
             )
-            // Pre-filter to MEDITATING per the function's parameter contract.
-            // The function has a defensive `continue` on non-MEDITATING types
-            // but relying on that as load-bearing means the contract drifts
-            // and a future refactor (e.g. when a new ActivityType gains a
-            // pin) would silently start drawing walking-interval pins.
-            val waypoints = runCatching { repository.waypointsFor(walkId) }
-                .getOrDefault(emptyList())
             val ann = computeWalkMapAnnotations(
                 routeSamples = samples,
+                // Pre-filter to MEDITATING per the function's parameter contract.
+                // The function has a defensive `continue` on non-MEDITATING types
+                // but relying on that as load-bearing means the contract drifts
+                // and a future refactor (e.g. when a new ActivityType gains a
+                // pin) would silently start drawing walking-interval pins.
                 meditationIntervals = activityIntervals.filter {
                     it.activityType == ActivityType.MEDITATING
                 },
-                voiceRecordings = voiceRecordings,
+                // No voiceRecordings arg: user product decision 2026-08-18
+                // removed voice-recording pins from the summary map — see
+                // [computeWalkMapAnnotations]'s doc comment.
                 waypoints = waypoints,
                 // Whispers + cairns from the proximity geo-cache are
                 // walk-scoped only via the route radius — surfacing
@@ -1617,15 +2048,23 @@ class WalkSummaryViewModel @Inject constructor(
                 // keeps the renderer pipeline alive without faking
                 // pin data.
             )
-            seg to ann
+            // U11: the seek story (haversine grouping + solar-elevation
+            // captions) shares the Default hop with the other pure
+            // route-shaped computations. Null for wander walks and
+            // zero-arrival seeks — the card and its screen slot both
+            // vanish on null.
+            val seek = SeekSummaryModel.summaryData(
+                events = events,
+                waypoints = waypoints,
+                photos = walkPhotos,
+                voiceRecordings = voiceRecordings,
+                routeSamples = samples,
+                intention = walk.intention,
+            )
+            Triple(seg, ann, seek)
         }
 
         val talkMillis = voiceRecordings.sumOf { it.durationMillis }
-        // Stage 13-A: paused-excluded, meditation-included. Mirrors the
-        // iOS hero stat `walk.activeDuration`. Distinct from
-        // [activeWalkingMillis] above which also excludes meditation
-        // (used by the Walk card stats).
-        val activeMillis = (totalElapsed - totals.totalPausedMillis).coerceAtLeast(0L)
         val ascendMeters = computeAscend(altitudeSamples)
 
         // Stage 7-C: compose the etegami spec. Pulls altitude samples
@@ -1650,7 +2089,6 @@ class WalkSummaryViewModel @Inject constructor(
                 walk = walk,
                 routePoints = points,
                 sealSpec = sealSpec,
-                lightReading = lightReading,
                 distanceMeters = distance,
                 durationMillis = totalElapsed,
                 altitudeSamples = altitudeSamples,
@@ -1702,12 +2140,12 @@ class WalkSummaryViewModel @Inject constructor(
         )
         val calloutInputs = WalkSummaryCalloutInputs(
             currentDistanceMeters = distance,
-            // Live event-replay total — Walk.meditationSeconds is the
+            // Live clamped total — Walk.meditationSeconds is the
             // cached column that may not be populated yet for a
             // freshly-finished walk (WalkMetricsCache races the same
             // WalkState.Finished transition that opens this screen).
             // See same pattern in detectMilestoneFor above.
-            currentMeditationSeconds = totals.totalMeditatedMillis / 1_000L,
+            currentMeditationSeconds = meditatedSeconds,
             pastWalksMaxDistance = pastFinished.maxOfOrNull { it.distanceMeters ?: 0.0 } ?: 0.0,
             pastWalksMaxMeditation = pastFinished.maxOfOrNull { it.meditationSeconds ?: 0L } ?: 0L,
             pastWalksDistanceSum = pastFinished.sumOf { it.distanceMeters ?: 0.0 },
@@ -1720,8 +2158,8 @@ class WalkSummaryViewModel @Inject constructor(
                 walk = walk,
                 totalElapsedMillis = totalElapsed,
                 activeWalkingMillis = activeWalking,
-                totalPausedMillis = totals.totalPausedMillis,
-                totalMeditatedMillis = totals.totalMeditatedMillis,
+                totalPausedMillis = totalPausedMillis,
+                totalMeditatedMillis = meditatedMillis,
                 distanceMeters = distance,
                 paceSecondsPerKm = pace,
                 waypointCount = waypoints.size,
@@ -1743,6 +2181,10 @@ class WalkSummaryViewModel @Inject constructor(
                 etegamiSpec = etegamiSpec,
                 celestialSnapshot = celestialSnapshot,
                 calloutInputs = calloutInputs,
+                seekSummary = seekSummary,
+                isHonorWalk = isHonorWalk,
+                honorArrived = honorArrived,
+                honorSummary = honorSummary,
             ),
         )
     }
@@ -1762,6 +2204,21 @@ class WalkSummaryViewModel @Inject constructor(
         // First-route latitude per walk (one query) so each walk's season is
         // computed against its own location, matching iOS GoshuinMilestones.
         val firstLats = repository.firstRouteLatitudesByWalk()
+        // U11/U12: arrival-waypoint counts per walk for the seeking seals
+        // (FirstUnknown / UnknownsFound thresholds). One waypoint-icons
+        // read for the whole history — never per-walk faulting (iOS's own
+        // perf rule; same wiring as GoshuinViewModel). Without this every
+        // input defaulted foundPlaceCount = 0 and seeking seals never
+        // captioned on the summary reveal.
+        val waypointIcons = repository.waypointIconsByWalk()
+        val arrivalCounts = GoshuinMilestones.arrivalCounts(waypointIcons)
+        // U23: Way arrivals for the honor seals; none with the flag off,
+        // where an honor walk is a plain walk.
+        val honorArrivalCounts = if (releaseFlags.honor) {
+            GoshuinMilestones.honorArrivalCounts(waypointIcons)
+        } else {
+            emptyMap()
+        }
         val inputs = finished.map { walk ->
             // For the current walk, use the live event-replay total
             // (currentDistance) — Walk.distanceMeters is populated by
@@ -1780,8 +2237,8 @@ class WalkSummaryViewModel @Inject constructor(
             } else {
                 walk.distanceMeters ?: 0.0
             }
-            // For the current walk, use the live event-replay total
-            // (totals.totalMeditatedMillis) — Walk.meditationSeconds is
+            // For the current walk, use the live clamped total
+            // (meditatedMillis in buildState) — Walk.meditationSeconds is
             // populated by WalkMetricsCache asynchronously after Finish,
             // and Walk Summary opens via the same WalkState.Finished
             // transition. Without the live read, freshly-finished walks
@@ -1800,6 +2257,8 @@ class WalkSummaryViewModel @Inject constructor(
                 distanceMeters = d,
                 meditateDurationMillis = medMillis,
                 latitude = firstLats[walk.id] ?: 0.0,
+                foundPlaceCount = arrivalCounts[walk.id] ?: 0,
+                honorArrivalCount = honorArrivalCounts[walk.id] ?: 0,
             )
         }
         val currentIndex = finished.indexOfFirst { it.id == currentWalk.id }
@@ -1926,8 +2385,16 @@ class WalkSummaryViewModel @Inject constructor(
     companion object {
         const val ARG_WALK_ID = "walkId"
         private const val SUBSCRIBER_GRACE_MS = 5_000L
+
+        /** `DispatchQueue.main.asyncAfter(deadline: .now() + 0.1)`, `VoiceRecordingRow.swift:96@6b112a5`. */
+        private const val SEEK_AFTER_START_DELAY_MILLIS = 100L
         private const val TAG = "WalkSummaryViewModel"
         private const val MILESTONE_CALLOUT_PAST_WALKS_LIMIT = 100
+
+        /** The stage reply's playback id: no recording row's, and no shared Way voice's (those count down from -1). */
+        internal const val STAGE_REPLY_PLAYBACK_ID = Long.MIN_VALUE
+
+        private const val STAGE_REPLY_RATE = 1f
     }
 }
 

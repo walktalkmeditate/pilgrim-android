@@ -25,6 +25,7 @@ import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -33,19 +34,30 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags
 import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.entity.ActivityInterval
+import org.walktalkmeditate.pilgrim.data.entity.AltitudeSample
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.entity.Walk
+import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
 import org.walktalkmeditate.pilgrim.data.entity.WalkPhoto
 import org.walktalkmeditate.pilgrim.data.entity.Waypoint
+import org.walktalkmeditate.pilgrim.data.honor.WayStore
+import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimagePackageHarness
+import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimagePackageManager
+import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimageWayImporter
 import org.walktalkmeditate.pilgrim.data.photo.BitmapLoader
 import org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
+import org.walktalkmeditate.pilgrim.data.units.UnitsPreferencesRepository
 import org.walktalkmeditate.pilgrim.domain.ActivityType
+import org.walktalkmeditate.pilgrim.domain.WalkEventType
+import org.walktalkmeditate.pilgrim.honor.honorWalkRecordsForTests
+import org.walktalkmeditate.pilgrim.walk.honor.HonorHarness
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -111,7 +123,29 @@ class PromptsCoordinatorTest {
         photoAnalyzer: PhotoContextAnalyzer = newRealAnalyzer(),
         geocoder: PromptGeocoder = StubGeocoder(),
         practicePrefs: FakePracticePreferencesRepository = FakePracticePreferencesRepository(),
-        unitsPrefs: FakeUnitsPreferencesRepository = FakeUnitsPreferencesRepository(),
+        unitsPrefs: UnitsPreferencesRepository = FakeUnitsPreferencesRepository(),
+        threadsDossierBuilder: org.walktalkmeditate.pilgrim.core.threads.ThreadsDossierBuilder =
+            org.walktalkmeditate.pilgrim.core.threads.realThreadsDossierBuilderForTests(
+                context,
+                db,
+                org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository(initialThreadsAfterWalks = false),
+            ),
+        mlKitLanguageIdClient: MlKitLanguageIdClient = neverDetectsLanguageClient(),
+        // A FRESH instance per call (never shared/reused across tests) so
+        // each test's own install state starts from that instance's own
+        // `installed = false` — see `generateAll installs TranscriptNlp
+        // itself...` below, which additionally resets the underlying
+        // static TranscriptNlp/VaderSentiment singletons to prove this
+        // isn't just riding a previous test's incidental global install.
+        threadsAnalysisEnvironment: org.walktalkmeditate.pilgrim.core.threads.ThreadsAnalysisEnvironment =
+            org.walktalkmeditate.pilgrim.core.threads.ThreadsAnalysisEnvironment(
+                context,
+                org.walktalkmeditate.pilgrim.core.threads.WordNetLexicon(context, json),
+            ),
+        honorEnabled: Boolean = false,
+        wayStore: WayStore = WayStore({ File(context.cacheDir, "prompts-ways-${System.nanoTime()}") }),
+        installedRoute: suspend () -> PilgrimagePackageManager.Installed? = { null },
+        defaultDispatcher: kotlinx.coroutines.CoroutineDispatcher = dispatcher,
     ): PromptsCoordinator = PromptsCoordinator(
         repository = repository,
         customStyleStore = customStyleStore,
@@ -121,7 +155,28 @@ class PromptsCoordinatorTest {
         practicePreferences = practicePrefs,
         unitsPreferences = unitsPrefs,
         appContext = context,
-        defaultDispatcher = dispatcher,
+        threadsDossierBuilder = threadsDossierBuilder,
+        mlKitLanguageIdClient = mlKitLanguageIdClient,
+        threadsAnalysisEnvironment = threadsAnalysisEnvironment,
+        releaseFlags = FixedReleaseFlags(honor = honorEnabled),
+        honorWalkRecords = honorWalkRecordsForTests(db, context, wayStore),
+        installedRoute = installedRoute,
+        defaultDispatcher = defaultDispatcher,
+    )
+
+    /** A [MlKitLanguageIdClient] that never detects a language — the safe
+     * default for tests that don't care about [ActivityContext.detectedLanguageCode]. */
+    private fun neverDetectsLanguageClient(): MlKitLanguageIdClient = MlKitLanguageIdClient(
+        object : LanguageIdentifierGateway {
+            override suspend fun identifyPossibleLanguages(text: String): List<LanguageGuess> = emptyList()
+        },
+    )
+
+    private fun fixedLanguageClient(languageTag: String): MlKitLanguageIdClient = MlKitLanguageIdClient(
+        object : LanguageIdentifierGateway {
+            override suspend fun identifyPossibleLanguages(text: String): List<LanguageGuess> =
+                listOf(LanguageGuess(languageTag, 0.99f))
+        },
     )
 
     /**
@@ -233,33 +288,36 @@ class PromptsCoordinatorTest {
     }
 
     @Test
-    fun `buildContext keeps only MEDITATING intervals`() = runTest(dispatcher) {
+    fun `buildContext derives meditations from the walk's events in start order`() = runTest(dispatcher) {
         val walk = insertWalkRow()
+        // Inserted out of order; the DAO and the derivation both sort.
         listOf(
-            ActivityInterval(
-                walkId = walk.id,
-                startTimestamp = testStartTimestamp + 1_000L,
-                endTimestamp = testStartTimestamp + 91_000L,
-                activityType = ActivityType.MEDITATING,
-            ),
-            ActivityInterval(
-                walkId = walk.id,
-                startTimestamp = testStartTimestamp + 100_000L,
-                endTimestamp = testStartTimestamp + 200_000L,
-                activityType = ActivityType.WALKING,
-            ),
-            ActivityInterval(
-                walkId = walk.id,
-                startTimestamp = testStartTimestamp + 300_000L,
-                endTimestamp = testStartTimestamp + 360_000L,
-                activityType = ActivityType.MEDITATING,
-            ),
-        ).forEach { repository.recordActivityInterval(it) }
+            testStartTimestamp + 300_000L to WalkEventType.MEDITATION_START,
+            testStartTimestamp + 360_000L to WalkEventType.MEDITATION_END,
+            testStartTimestamp + 1_000L to WalkEventType.MEDITATION_START,
+            testStartTimestamp + 91_000L to WalkEventType.MEDITATION_END,
+        ).forEach { (timestamp, type) ->
+            repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = timestamp, eventType = type))
+        }
+        // #223: activity_intervals is not a sittings source, so neither
+        // of these rows may appear as a meditation.
+        listOf(ActivityType.MEDITATING, ActivityType.WALKING).forEach { type ->
+            repository.recordActivityInterval(
+                ActivityInterval(
+                    walkId = walk.id,
+                    startTimestamp = testStartTimestamp + 100_000L,
+                    endTimestamp = testStartTimestamp + 200_000L,
+                    activityType = type,
+                ),
+            )
+        }
 
         val ctx = newCoordinator().buildContext(walkId = walk.id, zone = nyZone)!!
-        assertEquals(2, ctx.meditations.size)
-        assertEquals(90L, ctx.meditations[0].durationSeconds)
-        assertEquals(60L, ctx.meditations[1].durationSeconds)
+        assertEquals(
+            listOf(testStartTimestamp + 1_000L, testStartTimestamp + 300_000L),
+            ctx.meditations.map { it.startDate },
+        )
+        assertEquals(listOf(90L, 60L), ctx.meditations.map { it.durationSeconds })
     }
 
     @Test
@@ -512,6 +570,404 @@ class PromptsCoordinatorTest {
 
         val prompts = coordinator.generateAll(walkId = walk.id, zone = nyZone)
         assertNotNull(prompts.firstOrNull { it.text.contains("min/mi") })
+    }
+
+    @Test
+    fun `buildContext eventless walk is a wander with no pauses`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        val ctx = newCoordinator().buildContext(walkId = walk.id, zone = nyZone)!!
+        assertEquals(PracticeMode.Wander, ctx.mode)
+        assertNull(ctx.seekStory)
+        assertEquals(emptyList<PauseContext>(), ctx.pauses)
+        assertEquals(0.0, ctx.ascentMeters!!, 1e-9)
+        assertEquals(0.0, ctx.descentMeters!!, 1e-9)
+        assertEquals(1_800L, ctx.durationSeconds)
+    }
+
+    @Test
+    fun `buildContext derives pauses from events and active duration`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        repository.recordEvent(
+            WalkEvent(walkId = walk.id, timestamp = testStartTimestamp + 600_000L, eventType = WalkEventType.PAUSED),
+        )
+        repository.recordEvent(
+            WalkEvent(walkId = walk.id, timestamp = testStartTimestamp + 900_000L, eventType = WalkEventType.RESUMED),
+        )
+
+        val ctx = newCoordinator().buildContext(walkId = walk.id, zone = nyZone)!!
+        assertEquals(
+            listOf(PauseContext(startDate = testStartTimestamp + 600_000L, durationSeconds = 300L)),
+            ctx.pauses,
+        )
+        assertEquals("wall clock minus paused time", 1_500L, ctx.durationSeconds)
+    }
+
+    @Test
+    fun `buildContext closes trailing unpaired pause at walk end`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        repository.recordEvent(
+            WalkEvent(walkId = walk.id, timestamp = testStartTimestamp + 1_500_000L, eventType = WalkEventType.PAUSED),
+        )
+
+        val ctx = newCoordinator().buildContext(walkId = walk.id, zone = nyZone)!!
+        assertEquals(
+            listOf(PauseContext(startDate = testStartTimestamp + 1_500_000L, durationSeconds = 300L)),
+            ctx.pauses,
+        )
+        assertEquals(1_500L, ctx.durationSeconds)
+    }
+
+    @Test
+    fun `buildContext seek events produce seek mode with sorted arrivals`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        repository.recordEvent(
+            WalkEvent(walkId = walk.id, timestamp = testStartTimestamp, eventType = WalkEventType.SEEK_MODE),
+        )
+        repository.recordEvent(
+            WalkEvent(walkId = walk.id, timestamp = testStartTimestamp + 1_200_000L, eventType = WalkEventType.SEEK_ARRIVAL),
+        )
+        repository.recordEvent(
+            WalkEvent(walkId = walk.id, timestamp = testStartTimestamp + 600_000L, eventType = WalkEventType.SEEK_ARRIVAL),
+        )
+
+        val ctx = newCoordinator().buildContext(walkId = walk.id, zone = nyZone)!!
+        assertEquals(PracticeMode.Seek, ctx.mode)
+        assertEquals(
+            listOf(testStartTimestamp + 600_000L, testStartTimestamp + 1_200_000L),
+            ctx.seekStory?.arrivalTimes,
+        )
+    }
+
+    @Test
+    fun `buildContext honor walk carries its Way's title and arrival`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        recordHonorEvents(walk, arrived = true)
+        val store = WayStore({ File(context.cacheDir, "prompts-ways-${System.nanoTime()}") })
+        val way = org.walktalkmeditate.pilgrim.data.honor.HonorWalkState(db, store).way()
+        store.save(way)
+        store.link(walk.uuid, way.id, arrival = null)
+
+        val ctx = newCoordinator(honorEnabled = true, wayStore = store).buildContext(walkId = walk.id, zone = nyZone)!!
+
+        assertEquals(PracticeMode.Honor, ctx.mode)
+        assertEquals(HonorStoryContext(wayTitle = "Morning loop", arrived = true, isOwnWalk = true), ctx.honorStory)
+    }
+
+    @Test
+    fun `buildContext honor walk whose Way is gone has no title`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        recordHonorEvents(walk, arrived = false)
+
+        val ctx = newCoordinator(honorEnabled = true).buildContext(walkId = walk.id, zone = nyZone)!!
+
+        assertEquals(HonorStoryContext(wayTitle = null, arrived = false), ctx.honorStory)
+    }
+
+    @Test
+    fun `buildContext honor walk is a wander with the flag off`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        recordHonorEvents(walk, arrived = true)
+
+        val ctx = newCoordinator(honorEnabled = false).buildContext(walkId = walk.id, zone = nyZone)!!
+
+        assertEquals(PracticeMode.Wander, ctx.mode)
+        assertNull(ctx.honorStory)
+    }
+
+    // A pilgrimage stage (pilgrimage-stage spec P3 §15, iOS `PromptListView.swift:226-246@7c200bf`).
+
+    private val installedFrances = PilgrimagePackageManager.Installed(
+        routeId = "camino-frances",
+        release = "v1.7.0",
+        route = PilgrimageWayImporter.route(from = PilgrimagePackageHarness.fixture("route.json")),
+    )
+
+    private suspend fun linkedStageWalk(store: WayStore, arrived: Boolean): Walk {
+        val walk = insertWalkRow()
+        recordHonorEvents(walk, arrived = arrived)
+        val stage = HonorHarness.stageWay(index = 4)
+        store.save(stage)
+        store.link(walk.uuid, stage.id, arrival = null)
+        return walk
+    }
+
+    @Test
+    fun `buildContext stage walk names the installed route and the stage's place on it`() = runTest(dispatcher) {
+        val store = WayStore({ File(context.cacheDir, "prompts-ways-${System.nanoTime()}") })
+        val walk = linkedStageWalk(store, arrived = true)
+
+        val ctx = newCoordinator(honorEnabled = true, wayStore = store, installedRoute = { installedFrances })
+            .buildContext(walkId = walk.id, zone = nyZone)!!
+
+        assertEquals(
+            HonorStoryContext(
+                wayTitle = "Saint-Jean-Pied-de-Port to Roncesvalles",
+                arrived = true,
+                routeName = "Camino de Santiago (Francés)",
+                stageLabel = "stage 5 of 33",
+            ),
+            ctx.honorStory,
+        )
+    }
+
+    @Test
+    fun `buildContext stage walk names its route by the slug once another route, or none, is installed`() = runTest(dispatcher) {
+        val store = WayStore({ File(context.cacheDir, "prompts-ways-${System.nanoTime()}") })
+        val walk = linkedStageWalk(store, arrived = false)
+        val norte = installedFrances.copy(routeId = "camino-norte")
+
+        val otherRoute = newCoordinator(honorEnabled = true, wayStore = store, installedRoute = { norte })
+            .buildContext(walkId = walk.id, zone = nyZone)!!
+        val noRoute = newCoordinator(honorEnabled = true, wayStore = store, installedRoute = { null })
+            .buildContext(walkId = walk.id, zone = nyZone)!!
+
+        assertEquals("camino-frances", otherRoute.honorStory?.routeName)
+        assertEquals("camino-frances", noRoute.honorStory?.routeName)
+        assertEquals("stage 5 of 33", noRoute.honorStory?.stageLabel)
+        assertEquals(false, noRoute.honorStory?.arrived)
+    }
+
+    /** iOS's `routeName` is nil without a Way, so the shared form follows (pilgrim-ios #122 item 3, matched). */
+    @Test
+    fun `buildContext stage walk whose Way is gone has no route, and the package is never asked`() = runTest(dispatcher) {
+        val store = WayStore({ File(context.cacheDir, "prompts-ways-${System.nanoTime()}") })
+        val walk = insertWalkRow()
+        recordHonorEvents(walk, arrived = true)
+        store.link(walk.uuid, WayStore.stageWayId("camino-frances", 4), arrival = null)
+        var asked = 0
+
+        val ctx = newCoordinator(honorEnabled = true, wayStore = store, installedRoute = { asked++; installedFrances })
+            .buildContext(walkId = walk.id, zone = nyZone)!!
+
+        assertEquals(HonorStoryContext(wayTitle = null, arrived = true), ctx.honorStory)
+        assertEquals(0, asked)
+    }
+
+    private suspend fun recordHonorEvents(walk: Walk, arrived: Boolean) {
+        repository.recordEvent(
+            WalkEvent(walkId = walk.id, timestamp = testStartTimestamp, eventType = WalkEventType.HONOR_MODE),
+        )
+        if (arrived) {
+            repository.recordEvent(
+                WalkEvent(walkId = walk.id, timestamp = testStartTimestamp + 900_000L, eventType = WalkEventType.HONOR_ARRIVAL),
+            )
+        }
+    }
+
+    @Test
+    fun `buildContext computes ascent and descent from altitude samples`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        listOf(100.0, 130.0, 110.0).forEachIndexed { i, altitude ->
+            repository.recordAltitude(
+                AltitudeSample(
+                    walkId = walk.id,
+                    timestamp = testStartTimestamp + i * 60_000L,
+                    altitudeMeters = altitude,
+                ),
+            )
+        }
+
+        val ctx = newCoordinator().buildContext(walkId = walk.id, zone = nyZone)!!
+        assertEquals(30.0, ctx.ascentMeters!!, 1e-9)
+        assertEquals(20.0, ctx.descentMeters!!, 1e-9)
+    }
+
+    // --- U9: live threadsDossier + detectedLanguageCode wiring ------------------
+
+    private val threadsWordyText = "I was walking and I have to say I think about music because I can think about " +
+        "music too and I will think about music again since I have so many things I want and need. " +
+        "The river was wide and calm and I noticed the river every single time I walked beside the river " +
+        "today, tracing its edge with my eyes."
+
+    @Test
+    fun `buildContext populates threadsDossier from the real builder when the toggle is on`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        recordingForWalk(walk, threadsWordyText)
+        val toggledOnBuilder = org.walktalkmeditate.pilgrim.core.threads.realThreadsDossierBuilderForTests(
+            context,
+            db,
+            org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository(initialThreadsAfterWalks = true),
+        )
+        val coordinator = newCoordinator(threadsDossierBuilder = toggledOnBuilder)
+
+        val ctx = coordinator.buildContext(walkId = walk.id, zone = nyZone)!!
+
+        assertNotNull("toggle-gated dossier must be present when threadsAfterWalks is on", ctx.threadsDossier)
+        assertTrue(ctx.threadsDossier!!.startsWith("**Thought threads (on-device linguistic analysis):**"))
+    }
+
+    @Test
+    fun `buildContext leaves threadsDossier null when the toggle is off`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        recordingForWalk(walk, threadsWordyText)
+        // newCoordinator()'s default builder is wired with the toggle off.
+        val ctx = newCoordinator().buildContext(walkId = walk.id, zone = nyZone)!!
+
+        assertNull(ctx.threadsDossier)
+    }
+
+    @Test
+    fun `buildContext detects the language once over the joined transcript and stores the code`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        recordingForWalk(walk, "some text")
+        val coordinator = newCoordinator(mlKitLanguageIdClient = fixedLanguageClient("ja"))
+
+        val ctx = coordinator.buildContext(walkId = walk.id, zone = nyZone)!!
+
+        assertEquals("ja", ctx.detectedLanguageCode)
+    }
+
+    @Test
+    fun `buildContext leaves detectedLanguageCode null when there is no speech`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        val coordinator = newCoordinator(mlKitLanguageIdClient = fixedLanguageClient("ja"))
+
+        val ctx = coordinator.buildContext(walkId = walk.id, zone = nyZone)!!
+
+        assertNull(ctx.detectedLanguageCode)
+    }
+
+    @Test
+    fun `buildContext swallows a dossier builder throw and returns a dossier-less context`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        recordingForWalk(walk, threadsWordyText)
+        // ThreadsDossierBuilder is final, so the throw is injected via its
+        // preferences collaborator — build()'s first internal read.
+        val throwingPrefs = object :
+            org.walktalkmeditate.pilgrim.core.threads.ThreadsPreferencesRepository
+            by org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository() {
+            override val threadsAfterWalks: kotlinx.coroutines.flow.StateFlow<Boolean>
+                get() = throw IllegalStateException("dossier build blew up")
+        }
+        val throwingBuilder = org.walktalkmeditate.pilgrim.core.threads.realThreadsDossierBuilderForTests(
+            context,
+            db,
+            throwingPrefs,
+        )
+        val coordinator = newCoordinator(threadsDossierBuilder = throwingBuilder)
+
+        val ctx = coordinator.buildContext(walkId = walk.id, zone = nyZone)
+
+        assertNotNull("a dossier failure must never break context assembly", ctx)
+        assertNull(ctx!!.threadsDossier)
+    }
+
+    @Test
+    fun `buildContext swallows a language detection throw and returns a code-less context`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        recordingForWalk(walk, "some text")
+        val throwingLanguageClient = MlKitLanguageIdClient(
+            object : LanguageIdentifierGateway {
+                override suspend fun identifyPossibleLanguages(text: String): List<LanguageGuess> =
+                    throw IllegalStateException("language id blew up")
+            },
+        )
+        val coordinator = newCoordinator(mlKitLanguageIdClient = throwingLanguageClient)
+
+        val ctx = coordinator.buildContext(walkId = walk.id, zone = nyZone)
+
+        assertNotNull("a language-id failure must never break context assembly", ctx)
+        assertNull(ctx!!.detectedLanguageCode)
+    }
+
+    @Test
+    fun `generateAll feeds the detected language name into both a built-in AND a custom prompt`() = runTest(dispatcher) {
+        val walk = insertWalkRow()
+        recordingForWalk(walk, "some text")
+        val coordinator = newCoordinator(mlKitLanguageIdClient = fixedLanguageClient("ja"))
+        coordinator.saveCustomStyle(
+            CustomPromptStyle(id = "custom-1", title = "Custom", instruction = "Reflect", icon = "star"),
+        )
+        awaitStylesSize(1)
+
+        val ctx = coordinator.buildContext(walkId = walk.id, zone = nyZone)!!
+        val prompts = coordinator.generateAll(ctx, zone = nyZone)
+
+        val builtin = prompts.first { it.style != null }
+        val custom = prompts.first { it.customStyle != null }
+        assertTrue("built-in prompt must carry the resolved language name", builtin.text.contains("**Detected language:** Japanese"))
+        assertTrue("custom prompt must carry the SAME resolved language name — not recomputed as null", custom.text.contains("**Detected language:** Japanese"))
+    }
+
+    /**
+     * Records the thread each `distanceUnits` read happens on. That read
+     * is the first statement inside `generateAll`'s dispatcher hop, so it
+     * stands in for the whole render — including
+     * [AttentionDirectives.detect]'s lemmatization passes, the CPU cost
+     * this hop exists to keep off Main.
+     */
+    private class ThreadRecordingUnitsPreferences : UnitsPreferencesRepository {
+        val readThreads = java.util.concurrent.CopyOnWriteArrayList<String>()
+        private val flow = kotlinx.coroutines.flow.MutableStateFlow(UnitSystem.Metric)
+        override val distanceUnits: kotlinx.coroutines.flow.StateFlow<UnitSystem>
+            get() {
+                readThreads += Thread.currentThread().name
+                return flow
+            }
+
+        override suspend fun setDistanceUnits(value: UnitSystem) {
+            flow.value = value
+        }
+    }
+
+    @Test
+    fun `generateAll renders off the calling thread, never on the caller's`() = runTest {
+        val walk = insertWalkRow()
+        recordingForWalk(walk, threadsWordyText)
+        val units = ThreadRecordingUnitsPreferences()
+        val coordinator = newCoordinator(unitsPrefs = units, defaultDispatcher = Dispatchers.Default)
+        val ctx = coordinator.buildContext(walkId = walk.id, zone = nyZone)!!
+        units.readThreads.clear()
+        val callerThread = Thread.currentThread().name
+
+        coordinator.generateAll(ctx, zone = nyZone)
+
+        assertEquals("exactly one units read per render", 1, units.readThreads.size)
+        assertNotEquals(
+            "generateAll's CPU work must not run on its caller's thread — from a ViewModel that thread is Main",
+            callerThread,
+            units.readThreads.single(),
+        )
+    }
+
+    // --- C2 fix: buildContext installs TranscriptNlp itself ---------------
+
+    /**
+     * [org.walktalkmeditate.pilgrim.core.threads.AttentionDirectives.detect]
+     * is deliberately toggle-independent — it calls
+     * [org.walktalkmeditate.pilgrim.core.threads.TranscriptNlp.contentLemmaMentions]
+     * regardless of `threadsAfterWalks`, so `newCoordinator()`'s default
+     * toggle-OFF [org.walktalkmeditate.pilgrim.core.threads.ThreadsDossierBuilder]
+     * (which never touches the analyzer, and so never installs anything)
+     * must not be the only thing standing between this call and a crash.
+     * [resetTranscriptNlpInstall] forces the SAME "nothing has installed
+     * it yet" precondition a fresh process has — without it, an earlier
+     * test in this same JVM run (e.g. the U9 toggle-on tests above) could
+     * make this test pass vacuously regardless of whether the fix is
+     * actually wired up.
+     */
+    private fun resetTranscriptNlpInstall() {
+        val field = org.walktalkmeditate.pilgrim.core.threads.TranscriptNlp::class.java.getDeclaredField("lexicon")
+        field.isAccessible = true
+        field.set(org.walktalkmeditate.pilgrim.core.threads.TranscriptNlp, null)
+    }
+
+    @Test
+    fun `generateAll installs TranscriptNlp itself, without any manual install anywhere in the test`() = runTest(dispatcher) {
+        resetTranscriptNlpInstall()
+        val walk = insertWalkRow()
+        recordingForWalk(walk, threadsWordyText)
+        val coordinator = newCoordinator()
+
+        val prompts = coordinator.generateAll(walkId = walk.id, zone = nyZone)
+
+        assertTrue("must produce prompts without a pre-existing manual install", prompts.isNotEmpty())
+        assertTrue(
+            "AttentionDirectives' recurring-word directive needs TranscriptNlp installed to even run " +
+                "(it lemmatizes every spoken word) — finding its exact template text proves the coordinator " +
+                "installed the lexicon itself rather than merely not crashing",
+            prompts.any { it.text.contains("times across the recordings") },
+        )
     }
 
     /**

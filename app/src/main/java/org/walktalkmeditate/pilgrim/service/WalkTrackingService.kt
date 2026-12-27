@@ -13,11 +13,13 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import javax.inject.Provider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,17 +27,46 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.walktalkmeditate.pilgrim.MainActivity
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.audio.soundscape.SoundscapeOrchestrator
+import org.walktalkmeditate.pilgrim.audio.walk.UiAudioGate
+import org.walktalkmeditate.pilgrim.audio.walk.UiAudioGateKind
+import org.walktalkmeditate.pilgrim.audio.walk.UiAudioGateSignal
+import org.walktalkmeditate.pilgrim.core.flags.ReleaseFlags
+import org.walktalkmeditate.pilgrim.data.entity.Walk
+import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.data.units.UnitsPreferencesRepository
+import org.walktalkmeditate.pilgrim.domain.LocationPoint
+import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.domain.WalkState
+import org.walktalkmeditate.pilgrim.domain.isInProgress
+import org.walktalkmeditate.pilgrim.domain.seek.SeekChainCodec
+import org.walktalkmeditate.pilgrim.domain.seek.SeekDirectionHint
+import org.walktalkmeditate.pilgrim.domain.seek.SeekGlanceState
+import org.walktalkmeditate.pilgrim.domain.seek.SeekPoint
 import org.walktalkmeditate.pilgrim.location.LocationSource
+import org.walktalkmeditate.pilgrim.location.MockLocationReplay
+import org.walktalkmeditate.pilgrim.walk.HonorSettings
+import org.walktalkmeditate.pilgrim.walk.HonorStart
 import org.walktalkmeditate.pilgrim.walk.WalkController
+import org.walktalkmeditate.pilgrim.walk.WalkFinishedReceiver
+import org.walktalkmeditate.pilgrim.walk.WalkStartRequest
+import org.walktalkmeditate.pilgrim.walk.honor.HonorCommand
+import org.walktalkmeditate.pilgrim.walk.honor.HonorGlanceState
+import org.walktalkmeditate.pilgrim.walk.honor.HonorSession
+import org.walktalkmeditate.pilgrim.walk.seek.SeekPlacement
+import org.walktalkmeditate.pilgrim.walk.seek.SeekSonarSettings
+import org.walktalkmeditate.pilgrim.walk.seek.SeekStart
+import org.walktalkmeditate.pilgrim.walk.seek.SeekTrackerSession
 import org.walktalkmeditate.pilgrim.widget.DeepLinkTarget
 
 /**
@@ -67,10 +98,38 @@ class WalkTrackingService : Service() {
 
     @Inject lateinit var soundscapeOrchestrator: SoundscapeOrchestrator
 
+    @Inject lateinit var releaseFlags: Provider<ReleaseFlags>
+
+    @Inject lateinit var honorSessionProvider: Provider<HonorSession>
+
+    /** The UI's audio gates; resolved only with the release flag on. */
+    @Inject lateinit var uiAudioGateProvider: Provider<UiAudioGate>
+
+    /** The debug Way replayer's cleanup hook; a no-op in release. */
+    @Inject lateinit var mockLocationReplay: Provider<MockLocationReplay>
+
+    /** Seek in this process (plan U25); resolved only with the release flag on. */
+    @Inject lateinit var seekSessionProvider: Provider<SeekTrackerSession>
+
+    /** Resolved only with the release flag on: with it off, Seek runs in the UI process as it always has. */
+    private var seekSession: SeekTrackerSession? = null
+
+    /** Resolved only with the release flag on: with it off, nothing Honor is built here. */
+    private var honorSession: HonorSession? = null
+
+    /** The units the Honor glance speaks for this walk, fixed at its start (spec D §10.2). */
+    private var honorGlanceUnits: UnitSystem? = null
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var locationJob: Job? = null
     private var notificationJob: Job? = null
     private var stepFlushJob: Job? = null
+
+    /** Starts delivered while [locationJob] runs, used only if the one it began with has no walk. Main thread only. */
+    private val startsBehind = ArrayDeque<TrackerStartExtras>()
+
+    /** The latest start of any kind: stopping by it leaves the service up for one still on its way. */
+    private var lastStartId = 0
 
     /**
      * Latch: true once the controller has emitted any in-progress state
@@ -89,6 +148,7 @@ class WalkTrackingService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning.set(true)
+        mockLocationReplay.get().onTrackerStart()
         createNotificationChannel()
         notificationActions = WalkNotificationActions(
             pause = actionPendingIntent(ACTION_PAUSE, REQUEST_CODE_PAUSE),
@@ -100,8 +160,9 @@ class WalkTrackingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (val action = intent?.action) {
-            ACTION_START -> startTracking(intent)
+            ACTION_START -> startTracking(intent, redelivered = flags and START_FLAG_REDELIVERY != 0)
             ACTION_PAUSE,
             ACTION_RESUME,
             ACTION_START_MEDITATION,
@@ -109,15 +170,25 @@ class WalkTrackingService : Service() {
             ACTION_MARK_WAYPOINT,
             ACTION_FINISH,
             ACTION_DISCARD,
-            ACTION_SET_INTENTION -> handleControllerAction(action, intent)
+            ACTION_SET_INTENTION -> handleControllerAction(
+                action,
+                intent,
+                startId,
+                redelivered = flags and START_FLAG_REDELIVERY != 0,
+            )
             ACTION_SET_SOUNDSCAPE,
             ACTION_SELECT_SOUNDSCAPE,
             ACTION_CLEAR_SOUNDSCAPE_SELECTION -> handleSoundscapeAction(action, intent)
+            ACTION_UPDATE_SEEK_GLANCE -> handleSeekGlanceAction(intent)
+            ACTION_HONOR_COMMAND -> handleHonorCommand(intent, redelivered = flags and START_FLAG_REDELIVERY != 0)
+            ACTION_UI_AUDIO_GATE -> handleUiAudioGate(intent, redelivered = flags and START_FLAG_REDELIVERY != 0)
+            ACTION_SEEK_ANEW,
+            ACTION_SEEK_PREFERENCES,
+            ACTION_SEEK_SESSION -> handleSeekIntent(action, intent, redelivered = flags and START_FLAG_REDELIVERY != 0)
             null -> {
-                // START_REDELIVER_INTENT redelivers the LAST delivered
-                // intent (the original ACTION_START), so a null intent
-                // here is not the revival path — it only happens on a
-                // genuinely malformed start. We have no tracking pipeline
+                // START_REDELIVER_INTENT replays real intents, so a null
+                // intent here is not the revival path — it only happens on
+                // a genuinely malformed start. We have no tracking pipeline
                 // and would crash on the API 31+
                 // ForegroundServiceDidNotStartInTimeException timer. Bail.
                 stopSelf()
@@ -127,9 +198,10 @@ class WalkTrackingService : Service() {
         // (OEM power manager force-kill after the screen has been off for
         // ~30-40 min — the OnePlus/OxygenOS failure that ended long
         // backgrounded walks), the system revives the service AND
-        // redelivers the last ACTION_START intent. onStartCommand then
-        // receives ACTION_START again → startTracking() rebuilds the
-        // location pipeline against the still-unfinished Room walk. The
+        // redelivers every start it was ever delivered, in order: the
+        // ACTION_START, and each command sent after or before it (see
+        // decideWalkCommandAction). ACTION_START → startTracking() rebuilds
+        // the location pipeline against the still-unfinished Room walk. The
         // old START_NOT_STICKY rejected START_STICKY because that revives
         // with a NULL intent (no pipeline + API 31+ FGS-start-timeout
         // crash); START_REDELIVER_INTENT sidesteps both — the redelivered
@@ -154,6 +226,26 @@ class WalkTrackingService : Service() {
                 runCatching { backgroundWhisperAutoPlayer.stop() }
             }
         }
+        // Same shape: the session's actor runs on its own dispatcher, so
+        // joining it here can't wait on the main thread this blocks.
+        honorSession?.let { session ->
+            kotlinx.coroutines.runBlocking {
+                try {
+                    session.stop()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Honor session teardown failed: ${e::class.simpleName}")
+                }
+            }
+        }
+        seekSession?.let { session ->
+            kotlinx.coroutines.runBlocking {
+                try {
+                    session.stop()
+                } catch (e: Exception) {
+                    Log.w(TAG, "seek session teardown failed: ${e::class.simpleName}")
+                }
+            }
+        }
         scope.cancel()
         // Explicit teardown so the FGS notification is gone the moment
         // the service stops, not whenever the OS gets around to clearing
@@ -170,15 +262,33 @@ class WalkTrackingService : Service() {
         super.onDestroy()
     }
 
-    private fun startTracking(startIntent: Intent?) {
-        // Re-entrant START intents are a no-op: if the pipeline is already
-        // live, cancelling and relaunching would race the old subscription's
+    private fun startTracking(startIntent: Intent?, redelivered: Boolean) {
+        // Absent (legacy intent, notification revival) or unknown mode
+        // values collapse to Wander. Restored walks ignore the extras
+        // entirely — their mode is re-derived from the persisted marker.
+        val honorEnabled = releaseFlags.get().honor
+        val extras = startExtrasFrom(startIntent, honorEnabled, redelivered)
+        // Re-entrant START intents never relaunch a live pipeline:
+        // cancelling and relaunching would race the old subscription's
         // awaitClose cleanup against the new one's subscribe and produce
-        // duplicate route samples in the window between.
-        if (locationJob?.isActive == true) return
-
-        val intentionExtra = startIntent?.getStringExtra(EXTRA_INTENTION)
-        val isFreshStart = startIntent?.getBooleanExtra(EXTRA_FRESH_START, false) == true
+        // duplicate route samples in the window between. They count only
+        // if the start being resolved turns out to have no walk.
+        if (locationJob?.isActive == true) {
+            startsBehind += extras
+            return
+        }
+        startsBehind.clear()
+        // The gates hold before the session, and the arbiter it builds, read
+        // them: what this process knew of the UI's gates is stale once a
+        // pipeline (re)starts, until the UI answers the session's bumped
+        // gate generation.
+        if (honorEnabled) {
+            uiAudioGateProvider.get().holdUntilRefreshed()
+            honorSession = honorSessionProvider.get()
+        }
+        if (SeekPlacement.of(honorEnabled) == SeekPlacement.TRACKER) {
+            seekSession = seekSessionProvider.get()
+        }
 
         // API 34+ rejects startForeground(type=location) with SecurityException
         // if FINE location isn't granted at that moment; API 33+ silently
@@ -230,51 +340,23 @@ class WalkTrackingService : Service() {
             //     adopts the existing walk; the `isFreshStart` insert is
             //     skipped.
             // restoreActiveWalk is only meaningful when the controller
-            // is Idle — Finished walks are already closed in Room.
-            val currentState = controller.state.value
-            val restored = if (currentState is WalkState.Idle) {
-                runCatching { controller.restoreActiveWalk() }
-                    .onFailure { Log.w(TAG, "restoreActiveWalk on revival failed", it) }
-                    .getOrNull()
-            } else {
-                null
+            // is Idle — Finished walks are already closed in Room. A
+            // start carrying a Begin-minted uuid is resolved against
+            // Room before anything is inserted (WalkTrackingStarter).
+            val starter = WalkTrackingStarter(controller, repository, honorSession, seekSession, ::lastKnownFix)
+            val tracked = starter.resolveInTurn(extras) { startsBehind.removeFirstOrNull() }
+            if (tracked == null) {
+                stopSelf(lastStartId)
+                return@launch
             }
-            when (decideStartAction(currentState, isFreshStart, hasRestoredWalk = restored != null)) {
-                StartAction.StartFresh -> {
-                    // No walk in Room yet — UI is asking us to create
-                    // one (either fresh Idle launch or the
-                    // second-walk-in-cached-tracker Finished path).
-                    // Failure here (e.g. controller already non-Idle
-                    // from a fast race) is logged and swallowed so the
-                    // pipeline still proceeds against whatever state
-                    // the controller landed in.
-                    try {
-                        controller.startWalk(intentionExtra)
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (e: IllegalStateException) {
-                        Log.w(TAG, "fresh ACTION_START rejected: ${e.message}")
-                    }
-                }
-                StartAction.AdoptRestored -> {
-                    // restoreActiveWalk already adopted an in-progress
-                    // walk — the location collector below will record
-                    // against it. No further dispatch needed.
-                }
-                StartAction.StopNoWalk -> {
-                    Log.w(TAG, "ACTION_START with no actionable walk — stopping (state=$currentState, isFreshStart=$isFreshStart)")
-                    stopSelf()
-                    return@launch
-                }
-                StartAction.IgnoreInProgress -> {
-                    // Controller already in-progress (Active/Paused/
-                    // Meditating). A redundant ACTION_START in this
-                    // state shouldn't double-start; the collector below
-                    // resubscribes to GPS for the live walk.
-                }
-            }
+            honorGlanceUnits = tracked.honorGlanceUnits
+            // After the restore and the start decision, as the whisper
+            // auto-player is wired: the session replaces any session a
+            // cached process still holds.
+            val honorTap = starter.startHonor(scope)
+            starter.startSeek(scope)
             try {
-                locationSource.locationFlow().collect { point ->
+                collectWalkFixes(locationSource.locationFlow(), honorTap) { point ->
                     controller.recordLocation(point)
                 }
             } catch (e: SecurityException) {
@@ -286,6 +368,9 @@ class WalkTrackingService : Service() {
             }
         }
 
+        // Still running when a start with no walk left the service up for the next one.
+        notificationJob?.cancel()
+        stepFlushJob?.cancel()
         notificationJob = scope.launch {
             // Observe controller state AND units preference: a Settings
             // toggle from Metric→Imperial mid-walk must re-render the
@@ -297,7 +382,17 @@ class WalkTrackingService : Service() {
             // `notificationFingerprint` reads `unitsPreferences.distanceUnits.value`
             // synchronously) keeps the existing decideStateAction path
             // untouched.
-            combine(controller.state, unitsPreferences.distanceUnits) { state, _ -> state }
+            // The Honor glance joins the same collector: a changed glance
+            // re-renders at once, and the fingerprint decides whether the
+            // words changed (spec D §10.3).
+            val honorGlance = honorSession?.glance ?: flowOf(null)
+            val trackerSeekGlance = seekSession?.glance ?: flowOf(null)
+            combine(
+                controller.state,
+                unitsPreferences.distanceUnits,
+                honorGlance,
+                trackerSeekGlance,
+            ) { state, _, _, _ -> state }
                 .collect { state ->
                     val (nextLatch, action) = decideStateAction(state, hasBeenActive)
                     hasBeenActive = nextLatch
@@ -311,6 +406,7 @@ class WalkTrackingService : Service() {
                             // For Idle-after-in-progress (Stage 9.5-C
                             // discard), same reasoning: the walk row was
                             // just cascade-deleted, no point re-rendering.
+                            announceIfFinished(state)
                             stopSelf()
                         }
                         StateAction.UpdateNotification -> updateNotification(state)
@@ -318,32 +414,11 @@ class WalkTrackingService : Service() {
                 }
         }
 
-        // Persist the step count every 30s while Active so an OEM
-        // mid-walk kill (e.g. OnePlus o-kill at 24min in walk 16) can
-        // be recovered with the last live counter. Previously
-        // `updateSteps` fired only on the Finish path
-        // (WalkEffect.PersistWalk), so any kill-then-recoverStaleWalks
-        // path produced a NULL `walk.steps` and the Steps row hid on
-        // the summary. `collectLatest` rotates the inner block on
-        // state changes so the ticker auto-cancels when leaving
-        // Active.
+        // The walk screen runs in the UI process and shows the saved
+        // count, and a restored or recovered walk has nothing else to
+        // go on after an OEM kills this process mid-walk.
         stepFlushJob = scope.launch {
-            controller.state.collectLatest { state ->
-                if (state is org.walktalkmeditate.pilgrim.domain.WalkState.Active) {
-                    val walkId = state.walk.walkId
-                    while (isActive) {
-                        delay(STEP_FLUSH_INTERVAL_MS)
-                        val steps = controller.liveSteps.value ?: continue
-                        try {
-                            repository.updateSteps(walkId, steps)
-                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                            throw ce
-                        } catch (t: Throwable) {
-                            Log.w(TAG, "step flush failed for walk $walkId", t)
-                        }
-                    }
-                }
-            }
+            saveStepsWhileActive(controller.state, { controller.liveSteps.value }, repository::updateSteps)
         }
 
         // Whisper proximity auto-play runs HERE (in :tracker) rather than
@@ -378,7 +453,7 @@ class WalkTrackingService : Service() {
             // Stop it so we don't leave a started-but-unpromoted service
             // lingering, matching the null-intent bail path above.
             Log.w(TAG, "ignoring $action — no active walk pipeline")
-            stopSelf()
+            stopSelf(lastStartId)
             return
         }
         when (action) {
@@ -399,7 +474,176 @@ class WalkTrackingService : Service() {
         }
     }
 
-    private fun handleControllerAction(action: String, intent: Intent?) {
+    /**
+     * U10 glance intake: the UI-process [org.walktalkmeditate.pilgrim
+     * .walk.seek.SeekOrchestrator] publishes a changed seek glance over
+     * the [org.walktalkmeditate.pilgrim.walk.WalkActionPublisher]
+     * intent channel; this process (the renderer) stores it and
+     * re-renders immediately — a changed glance is a notify trigger,
+     * not something to sit on until the next state emission. Port spec:
+     * docs/parity/2026-07-14-port-seek-glance-u10.md B3.
+     */
+    private fun handleSeekGlanceAction(intent: Intent?) {
+        when (decideSeekGlanceAction(pipelineActive = locationJob?.isActive == true)) {
+            SeekGlanceAction.StopNoPipeline -> {
+                // Mirror the soundscape-action guard: a stray glance
+                // intent must not leave a started-but-unpromoted service
+                // lingering.
+                Log.w(TAG, "ignoring seek glance — no active walk pipeline")
+                stopSelf(lastStartId)
+            }
+            SeekGlanceAction.StoreAndRender -> {
+                latestSeekGlance = seekGlanceFromExtras(
+                    present = intent?.getBooleanExtra(EXTRA_SEEK_GLANCE_PRESENT, false) == true,
+                    bucketMeters = intent?.getIntExtra(EXTRA_SEEK_GLANCE_BUCKET, 0) ?: 0,
+                    directionName = intent?.getStringExtra(EXTRA_SEEK_GLANCE_DIRECTION),
+                    isComplete = intent?.getBooleanExtra(EXTRA_SEEK_GLANCE_COMPLETE, false) == true,
+                )
+                updateNotification(controller.state.value)
+            }
+        }
+    }
+
+    /**
+     * A walker's command from a card or the listening chip. The OS
+     * redelivers every start after a kill, commands included; a replayed
+     * skip or rate would act twice, so a redelivered command is dropped
+     * here, and the session's sequence number drops any replay that
+     * slips past (plan U17, the non-redelivery rule).
+     */
+    private fun handleHonorCommand(intent: Intent?, redelivered: Boolean) {
+        val action = decideHonorCommandAction(
+            honorEnabled = releaseFlags.get().honor,
+            redelivered = redelivered,
+            pipelineActive = locationJob?.isActive == true,
+        )
+        when (action) {
+            HonorCommandAction.StopNoPipeline -> {
+                Log.w(TAG, "ignoring an Honor command — no active walk pipeline")
+                stopSelf(lastStartId)
+            }
+            HonorCommandAction.Ignore -> Log.i(TAG, "Honor command ignored (redelivered=$redelivered)")
+            HonorCommandAction.Apply -> {
+                val seq = intent?.getLongExtra(EXTRA_HONOR_COMMAND_SEQ, 0L) ?: 0L
+                val command = honorCommandFromExtras(
+                    kind = intent?.getStringExtra(EXTRA_HONOR_COMMAND),
+                    momentId = intent?.getStringExtra(EXTRA_HONOR_MOMENT_ID),
+                    fraction = intent?.getDoubleExtra(EXTRA_HONOR_SCRUB_FRACTION, 0.0) ?: 0.0,
+                )
+                if (command == null || seq <= 0L) {
+                    Log.w(TAG, "malformed Honor command dropped")
+                    return
+                }
+                honorSession?.command(seq, command)
+            }
+        }
+    }
+
+    /**
+     * A guide prompt or a recording starting or ending in the UI (plan U18).
+     * The OS redelivers every start after a kill, gate intents included; a
+     * replayed start's Binder can outlive the gate it held, so a redelivered
+     * gate is dropped, and the UI re-sends its gates for the bumped
+     * generation instead.
+     */
+    private fun handleUiAudioGate(intent: Intent?, redelivered: Boolean) {
+        val action = decideUiAudioGateAction(
+            honorEnabled = releaseFlags.get().honor,
+            redelivered = redelivered,
+            pipelineActive = locationJob?.isActive == true,
+        )
+        when (action) {
+            UiAudioGateAction.StopNoPipeline -> {
+                Log.w(TAG, "ignoring a UI audio gate — no active walk pipeline")
+                stopSelf(lastStartId)
+            }
+            UiAudioGateAction.Ignore -> Log.i(TAG, "UI audio gate ignored (redelivered=$redelivered)")
+            UiAudioGateAction.Apply -> {
+                val signal = uiAudioGateSignalFromExtras(intent)
+                if (signal == null) {
+                    Log.w(TAG, "malformed UI audio gate dropped")
+                    return
+                }
+                uiAudioGateProvider.get().apply(signal)
+            }
+        }
+    }
+
+    /**
+     * "Seek anew", the walker's sonar settings, or a seek session handed
+     * over after its walk started, for the seek session here (plan U25). A
+     * redelivered one is dropped: it already acted before the kill, and the
+     * row it wrote is what a revival reads.
+     */
+    private fun handleSeekIntent(action: String, intent: Intent?, redelivered: Boolean) {
+        val decision = decideSeekIntentAction(
+            placement = SeekPlacement.of(releaseFlags.get().honor),
+            redelivered = redelivered,
+            pipelineActive = locationJob?.isActive == true,
+        )
+        when (decision) {
+            SeekIntentAction.StopNoPipeline -> {
+                Log.w(TAG, "ignoring a seek intent — no active walk pipeline")
+                stopSelf(lastStartId)
+            }
+            SeekIntentAction.Ignore -> Log.i(TAG, "seek intent ignored (redelivered=$redelivered)")
+            SeekIntentAction.Apply -> applySeekIntent(action, intent)
+        }
+    }
+
+    private fun applySeekIntent(action: String, intent: Intent?) {
+        val session = seekSession ?: return
+        when (action) {
+            ACTION_SEEK_SESSION -> {
+                val start = seekStartFromExtras(intent)
+                if (start == null) {
+                    Log.w(TAG, "malformed seek session dropped")
+                    return
+                }
+                scope.launch {
+                    try {
+                        val result = session.attach(scope, start, controller.state)
+                        Log.i(TAG, "late seek session: ${result::class.simpleName}")
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (e: Exception) {
+                        Log.e(TAG, "late seek session did not start (${e::class.simpleName}); the walk records on")
+                    }
+                }
+            }
+            else -> {
+                val seq = intent?.getLongExtra(EXTRA_SEEK_SEQ, 0L) ?: 0L
+                if (seq <= 0L) {
+                    Log.w(TAG, "unnumbered seek intent dropped")
+                    return
+                }
+                if (action == ACTION_SEEK_ANEW) {
+                    session.seekAnew(seq)
+                } else {
+                    session.applyPreferences(seq, seekSonarSettingsFromExtras(intent))
+                }
+            }
+        }
+    }
+
+    /** With Seek here, its glance is this process's own; otherwise the UI's last published one (U10). */
+    private fun currentSeekGlance(): SeekGlanceState? = seekSession?.glance?.value ?: latestSeekGlance
+
+    /**
+     * The system's last fix, for a fresh Honor session's Begin input: the
+     * nearest thing `:tracker` has to iOS's replayed pre-Start fix. Bounded
+     * so a slow provider only delays the first recorded sample briefly.
+     */
+    private suspend fun lastKnownFix(): LocationPoint? = try {
+        withTimeoutOrNull(LAST_KNOWN_FIX_TIMEOUT_MS) { locationSource.lastKnownLocation() }
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (e: Exception) {
+        Log.w(TAG, "last known fix unavailable: ${e::class.simpleName}")
+        null
+    }
+
+    private fun handleControllerAction(action: String, intent: Intent?, startId: Int, redelivered: Boolean) {
         scope.launch {
             // Robustness path: if service was destroyed
             // (locationJob inactive) but a UI action or
@@ -411,22 +655,33 @@ class WalkTrackingService : Service() {
             // process remains and Room still holds the active walk —
             // ACTION_FINISH on such a recreated service used to no-
             // op and the walk would never get its end_timestamp set.
-            if (locationJob?.isActive != true) {
-                val restored = runCatching { controller.restoreActiveWalk() }
-                    .onFailure { Log.w(TAG, "restoreActiveWalk in action handler failed", it) }
-                    .getOrNull()
-                if (restored == null && controller.state.value is WalkState.Idle) {
-                    Log.w(TAG, "no active walk to apply $action to — bailing")
+            if (!redelivered && !isPipelineActive()) {
+                try {
+                    controller.restoreActiveWalk()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(TAG, "restoreActiveWalk in action handler failed", t)
+                }
+            }
+            when (decideWalkCommandAction(redelivered, isPipelineActive(), controller.state.value.isInProgress)) {
+                WalkCommandAction.Ignore -> {
+                    Log.i(TAG, "ignoring replayed $action")
+                    return@launch
+                }
+                WalkCommandAction.Stop -> {
+                    Log.w(TAG, "no walk to apply $action to (replayed=$redelivered) — bailing")
                     // Clear any orphan notification posted by a prior
                     // process instance (FGS notifications are normally
                     // cleared on service-destroy, but a stale
                     // notification can outlive abnormal process
                     // termination).
                     getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
-                    stopSelf()
+                    stopSelf(startId)
                     return@launch
                 }
-                Log.i(TAG, "applying $action on restored walk (service was inactive)")
+                WalkCommandAction.Apply ->
+                    if (!isPipelineActive()) Log.i(TAG, "applying $action on restored walk (service was inactive)")
             }
             try {
                 when (action) {
@@ -467,8 +722,19 @@ class WalkTrackingService : Service() {
                 // collector + notification observer) survive.
                 Log.w(TAG, "controller action $action failed", t)
             }
+            // Only the pipeline's state observer stops the service when a walk ends.
+            if (!isPipelineActive() && !controller.state.value.isInProgress) {
+                announceIfFinished(controller.state.value)
+                stopSelf(startId)
+            }
         }
     }
+
+    private fun announceIfFinished(state: WalkState) {
+        if (state is WalkState.Finished) WalkFinishedReceiver.announce(this, state.walk.walkId)
+    }
+
+    private fun isPipelineActive(): Boolean = locationJob?.isActive == true
 
     private fun hasRequiredPermissions(): Boolean {
         val ctx = applicationContext
@@ -543,7 +809,16 @@ class WalkTrackingService : Service() {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText(walkNotificationText(this, state, unitsPreferences.distanceUnits.value))
+            .setContentText(
+                walkNotificationText(
+                    this,
+                    state,
+                    unitsPreferences.distanceUnits.value,
+                    currentSeekGlance(),
+                    honorSession?.glance?.value,
+                    honorUnits(),
+                ),
+            )
             .setOngoing(true)
             .setShowWhen(false)
             .setOnlyAlertOnce(true)
@@ -569,52 +844,49 @@ class WalkTrackingService : Service() {
     }
 
     /**
-     * State-class fingerprint + 5 m distance bucket. The notification
-     * text formats distance with `%.2f km` (HALF_UP rounding at the
-     * 0.005 km = 5 m boundary), so a 10 m bucket would skip every
-     * second display tick — visible as up to 5 m of stale km on the
-     * notification. 5 m alignment matches the rounding boundary
-     * exactly. Notify-rate stays in the ~100/walk range (vs the
-     * untrottled ~5400/walk), well below any vendor's update-
-     * suppression threshold.
+     * State-class fingerprint + 5 m distance bucket (wander) or the
+     * seek glance (Active seek). The wander notification text formats
+     * distance with `%.2f km` (HALF_UP rounding at the 0.005 km = 5 m
+     * boundary), so a 10 m bucket would skip every second display tick
+     * — visible as up to 5 m of stale km on the notification. 5 m
+     * alignment matches the rounding boundary exactly. Notify-rate
+     * stays in the ~100/walk range (vs the untrottled ~5400/walk),
+     * well below any vendor's update-suppression threshold. Active
+     * seek walks swap the distance component for the glance — the
+     * 100 m bucket IS the seek line's display rounding — plus a 15 s
+     * floor so the walked-distance prefix never goes long-stale
+     * (U10 port spec B4).
      */
     private var lastNotifiedFingerprint: Long = -1L
+    private var lastNotifyElapsedMillis: Long = 0L
+
+    /** The UI-process orchestrator's latest published glance (U10). */
+    private var latestSeekGlance: SeekGlanceState? = null
+
+    /** A revival without start extras has no fixed units; it speaks the ones this process reads. */
+    private fun honorUnits(): UnitSystem = honorGlanceUnits ?: unitsPreferences.distanceUnits.value
 
     private fun updateNotification(state: WalkState) {
-        val fingerprint = notificationFingerprint(state)
-        if (fingerprint == lastNotifiedFingerprint) return
+        val honorGlance = honorSession?.glance?.value
+        val fingerprint = notificationFingerprint(
+            state = state,
+            seekGlance = currentSeekGlance(),
+            unitsOrdinal = unitsPreferences.distanceUnits.value.ordinal.toLong(),
+            honorGlance = honorGlance,
+            honorUnits = honorUnits(),
+        )
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val notify = shouldNotify(
+            fingerprint = fingerprint,
+            lastFingerprint = lastNotifiedFingerprint,
+            floorApplies = notifyFloorApplies(state, honorGlance),
+            millisSinceLastNotify = nowElapsed - lastNotifyElapsedMillis,
+        )
+        if (!notify) return
         lastNotifiedFingerprint = fingerprint
+        lastNotifyElapsedMillis = nowElapsed
         val manager = getSystemService(NotificationManager::class.java)
         manager.notify(NOTIFICATION_ID, buildNotification(state))
-    }
-
-    private fun notificationFingerprint(state: WalkState): Long {
-        // Pack the state-class ordinal + 5m-bucketed distance + units
-        // ordinal into one Long. State-class change always re-renders
-        // (action set + text both depend on it); within a single
-        // state-class only crossing a 5m boundary re-renders, matching
-        // the displayed text's rounding granularity.
-        //
-        // The units ordinal MUST be in the fingerprint so a Settings
-        // toggle from Metric→Imperial (or vice versa) mid-walk forces
-        // the notification to re-render with the new unit. Without
-        // this, the notification would show stale km/mi until the
-        // user walked another 5m.
-        val classOrdinal = when (state) {
-            WalkState.Idle -> 0L
-            is WalkState.Active -> 1L
-            is WalkState.Paused -> 2L
-            is WalkState.Meditating -> 3L
-            is WalkState.Finished -> 4L
-        }
-        val distanceBucket = when (state) {
-            is WalkState.Active -> (state.walk.distanceMeters / 5.0).toLong()
-            is WalkState.Paused -> (state.walk.distanceMeters / 5.0).toLong()
-            is WalkState.Meditating -> (state.walk.distanceMeters / 5.0).toLong()
-            else -> 0L
-        }
-        val unitsOrdinal = unitsPreferences.distanceUnits.value.ordinal.toLong()
-        return classOrdinal * 100_000_000L + distanceBucket * 10L + unitsOrdinal
     }
 
     /**
@@ -652,6 +924,53 @@ class WalkTrackingService : Service() {
          *  keep recording. */
         IgnoreInProgress,
     }
+
+    /**
+     * What [handleSeekGlanceAction] should do given whether the location
+     * pipeline is live — pure per the [decideStateAction] precedent so
+     * the stray-intent stop path (a late glance intent after the tracker
+     * pipeline tore down) is unit-testable without a Hilt service.
+     */
+    internal enum class SeekGlanceAction { StopNoPipeline, StoreAndRender }
+
+    /** The replay guard on [StartAction.StartFresh] (plan U17's `:tracker` rules). */
+    internal enum class FreshStartAction {
+        /** A start the walker has just made, for a walk Room has never seen: insert it. */
+        Insert,
+
+        /** A redelivered start whose walk is still unfinished: adopt it, as any restored walk. */
+        AdoptExisting,
+
+        /** A redelivered start with no unfinished walk, or one whose Honor marker shows it finished. */
+        StopFinished,
+    }
+
+    /** What the location job does with the Honor session once the start has resolved. */
+    internal sealed interface HonorSessionAction {
+        /** No honor walk in progress: end any session a cached process holds. */
+        data object Stop : HonorSessionAction
+
+        /** Start or revive the session of [walkId]; the session decides which from Room. */
+        data class Start(val walkId: Long) : HonorSessionAction
+    }
+
+    internal enum class HonorCommandAction { StopNoPipeline, Ignore, Apply }
+
+    /** What the location job does with the seek session once the start has resolved (plan U25). */
+    internal sealed interface SeekSessionAction {
+        /** No seek walk in progress: end any session a cached process holds. */
+        data object Stop : SeekSessionAction
+
+        /** Start or revive the session of [walkId]; the session decides which from Room. */
+        data class Start(val walkId: Long) : SeekSessionAction
+    }
+
+    internal enum class SeekIntentAction { StopNoPipeline, Ignore, Apply }
+
+    internal enum class UiAudioGateAction { StopNoPipeline, Ignore, Apply }
+
+    /** What a walk command (pause, finish, discard, …) does on arrival. */
+    internal enum class WalkCommandAction { Stop, Ignore, Apply }
 
     companion object {
         /**
@@ -744,12 +1063,120 @@ class WalkTrackingService : Service() {
         const val ACTION_DISCARD = "org.walktalkmeditate.pilgrim.service.WalkTrackingService.DISCARD"
         const val ACTION_SET_INTENTION =
             "org.walktalkmeditate.pilgrim.service.WalkTrackingService.SET_INTENTION"
+        const val ACTION_UPDATE_SEEK_GLANCE =
+            "org.walktalkmeditate.pilgrim.service.WalkTrackingService.UPDATE_SEEK_GLANCE"
         const val ACTION_SET_SOUNDSCAPE =
             "org.walktalkmeditate.pilgrim.service.WalkTrackingService.SET_SOUNDSCAPE"
         const val ACTION_SELECT_SOUNDSCAPE =
             "org.walktalkmeditate.pilgrim.service.WalkTrackingService.SELECT_SOUNDSCAPE"
         const val ACTION_CLEAR_SOUNDSCAPE_SELECTION =
             "org.walktalkmeditate.pilgrim.service.WalkTrackingService.CLEAR_SOUNDSCAPE_SELECTION"
+        const val ACTION_HONOR_COMMAND =
+            "org.walktalkmeditate.pilgrim.service.WalkTrackingService.HONOR_COMMAND"
+
+        /** Extra: the uuid the Honor Begin use case minted for the walk, on
+         *  [ACTION_START]. The replay guard of a redelivered start. */
+        const val EXTRA_WALK_UUID = "extra.walk_uuid"
+
+        /** Extra: the Way an honor walk follows, on [ACTION_START]. Its
+         *  presence is what makes the start an Honor start. */
+        const val EXTRA_HONOR_WAY_ID = "extra.honor_way_id"
+
+        /** Extra: [HonorSettings.voicesEnabled], frozen at Start. Boolean. */
+        const val EXTRA_HONOR_VOICES_ENABLED = "extra.honor_voices_enabled"
+
+        /** Extra: [HonorSettings.softTapEnabled], frozen at Start. Boolean. */
+        const val EXTRA_HONOR_SOFT_TAP_ENABLED = "extra.honor_soft_tap_enabled"
+
+        /** Extra: the [UnitSystem] name the Honor glance speaks for the
+         *  walk (iOS fixes the Live Activity's units at its start). */
+        const val EXTRA_HONOR_GLANCE_UNITS = "extra.honor_glance_units"
+
+        /** Extra: the command's sequence number, rising across UI restarts. Long. */
+        const val EXTRA_HONOR_COMMAND_SEQ = "extra.honor_command_seq"
+
+        /** Extra: which [HonorCommand], by its wire name ([HONOR_COMMAND_SKIP] and the rest). */
+        const val EXTRA_HONOR_COMMAND = "extra.honor_command"
+
+        /** Extra: the moment a toggle, pause or resume, scrub, skip, or reply names. */
+        const val EXTRA_HONOR_MOMENT_ID = "extra.honor_moment_id"
+
+        /** Extra: a scrub's fraction of the voice. Double. */
+        const val EXTRA_HONOR_SCRUB_FRACTION = "extra.honor_scrub_fraction"
+
+        const val ACTION_UI_AUDIO_GATE =
+            "org.walktalkmeditate.pilgrim.service.WalkTrackingService.UI_AUDIO_GATE"
+
+        const val ACTION_SEEK_ANEW = "org.walktalkmeditate.pilgrim.service.WalkTrackingService.SEEK_ANEW"
+        const val ACTION_SEEK_PREFERENCES =
+            "org.walktalkmeditate.pilgrim.service.WalkTrackingService.SEEK_PREFERENCES"
+        const val ACTION_SEEK_SESSION = "org.walktalkmeditate.pilgrim.service.WalkTrackingService.SEEK_SESSION"
+
+        /** Extra: a seek intent's sequence number, rising across UI restarts. Long. */
+        const val EXTRA_SEEK_SEQ = "extra.seek_seq"
+
+        /** Extra: the hand-off's chain, as [SeekChainCodec] writes it. Its presence makes a start a seek hand-off. */
+        const val EXTRA_SEEK_CHAIN = "extra.seek_chain"
+
+        /** Extra: the clearing the pre-departure engine stood on. Int. */
+        const val EXTRA_SEEK_ACTIVE_INDEX = "extra.seek_active_index"
+
+        /** Extra: the duration chosen at setup. Int. */
+        const val EXTRA_SEEK_DURATION_MINUTES = "extra.seek_duration_minutes"
+
+        /** Extra: the celestial fog tint, absent under an ordinary sky. */
+        const val EXTRA_SEEK_TINT_HEX = "extra.seek_tint_hex"
+
+        /** Extra: the setup's seed, as its 64 bits. Long. */
+        const val EXTRA_SEEK_SEED = "extra.seek_seed"
+
+        /** Extra: when the seed was drawn. Long. */
+        const val EXTRA_SEEK_SEEDED_AT = "extra.seek_seeded_at"
+
+        /** Extra: the intention voiced at setup, which a reroll re-asks with. */
+        const val EXTRA_SEEK_INTENTION = "extra.seek_intention"
+
+        /** Extra: when the pre-departure engine's next pulse was due. Long; absent with none scheduled. */
+        const val EXTRA_SEEK_PULSE_DUE_AT = "extra.seek_pulse_due_at"
+
+        /** Extra: the pre-departure engine's distance to its clearing, in metres. Double; absent before a fix. */
+        const val EXTRA_SEEK_DISTANCE_METERS = "extra.seek_distance_meters"
+
+        /** Extra: the active fog's bucket as the ready screen drew it. Int; absent before it drew one. */
+        const val EXTRA_SEEK_FOG_BUCKET = "extra.seek_fog_bucket"
+
+        /** Extras: the walker's last fix on the ready screen. Doubles; absent before a fix. */
+        const val EXTRA_SEEK_WALKER_LATITUDE = "extra.seek_walker_latitude"
+        const val EXTRA_SEEK_WALKER_LONGITUDE = "extra.seek_walker_longitude"
+
+        /** Extra: the sonar switch. Boolean. */
+        const val EXTRA_SEEK_SONAR_ENABLED = "extra.seek_sonar_enabled"
+
+        /** Extra: the sonar volume, 0 to 1. Float. */
+        const val EXTRA_SEEK_SONAR_VOLUME = "extra.seek_sonar_volume"
+
+        /** Extra: the master Sounds switch. Boolean. */
+        const val EXTRA_SEEK_SOUNDS_ENABLED = "extra.seek_sounds_enabled"
+
+        /** Extra: which UI gate, by [org.walktalkmeditate.pilgrim.audio.walk.UiAudioGateKind.wireName]. */
+        const val EXTRA_UI_AUDIO_GATE = "extra.ui_audio_gate"
+
+        /** Extra: true for a gate that started, false for one that ended. Boolean. */
+        const val EXTRA_UI_AUDIO_GATE_HELD = "extra.ui_audio_gate_held"
+
+        /** Extra: the gate's sequence number, rising across UI restarts. Long. */
+        const val EXTRA_UI_AUDIO_GATE_SEQ = "extra.ui_audio_gate_seq"
+
+        /** Extra: a Bundle holding a started gate's Binder under [UI_AUDIO_GATE_TOKEN_KEY]. */
+        const val EXTRA_UI_AUDIO_GATE_TOKEN = "extra.ui_audio_gate_token"
+        const val UI_AUDIO_GATE_TOKEN_KEY = "token"
+
+        const val HONOR_COMMAND_TOGGLE_PLAYBACK = "toggle_playback"
+        const val HONOR_COMMAND_PAUSE_RESUME = "pause_resume"
+        const val HONOR_COMMAND_SCRUB = "scrub"
+        const val HONOR_COMMAND_SKIP = "skip"
+        const val HONOR_COMMAND_CYCLE_RATE = "cycle_rate"
+        const val HONOR_COMMAND_PLAY_REPLY = "play_reply"
 
         /** Extra: starting walk's intention text, or new intention on
          *  [ACTION_SET_INTENTION]. UTF-8 string, ≤140 chars (server-side
@@ -761,6 +1188,13 @@ class WalkTrackingService : Service() {
          *  START_REDELIVER_INTENT revival (where the service restores
          *  from an existing Room row). Boolean. */
         const val EXTRA_FRESH_START = "extra.fresh_start"
+
+        /** Extra: the walk's [org.walktalkmeditate.pilgrim.domain.WalkMode]
+         *  enum name on [ACTION_START]. Absent/unknown → Wander
+         *  (forward-compat, same convention as WalkEventType.UNKNOWN).
+         *  Only the fresh-start path consumes it; restore paths re-derive
+         *  mode from the persisted SEEK_MODE walk event. */
+        const val EXTRA_WALK_MODE = "extra.walk_mode"
 
         /** Extra: explicit Done-tap millis for [ACTION_END_MEDITATION].
          *  Long. Absent → service uses its own clock. */
@@ -774,6 +1208,23 @@ class WalkTrackingService : Service() {
          *  [ACTION_MARK_WAYPOINT]. */
         const val EXTRA_WAYPOINT_ICON = "extra.waypoint_icon"
 
+        /** Extra: whether [ACTION_UPDATE_SEEK_GLANCE] carries a glance.
+         *  Boolean; false ≙ iOS `seek: nil` — clears the stored glance
+         *  (mid-walk this happens right after a reveal, while the
+         *  engine's distance is null until the next fix). */
+        const val EXTRA_SEEK_GLANCE_PRESENT = "extra.seek_glance_present"
+
+        /** Extra: the glance's 100 m distance bucket in meters. Int. */
+        const val EXTRA_SEEK_GLANCE_BUCKET = "extra.seek_glance_bucket"
+
+        /** Extra: [org.walktalkmeditate.pilgrim.domain.seek
+         *  .SeekDirectionHint] enum name. Absent or unknown → no hint
+         *  (same forgiving-wire convention as [EXTRA_WALK_MODE]). */
+        const val EXTRA_SEEK_GLANCE_DIRECTION = "extra.seek_glance_direction"
+
+        /** Extra: the glance's terminal "seeking complete" flag. Boolean. */
+        const val EXTRA_SEEK_GLANCE_COMPLETE = "extra.seek_glance_complete"
+
         /** Extra: desired walk-long soundscape on/off for
          *  [ACTION_SET_SOUNDSCAPE]. Boolean. */
         const val EXTRA_SOUNDSCAPE_ON = "extra.soundscape_on"
@@ -786,6 +1237,7 @@ class WalkTrackingService : Service() {
         /** Persist `walk.steps` this often while Active so a mid-walk
          *  OEM kill recovers with the last live counter intact. */
         private const val STEP_FLUSH_INTERVAL_MS = 30_000L
+        private const val LAST_KNOWN_FIX_TIMEOUT_MS = 1_000L
         private const val CHANNEL_ID = "walk_tracking"
         private const val NOTIFICATION_ID = 1
         private const val REQUEST_CODE_CONTENT = 0
@@ -797,6 +1249,36 @@ class WalkTrackingService : Service() {
 
         fun startIntent(context: Context): Intent =
             Intent(context, WalkTrackingService::class.java).apply { action = ACTION_START }
+
+        /**
+         * Saves the live step count every [STEP_FLUSH_INTERVAL_MS] while a
+         * walk is Active. Keyed on the walk's id, not on the state: every
+         * GPS fix is a new Active state, and restarting the wait on each
+         * one meant it never ended while the walker moved.
+         */
+        internal suspend fun saveStepsWhileActive(
+            state: Flow<WalkState>,
+            liveSteps: () -> Int?,
+            save: suspend (walkId: Long, steps: Int) -> Unit,
+        ) {
+            state
+                .map { (it as? WalkState.Active)?.walk?.walkId }
+                .distinctUntilChanged()
+                .collectLatest { walkId ->
+                    if (walkId == null) return@collectLatest
+                    while (true) {
+                        delay(STEP_FLUSH_INTERVAL_MS)
+                        val steps = liveSteps() ?: continue
+                        try {
+                            save(walkId, steps)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "step flush failed for walk $walkId", t)
+                        }
+                    }
+                }
+        }
 
         /**
          * Pure decision: given the latest observed [state] and whether
@@ -868,5 +1350,337 @@ class WalkTrackingService : Service() {
             state is WalkState.Finished -> StartAction.StopNoWalk
             else -> StartAction.IgnoreInProgress
         }
+
+        // ─── U17 Honor (plan docs/plans/2026-09-29-001-feat-honor-groundwork-own-shared-walks-plan.md U17) ───
+
+        /**
+         * The replay guard for [StartAction.StartFresh]. The OS's
+         * redelivery is the main revival after an OEM kill, and it replays
+         * the original fresh start: Room, not the stale extras, says what
+         * that start still means. [walkWithUuid] is the walk under the
+         * start's uuid; [hasHonorMarker] whether that uuid survives only in
+         * its Honor marker (a finished walk the walker has since deleted).
+         * A [redelivered] start never inserts: a wander names no uuid, and a
+         * deleted walk leaves nothing to look up (issue #257).
+         */
+        internal fun decideFreshStart(
+            walkWithUuid: Walk?,
+            hasHonorMarker: Boolean,
+            redelivered: Boolean,
+        ): FreshStartAction = when {
+            walkWithUuid != null && walkWithUuid.endTimestamp == null -> FreshStartAction.AdoptExisting
+            walkWithUuid != null -> FreshStartAction.StopFinished
+            hasHonorMarker || redelivered -> FreshStartAction.StopFinished
+            else -> FreshStartAction.Insert
+        }
+
+        /**
+         * A redelivered command is never applied: it was meant for the walk
+         * that was live when it was sent, and the one live now can be a later
+         * one (issue #256). [WalkCommandAction.Stop] ends only the starts up to
+         * its own (`stopSelf(startId)`), so an ACTION_START queued behind it
+         * still revives the walk.
+         */
+        internal fun decideWalkCommandAction(
+            redelivered: Boolean,
+            pipelineActive: Boolean,
+            walkInProgress: Boolean,
+        ): WalkCommandAction = when {
+            redelivered -> if (pipelineActive) WalkCommandAction.Ignore else WalkCommandAction.Stop
+            pipelineActive || walkInProgress -> WalkCommandAction.Apply
+            else -> WalkCommandAction.Stop
+        }
+
+        /** An honor walk in progress gets its session; anything else ends the one a cached process holds. */
+        internal fun decideHonorSessionAction(state: WalkState): HonorSessionAction {
+            val walk = state.inProgressWalk()?.takeIf { it.mode == WalkMode.Honor }
+                ?: return HonorSessionAction.Stop
+            return HonorSessionAction.Start(walk.walkId)
+        }
+
+        /**
+         * A command with no pipeline must not leave a started-but-unpromoted
+         * service behind (the seek-glance guard's twin). A redelivered one is
+         * never applied: it already acted before the kill.
+         */
+        internal fun decideHonorCommandAction(
+            honorEnabled: Boolean,
+            redelivered: Boolean,
+            pipelineActive: Boolean,
+        ): HonorCommandAction = when {
+            !pipelineActive -> HonorCommandAction.StopNoPipeline
+            !honorEnabled || redelivered -> HonorCommandAction.Ignore
+            else -> HonorCommandAction.Apply
+        }
+
+        /** A seek walk in progress gets its session; anything else ends the one a cached process holds. */
+        internal fun decideSeekSessionAction(state: WalkState): SeekSessionAction {
+            val walk = state.inProgressWalk()?.takeIf { it.mode == WalkMode.Seek }
+                ?: return SeekSessionAction.Stop
+            return SeekSessionAction.Start(walk.walkId)
+        }
+
+        /**
+         * [decideHonorCommandAction]'s rule for the seek intents: with Seek in
+         * the UI process ([SeekPlacement.UI_PROCESS], the flag off) nothing
+         * here takes them, and a redelivered one already acted before the kill.
+         */
+        internal fun decideSeekIntentAction(
+            placement: SeekPlacement,
+            redelivered: Boolean,
+            pipelineActive: Boolean,
+        ): SeekIntentAction = when {
+            !pipelineActive -> SeekIntentAction.StopNoPipeline
+            placement != SeekPlacement.TRACKER || redelivered -> SeekIntentAction.Ignore
+            else -> SeekIntentAction.Apply
+        }
+
+        /**
+         * Pure decode of a seek hand-off's extras, on ACTION_START or
+         * [ACTION_SEEK_SESSION]: null without a chain, or with one that
+         * doesn't decode, which leaves the walk a seek walk with no guidance.
+         */
+        internal fun seekStartFromExtras(intent: Intent?): SeekStart? {
+            val chain = intent?.getStringExtra(EXTRA_SEEK_CHAIN)?.let(SeekChainCodec::decode) ?: return null
+            return SeekStart(
+                chain = chain,
+                activeIndex = intent.getIntExtra(EXTRA_SEEK_ACTIVE_INDEX, 0),
+                durationMinutes = intent.getIntExtra(EXTRA_SEEK_DURATION_MINUTES, 0),
+                tintHex = intent.getStringExtra(EXTRA_SEEK_TINT_HEX),
+                seed = intent.getLongExtra(EXTRA_SEEK_SEED, 0L),
+                seededAtEpochMillis = intent.getLongExtra(EXTRA_SEEK_SEEDED_AT, 0L),
+                intention = intent.getStringExtra(EXTRA_SEEK_INTENTION),
+                distanceToActiveMeters = intent.takeIf { it.hasExtra(EXTRA_SEEK_DISTANCE_METERS) }
+                    ?.getDoubleExtra(EXTRA_SEEK_DISTANCE_METERS, 0.0)
+                    ?.takeIf { it.isFinite() && it >= 0.0 },
+                fogBucket = intent.takeIf { it.hasExtra(EXTRA_SEEK_FOG_BUCKET) }?.getIntExtra(EXTRA_SEEK_FOG_BUCKET, 0),
+                walker = seekWalkerFromExtras(intent),
+                nextPulseDueAtMillis = intent.takeIf { it.hasExtra(EXTRA_SEEK_PULSE_DUE_AT) }
+                    ?.getLongExtra(EXTRA_SEEK_PULSE_DUE_AT, 0L),
+                sonar = seekSonarSettingsFromExtras(intent),
+            )
+        }
+
+        private fun seekWalkerFromExtras(intent: Intent): SeekPoint? {
+            if (!intent.hasExtra(EXTRA_SEEK_WALKER_LATITUDE) || !intent.hasExtra(EXTRA_SEEK_WALKER_LONGITUDE)) return null
+            val latitude = intent.getDoubleExtra(EXTRA_SEEK_WALKER_LATITUDE, Double.NaN)
+            val longitude = intent.getDoubleExtra(EXTRA_SEEK_WALKER_LONGITUDE, Double.NaN)
+            if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return null
+            return SeekPoint(latitude, longitude)
+        }
+
+        /** Pure decode of the sonar settings; a volume outside 0 to 1 is clamped, and NaN reads as silent. */
+        internal fun seekSonarSettingsFromExtras(intent: Intent?): SeekSonarSettings {
+            val volume = intent?.getFloatExtra(EXTRA_SEEK_SONAR_VOLUME, 0f) ?: 0f
+            return SeekSonarSettings(
+                sonarEnabled = intent?.getBooleanExtra(EXTRA_SEEK_SONAR_ENABLED, false) == true,
+                sonarVolume = if (volume.isNaN()) 0f else volume.coerceIn(0f, 1f),
+                soundsEnabled = intent?.getBooleanExtra(EXTRA_SEEK_SOUNDS_ENABLED, false) == true,
+            )
+        }
+
+        /** [decideHonorCommandAction]'s rule: a redelivered gate already acted before the kill. */
+        internal fun decideUiAudioGateAction(
+            honorEnabled: Boolean,
+            redelivered: Boolean,
+            pipelineActive: Boolean,
+        ): UiAudioGateAction = when {
+            !pipelineActive -> UiAudioGateAction.StopNoPipeline
+            !honorEnabled || redelivered -> UiAudioGateAction.Ignore
+            else -> UiAudioGateAction.Apply
+        }
+
+        /** Pure decode of [ACTION_UI_AUDIO_GATE]'s extras; an unknown gate or an unnumbered one decodes to null. */
+        internal fun uiAudioGateSignalFromExtras(intent: Intent?): UiAudioGateSignal? {
+            val kind = UiAudioGateKind.fromWire(intent?.getStringExtra(EXTRA_UI_AUDIO_GATE)) ?: return null
+            val seq = intent?.getLongExtra(EXTRA_UI_AUDIO_GATE_SEQ, 0L) ?: 0L
+            if (seq <= 0L) return null
+            return UiAudioGateSignal(
+                kind = kind,
+                held = intent?.getBooleanExtra(EXTRA_UI_AUDIO_GATE_HELD, false) == true,
+                seq = seq,
+                token = intent?.getBundleExtra(EXTRA_UI_AUDIO_GATE_TOKEN)?.getBinder(UI_AUDIO_GATE_TOKEN_KEY),
+            )
+        }
+
+        /** Pure decode of [ACTION_HONOR_COMMAND]'s extras; an unknown kind or a missing moment decodes to null. */
+        internal fun honorCommandFromExtras(kind: String?, momentId: String?, fraction: Double): HonorCommand? =
+            when (kind) {
+                HONOR_COMMAND_TOGGLE_PLAYBACK -> momentId?.let { HonorCommand.TogglePlayback(it) }
+                HONOR_COMMAND_PAUSE_RESUME -> momentId?.let { HonorCommand.PauseResume(it) }
+                HONOR_COMMAND_SCRUB -> momentId?.let { HonorCommand.Scrub(it, fraction) }
+                HONOR_COMMAND_SKIP -> momentId?.let { HonorCommand.Skip(it) }
+                HONOR_COMMAND_CYCLE_RATE -> HonorCommand.CycleRate
+                HONOR_COMMAND_PLAY_REPLY -> momentId?.let { HonorCommand.PlayReply(it) }
+                else -> null
+            }
+
+        /**
+         * Reads [ACTION_START]'s extras once. With [honorEnabled] off the
+         * uuid, the Way, and a seek hand-off are never read, so a stray Honor
+         * start is an ordinary one and the controller starts it as a wander,
+         * and a seek start is the UI-process seek it has always been.
+         */
+        internal fun startExtrasFrom(
+            intent: Intent?,
+            honorEnabled: Boolean,
+            redelivered: Boolean = false,
+        ): TrackerStartExtras {
+            val wayId = intent?.getStringExtra(EXTRA_HONOR_WAY_ID)?.takeIf { honorEnabled }
+            val honor = wayId?.let {
+                HonorStart(
+                    wayId = it,
+                    settings = HonorSettings(
+                        voicesEnabled = intent.getBooleanExtra(EXTRA_HONOR_VOICES_ENABLED, false),
+                        softTapEnabled = intent.getBooleanExtra(EXTRA_HONOR_SOFT_TAP_ENABLED, false),
+                    ),
+                )
+            }
+            return TrackerStartExtras(
+                isFreshStart = intent?.getBooleanExtra(EXTRA_FRESH_START, false) == true,
+                request = WalkStartRequest(
+                    intention = intent?.getStringExtra(EXTRA_INTENTION),
+                    mode = WalkMode.fromWire(intent?.getStringExtra(EXTRA_WALK_MODE)),
+                    walkUuid = intent?.getStringExtra(EXTRA_WALK_UUID)?.takeIf { honorEnabled },
+                    honor = honor,
+                    seek = seekStartFromExtras(intent)
+                        ?.takeIf { SeekPlacement.of(honorEnabled) == SeekPlacement.TRACKER },
+                ),
+                honorGlanceUnits = intent?.getStringExtra(EXTRA_HONOR_GLANCE_UNITS)
+                    ?.takeIf { honor != null }
+                    ?.let { name -> UnitSystem.entries.firstOrNull { it.name == name } },
+                isRedelivered = redelivered,
+            )
+        }
+
+        // ─── U10 seek glance (port spec
+        //     docs/parity/2026-07-14-port-seek-glance-u10.md B3/B4) ───
+
+        /** ≙ iOS `WalkActivityManager.timeThreshold = 15` s. */
+        internal const val SEEK_NOTIFY_FLOOR_MILLIS = 15_000L
+
+        internal fun decideSeekGlanceAction(pipelineActive: Boolean): SeekGlanceAction =
+            if (pipelineActive) SeekGlanceAction.StoreAndRender else SeekGlanceAction.StopNoPipeline
+
+        /**
+         * Pure decode of the [ACTION_UPDATE_SEEK_GLANCE] extras. An
+         * unknown direction name collapses to no hint rather than
+         * crashing on a stale intent from a future binary — the
+         * [org.walktalkmeditate.pilgrim.domain.WalkMode.fromWire]
+         * convention.
+         */
+        internal fun seekGlanceFromExtras(
+            present: Boolean,
+            bucketMeters: Int,
+            directionName: String?,
+            isComplete: Boolean,
+        ): SeekGlanceState? {
+            if (!present) return null
+            val direction = directionName?.let { name ->
+                SeekDirectionHint.entries
+                    .firstOrNull { it.name == name }
+            }
+            return SeekGlanceState(
+                distanceBucketMeters = bucketMeters,
+                directionHint = direction,
+                isComplete = isComplete,
+            )
+        }
+
+        /**
+         * Pack the state-class ordinal + a payload + the units ordinal
+         * into one Long. State-class change always re-renders (action
+         * set + text both depend on it); the units ordinal MUST be in
+         * the fingerprint so a Settings toggle from Metric→Imperial
+         * mid-walk re-renders immediately. The payload is the 5 m
+         * distance bucket (matching the wander text's `%.2f km`
+         * rounding granularity) for every state EXCEPT Active seek,
+         * where it is the glance — presence, 100 m bucket, hint,
+         * completion (≙ iOS `seek != lastSeekGlance`): distance ticks
+         * alone never rebuild a seek notification, the 15 s floor
+         * refreshes the walked-distance prefix instead (Samsung
+         * update-suppression budget).
+         *
+         * An honor walk showing its glance, in any state, swaps the
+         * payload for the glance's displayed line the same way (spec D
+         * §10.3: iOS pushes on a glance change), so the fingerprint moves
+         * only when the words on the notification do.
+         */
+        internal fun notificationFingerprint(
+            state: WalkState,
+            seekGlance: SeekGlanceState?,
+            unitsOrdinal: Long,
+            honorGlance: HonorGlanceState? = null,
+            honorUnits: UnitSystem = UnitSystem.DEFAULT,
+        ): Long {
+            val classOrdinal = when (state) {
+                WalkState.Idle -> 0L
+                is WalkState.Active -> 1L
+                is WalkState.Paused -> 2L
+                is WalkState.Meditating -> 3L
+                is WalkState.Finished -> 4L
+            }
+            val isActiveSeek = state is WalkState.Active &&
+                state.walk.mode == WalkMode.Seek
+            val shownHonor = shownHonorGlance(state, honorGlance)
+            val payload = when {
+                isActiveSeek -> seekGlancePayload(seekGlance)
+                shownHonor != null -> HONOR_GLANCE_PAYLOAD_BASE + honorGlanceDisplayCode(shownHonor, honorUnits)
+                state is WalkState.Active -> (state.walk.distanceMeters / 5.0).toLong()
+                state is WalkState.Paused -> (state.walk.distanceMeters / 5.0).toLong()
+                state is WalkState.Meditating -> (state.walk.distanceMeters / 5.0).toLong()
+                else -> 0L
+            }
+            return classOrdinal * 100_000_000L + payload * 10L + unitsOrdinal
+        }
+
+        /**
+         * Disjoint decimal slots: presence (10⁴), bucket÷100 ∈ 0..20
+         * (10²), hint ordinal+1 ∈ 0..4 (10¹), completion (10⁰). Any
+         * field change produces a distinct payload — the packed
+         * equivalent of [org.walktalkmeditate.pilgrim.domain.seek
+         * .SeekGlanceState]'s structural equality.
+         */
+        private fun seekGlancePayload(
+            glance: SeekGlanceState?,
+        ): Long {
+            if (glance == null) return 0L
+            val bucketSlot = (glance.distanceBucketMeters / 100).coerceIn(0, 20).toLong()
+            val hintSlot = glance.directionHint?.let { it.ordinal + 1L } ?: 0L
+            val completeSlot = if (glance.isComplete) 1L else 0L
+            return 10_000L + bucketSlot * 100L + hintSlot * 10L + completeSlot
+        }
+
+        /** Clear of the seek payload's 10⁴ slot; [honorGlanceDisplayCode] stays under 10³. */
+        private const val HONOR_GLANCE_PAYLOAD_BASE = 20_000L
+
+        /**
+         * The notify gate: any fingerprint change (state class, units,
+         * glance — or, off seek, the 5 m distance bucket) notifies;
+         * an Active seek walk ALSO notifies on the 15 s floor so the
+         * walked-distance prefix stays fresh (≙ iOS `shouldPush`'s
+         * `secondsSinceLastPush >= timeThreshold` arm,
+         * `WalkActivityManager.swift:26-36@c1745e8`). Wander walks are
+         * deliberately floor-free — their fingerprint already tracks
+         * distance, so U10 changes nothing about their cadence.
+         * [notifyFloorApplies] says which walks take the floor.
+         */
+        internal fun shouldNotify(
+            fingerprint: Long,
+            lastFingerprint: Long,
+            floorApplies: Boolean,
+            millisSinceLastNotify: Long,
+        ): Boolean = fingerprint != lastFingerprint ||
+            (floorApplies && millisSinceLastNotify >= SEEK_NOTIFY_FLOOR_MILLIS)
+
+        /**
+         * The walks whose fingerprint leaves out the walked distance: an
+         * Active seek walk, and an Active honor walk showing its glance
+         * (iOS keeps the 15 s arm for Honor, spec D §10.3). Paused and
+         * sitting lines show no walked distance, so they need no floor.
+         */
+        internal fun notifyFloorApplies(state: WalkState, honorGlance: HonorGlanceState?): Boolean =
+            state is WalkState.Active &&
+                (state.walk.mode == WalkMode.Seek || shownHonorGlance(state, honorGlance) != null)
     }
 }

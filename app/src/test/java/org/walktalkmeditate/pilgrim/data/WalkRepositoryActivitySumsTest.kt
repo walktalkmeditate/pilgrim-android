@@ -12,6 +12,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 
 @RunWith(AndroidJUnit4::class)
@@ -49,6 +50,25 @@ class WalkRepositoryActivitySumsTest {
         val (talk, meditate) = repo.activitySumsFor(walkId = 1L, walk = walk)
         assertEquals(0L, talk)
         assertEquals(600L, meditate)
+    }
+
+    @Test
+    fun `activitySumsFor adds up that walk's recordings`() = runBlocking {
+        val walk = repo.startWalk(startTimestamp = 0L)
+        val other = repo.startWalk(startTimestamp = 1_000L)
+        listOf(walk.id to 90_500L, walk.id to 30_700L, other.id to 500_000L).forEach { (walkId, duration) ->
+            repo.recordVoice(
+                VoiceRecording(
+                    walkId = walkId,
+                    startTimestamp = 0L,
+                    endTimestamp = duration,
+                    durationMillis = duration,
+                    fileRelativePath = "",
+                ),
+            )
+        }
+
+        assertEquals(121L, repo.activitySumsFor(walk.id, walk).first)
     }
 
     @Test

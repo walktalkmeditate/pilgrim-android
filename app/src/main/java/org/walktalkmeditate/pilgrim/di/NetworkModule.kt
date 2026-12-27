@@ -12,10 +12,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.walktalkmeditate.pilgrim.data.audio.AudioConfig
 import org.walktalkmeditate.pilgrim.data.audio.AudioManifestScope
 import org.walktalkmeditate.pilgrim.data.audio.AudioManifestUrl
+import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimageCatalogService
+import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimagePackageManager
 import org.walktalkmeditate.pilgrim.data.soundscape.SoundscapeBaseUrl
 import org.walktalkmeditate.pilgrim.data.voiceguide.VoiceGuideConfig
 import org.walktalkmeditate.pilgrim.data.voiceguide.VoiceGuideManifestScope
@@ -140,6 +143,50 @@ object NetworkModule {
             .retryOnConnectionFailure(true)
             .build()
 
+    /**
+     * U9: dedicated client for the 148 MB whisper-model download,
+     * derived from the shared client via `newBuilder()` (OkHttp's
+     * recommended customization pattern — shares the connection pool
+     * and dispatcher). The shared client's 45 s *call* timeout would
+     * abort the transfer mid-body on any real-world connection, so it
+     * is unset here — only connect and per-read socket inactivity stay
+     * bounded; total transfer time is unbounded by design (WorkManager
+     * owns the retry cadence).
+     */
+    @Provides
+    @Singleton
+    @ModelDownloadHttpClient
+    fun provideModelDownloadHttpClient(shared: OkHttpClient): OkHttpClient =
+        shared.newBuilder()
+            .callTimeout(0L, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+
+    /**
+     * Phase 21 U32: the pilgrimage catalog's own client, never the shared
+     * one: iOS's ephemeral catalog session (15 s idle, 30 s in all, no
+     * retry), with no HTTP cache (P1 A1) and redirects kept on the CDN
+     * (P1 A2, owner decision 6). Built only when the catalog is first asked
+     * for, which only the Honor screens do.
+     */
+    @Provides
+    @Singleton
+    @PilgrimageCatalogHttpClient
+    fun providePilgrimageCatalogHttpClient(): OkHttpClient =
+        PilgrimageCatalogService.httpClient(PilgrimageCatalogService.CDN_ORIGIN.toHttpUrl())
+
+    /**
+     * Phase 21 U34: the package download's own client, iOS's ephemeral
+     * package session (30 s idle, 300 s a file, no retry; P1 C2), with no
+     * HTTP cache and redirects kept on the CDN, as the catalog's. Built only
+     * with the package manager, in the UI process.
+     */
+    @Provides
+    @Singleton
+    @PilgrimagePackageHttpClient
+    fun providePilgrimagePackageHttpClient(): OkHttpClient =
+        PilgrimagePackageManager.httpClient(PilgrimageCatalogService.CDN_ORIGIN.toHttpUrl())
+
     private const val CONNECT_TIMEOUT_SEC = 10L
     private const val READ_TIMEOUT_SEC = 30L
     private const val CALL_TIMEOUT_SEC = 45L
@@ -170,3 +217,32 @@ object NetworkModule {
 @Qualifier
 @Retention(AnnotationRetention.BINARY)
 annotation class WeatherHttpClient
+
+/**
+ * U9 qualifier for the whisper-model download OkHttpClient. File-level
+ * for the same reason as [WeatherHttpClient]: shared between
+ * [NetworkModule.provideModelDownloadHttpClient] and the worker in
+ * `audio/model/` without a circular import.
+ */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class ModelDownloadHttpClient
+
+/**
+ * Phase 21 U32 qualifier for the pilgrimage catalog's OkHttpClient,
+ * file-level for the same reason as [WeatherHttpClient]: shared between
+ * [NetworkModule.providePilgrimageCatalogHttpClient] and
+ * [PilgrimageCatalogService] in `data/honor/pilgrimage/`.
+ */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class PilgrimageCatalogHttpClient
+
+/**
+ * Phase 21 U34 qualifier for the pilgrimage package download's
+ * OkHttpClient, shared between [NetworkModule.providePilgrimagePackageHttpClient]
+ * and [PilgrimagePackageManager].
+ */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class PilgrimagePackageHttpClient

@@ -2,7 +2,7 @@
 
 One curated `parity-seed.pilgrim` that, imported by **both** iOS and Android via the existing `PilgrimPackageImporter`, yields the same data so every screenshot diff reflects implementation drift, not data drift (plan R2, origin AE2).
 
-> **Status:** spec only. The binary `parity-seed.pilgrim` is built from a running app's exporter against a seeded DB (see "Producing the binary"), which requires an installed build + device/sim — deferred to the capture-execution session, not hand-authored here.
+> **Status:** spec only. The binary `parity-seed.pilgrim` is not in the repository: build one from a running app's exporter against a seeded DB (see "Producing the binary") and keep it in this folder. Git ignores `.pilgrim` files.
 
 ## States the seed MUST encode
 
@@ -46,11 +46,11 @@ Before any capture begins, prove the seed imports to *equivalent* state on both:
 
 ## Producing the binary `parity-seed.pilgrim`
 
-Deferred to the capture-execution session:
+Before a capture session:
 
 1. Build a debug app, drive a debug/dev path (or scripted inserts) to create the walk set above on ONE platform.
 2. Export via Settings → Data → Export (`PilgrimPackageBuilder.build(includePhotos = true)`) → `parity-seed.pilgrim`.
-3. Commit it to `docs/parity/fixtures/parity-seed.pilgrim`.
+3. Save it as `docs/parity/fixtures/parity-seed.pilgrim`. It stays local; don't force-add it.
 4. Run the round-trip equivalence check on the *other* platform; iterate the source data until counts + spot-checks match.
 
-Until the binary exists, `docs/parity/fixtures/` holds this spec only; capture-execution units (U5/U6) are blocked on it + on an available iOS capture environment.
+Capture-execution units (U5/U6) need the binary in place locally, and an available iOS capture environment.

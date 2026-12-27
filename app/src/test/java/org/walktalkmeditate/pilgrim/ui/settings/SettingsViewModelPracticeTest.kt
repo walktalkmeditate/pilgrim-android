@@ -7,6 +7,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStoreFile
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import java.io.IOException
@@ -14,8 +15,10 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +26,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -36,6 +40,9 @@ import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.appearance.FakeAppearancePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveCacheStore
+import org.walktalkmeditate.pilgrim.data.collective.routes.CollectiveRouteCatalogService
+import org.walktalkmeditate.pilgrim.data.collective.routes.bootstrapRouteCatalogService
+import org.walktalkmeditate.pilgrim.data.collective.routes.inMemoryContributionLedger
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveCounterDelta
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveCounterService
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
@@ -82,6 +89,7 @@ class SettingsViewModelPracticeTest {
     private lateinit var db: PilgrimDatabase
     private lateinit var walkRepository: WalkRepository
     private lateinit var voiceFs: VoiceRecordingFileSystem
+    private lateinit var routeCatalogService: CollectiveRouteCatalogService
 
     @Before
     fun setUp() {
@@ -95,7 +103,8 @@ class SettingsViewModelPracticeTest {
         cacheStore = CollectiveCacheStore(dataStore, json)
         fakeService = FakeCounterService(context, json)
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        collectiveRepo = CollectiveRepository(cacheStore, fakeService, scope, NoopMilestoneChecker)
+        collectiveRepo = CollectiveRepository(cacheStore, fakeService, scope, NoopMilestoneChecker,
+            inMemoryContributionLedger())
         db = Room.inMemoryDatabaseBuilder(context, PilgrimDatabase::class.java)
             .allowMainThreadQueries()
             .build()
@@ -111,10 +120,22 @@ class SettingsViewModelPracticeTest {
             walkPhotoDao = db.walkPhotoDao(),
         )
         voiceFs = VoiceRecordingFileSystem(context)
+        routeCatalogService = bootstrapRouteCatalogService(context, scope)
     }
+
+    private val builtVms = mutableListOf<SettingsViewModel>()
 
     @After
     fun tearDown() {
+        // Join every VM's scope before closing the database: a Room query
+        // still running on Dispatchers.IO would otherwise hit the closed
+        // pool and surface as UncaughtExceptionsBeforeTest in a later test
+        // in this JVM fork.
+        runBlocking {
+            withTimeout(10_000L) {
+                builtVms.forEach { it.viewModelScope.coroutineContext[Job]?.cancelAndJoin() }
+            }
+        }
         db.close()
         scope.cancel()
         dataStoreScope.cancel()
@@ -131,10 +152,14 @@ class SettingsViewModelPracticeTest {
         practicePreferences = practiceRepo,
         unitsPreferences = unitsRepo,
         voicePreferences = FakeVoicePreferencesRepository(),
+        threadsPreferences = org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository(),
+        threadsBackfillScheduler = org.walktalkmeditate.pilgrim.core.threads.FakeThreadsBackfillScheduler(),
         walkRepository = walkRepository,
         voiceRecordingFileSystem = voiceFs,
         milestoneSurface = NoopMilestoneSurface,
-        bellPlayer = NoopBellPlayer,    )
+        bellPlayer = NoopBellPlayer,
+        routeCatalogService = routeCatalogService,
+    ).also { builtVms += it }
 
     @Test
     fun `beginWithIntention reflects repo value`() = runBlocking {
@@ -198,6 +223,53 @@ class SettingsViewModelPracticeTest {
         vm.setWalkReliquaryEnabled(true)
         assertEquals(true, vm.walkReliquaryEnabled.first { it })
         assertEquals(true, practiceRepo.walkReliquaryEnabled.first())
+    }
+
+    // -- issue #221: the photo-permission result (PracticeCard.swift:78-116@7c200bf) --
+
+    @Test
+    fun `onPhotoPermissionResult denied reverts walkReliquaryEnabled to false`() = runBlocking {
+        val practiceRepo = FakePracticePreferencesRepository(initialWalkReliquaryEnabled = false)
+        val vm = buildVm(practiceRepo = practiceRepo)
+        vm.setWalkReliquaryEnabled(true)
+
+        vm.onPhotoPermissionResult(granted = false)
+
+        assertEquals(false, vm.walkReliquaryEnabled.first())
+        assertEquals(false, practiceRepo.walkReliquaryEnabled.first())
+    }
+
+    @Test
+    fun `onPhotoPermissionResult granted leaves walkReliquaryEnabled on`() = runBlocking {
+        val practiceRepo = FakePracticePreferencesRepository(initialWalkReliquaryEnabled = false)
+        val vm = buildVm(practiceRepo = practiceRepo)
+        vm.setWalkReliquaryEnabled(true)
+
+        vm.onPhotoPermissionResult(granted = true)
+
+        assertEquals(true, practiceRepo.walkReliquaryEnabled.first())
+    }
+
+    @Test
+    fun `onPhotoPermissionResult granted after toggling off does not resurrect the switch`() = runBlocking {
+        val practiceRepo = FakePracticePreferencesRepository(initialWalkReliquaryEnabled = false)
+        val vm = buildVm(practiceRepo = practiceRepo)
+        vm.setWalkReliquaryEnabled(true)
+        vm.setWalkReliquaryEnabled(false)
+
+        vm.onPhotoPermissionResult(granted = true)
+
+        assertEquals(false, practiceRepo.walkReliquaryEnabled.first())
+    }
+
+    @Test
+    fun `onPhotoPermissionResult granted writes nothing`() = runBlocking {
+        val throwingRepo = ThrowingPracticeRepository()
+        val vm = buildVm(practiceRepo = throwingRepo)
+
+        vm.onPhotoPermissionResult(granted = true)
+
+        assertEquals(0, throwingRepo.reliquaryAttempts)
     }
 
     @Test

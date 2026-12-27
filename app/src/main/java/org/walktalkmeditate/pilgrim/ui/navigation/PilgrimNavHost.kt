@@ -8,7 +8,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -22,28 +24,45 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import android.content.Context
+import android.net.Uri
+import android.os.Bundle
 import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.dialog
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import org.walktalkmeditate.pilgrim.domain.WalkMode
+import org.walktalkmeditate.pilgrim.honor.HonorLinkScreen
+import org.walktalkmeditate.pilgrim.honor.HonorRouteLink
+import org.walktalkmeditate.pilgrim.honor.HonorWayChoice
 import org.walktalkmeditate.pilgrim.permissions.AppSettings
 import org.walktalkmeditate.pilgrim.permissions.PermissionChecks
 import org.walktalkmeditate.pilgrim.permissions.PermissionsViewModel
+import org.walktalkmeditate.pilgrim.ui.emaki.EmakiScreen
 import org.walktalkmeditate.pilgrim.ui.goshuin.GoshuinScreen
+import org.walktalkmeditate.pilgrim.ui.honor.WalkAgainResult
+import org.walktalkmeditate.pilgrim.ui.honor.HonorImportHostViewModel
+import org.walktalkmeditate.pilgrim.ui.honor.HonorOverviewViewModel
+import org.walktalkmeditate.pilgrim.ui.honor.LocalHonorLinkToast
+import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.PilgrimageRouteViewModel
 import org.walktalkmeditate.pilgrim.ui.home.HomeScreen
 import org.walktalkmeditate.pilgrim.ui.meditation.MeditationScreen
 import org.walktalkmeditate.pilgrim.ui.onboarding.PermissionsScreen
+import org.walktalkmeditate.pilgrim.ui.path.RecoveryBanner
 import org.walktalkmeditate.pilgrim.ui.recordings.RecordingsListScreen
 import org.walktalkmeditate.pilgrim.ui.settings.SettingsAction
 import org.walktalkmeditate.pilgrim.ui.settings.SettingsScreen
@@ -52,9 +71,11 @@ import org.walktalkmeditate.pilgrim.ui.settings.sounds.SoundSettingsScreen
 import org.walktalkmeditate.pilgrim.ui.settings.voiceguide.VoiceGuidePackDetailScreen
 import org.walktalkmeditate.pilgrim.ui.settings.voiceguide.VoiceGuidePackDetailViewModel
 import org.walktalkmeditate.pilgrim.ui.settings.voiceguide.VoiceGuidePickerScreen
+import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.walk.ActiveWalkScreen
 import org.walktalkmeditate.pilgrim.ui.walk.WalkSummaryScreen
 import org.walktalkmeditate.pilgrim.ui.walk.WalkSummaryViewModel
+import org.walktalkmeditate.pilgrim.ui.walk.summary.SummarySheet
 
 /**
  * App-wide HazeState for backdrop blur on the floating pill bar AND
@@ -70,13 +91,109 @@ object Routes {
     const val BREATH = "breath"
     const val PATH = "path"
     const val HOME = "home"
-    const val ACTIVE_WALK = "active_walk"
+
+    /**
+     * ACTIVE_WALK is the route PATTERN (query-arg style) so every
+     * existing `currentRoute == Routes.ACTIVE_WALK` comparison and
+     * `popBackStack(Routes.ACTIVE_WALK, ...)` keeps matching the
+     * destination — `NavDestination.route` reports the pattern, not the
+     * filled route. Navigate with [activeWalk] to carry a mode; a bare
+     * pattern-less navigate falls back to the Wander default argument.
+     */
+    const val ACTIVE_WALK_ARG_MODE = "mode"
+
+    /** The walk an Honor walk follows, from an own walk's overview Begin; absent for every other walk. */
+    const val ACTIVE_WALK_ARG_HONOR_SOURCE = "honorSource"
+
+    /** The listed Way an Honor walk follows, from a shared Way's overview Begin; absent for every other walk. */
+    const val ACTIVE_WALK_ARG_HONOR_WAY = "honorWay"
+    const val ACTIVE_WALK =
+        "active_walk?$ACTIVE_WALK_ARG_MODE={$ACTIVE_WALK_ARG_MODE}" +
+            "&$ACTIVE_WALK_ARG_HONOR_SOURCE={$ACTIVE_WALK_ARG_HONOR_SOURCE}" +
+            "&$ACTIVE_WALK_ARG_HONOR_WAY={$ACTIVE_WALK_ARG_HONOR_WAY}"
+    fun activeWalk(mode: WalkMode, honorWay: HonorWayChoice? = null): String =
+        "active_walk?$ACTIVE_WALK_ARG_MODE=${mode.name}" + when (honorWay) {
+            is HonorWayChoice.OwnWalk -> "&$ACTIVE_WALK_ARG_HONOR_SOURCE=${honorWay.sourceWalkId}"
+            is HonorWayChoice.Stored -> "&$ACTIVE_WALK_ARG_HONOR_WAY=${Uri.encode(honorWay.wayId)}"
+            null -> ""
+        }
     const val FEEDBACK = "feedback"
     const val GOSHUIN = "goshuin"
     const val MEDITATION = "meditation"
     private const val WALK_SUMMARY_PREFIX = "walk_summary"
-    const val WALK_SUMMARY_PATTERN = "$WALK_SUMMARY_PREFIX/{${WalkSummaryViewModel.ARG_WALK_ID}}"
-    fun walkSummary(walkId: Long): String = "$WALK_SUMMARY_PREFIX/$walkId"
+
+    /** Whether the summary is of an older walk and its host can open the Honor overview, so it shows "walk this again". */
+    const val WALK_SUMMARY_ARG_WALK_AGAIN = "walkAgain"
+
+    /** Whether the walk has only just ended. */
+    const val WALK_SUMMARY_ARG_NEW = "isNew"
+
+    /** Opened from the scroll that a summary had opened. */
+    const val WALK_SUMMARY_ARG_FROM_EMAKI = "fromEmaki"
+    const val WALK_SUMMARY_PATTERN =
+        "$WALK_SUMMARY_PREFIX/{${WalkSummaryViewModel.ARG_WALK_ID}}" +
+            "?$WALK_SUMMARY_ARG_WALK_AGAIN={$WALK_SUMMARY_ARG_WALK_AGAIN}" +
+            "&$WALK_SUMMARY_ARG_NEW={$WALK_SUMMARY_ARG_NEW}" +
+            "&$WALK_SUMMARY_ARG_FROM_EMAKI={$WALK_SUMMARY_ARG_FROM_EMAKI}"
+    fun walkSummary(
+        walkId: Long,
+        walkAgainDoor: Boolean = false,
+        isNew: Boolean = false,
+        fromEmaki: Boolean = false,
+    ): String {
+        val set = listOfNotNull(
+            WALK_SUMMARY_ARG_WALK_AGAIN.takeIf { walkAgainDoor },
+            WALK_SUMMARY_ARG_NEW.takeIf { isNew },
+            WALK_SUMMARY_ARG_FROM_EMAKI.takeIf { fromEmaki },
+        )
+        return "$WALK_SUMMARY_PREFIX/$walkId" + if (set.isEmpty()) "" else set.joinToString("&", "?") { "$it=true" }
+    }
+
+    /** The scroll of moons, opened from a walk's summary at that walk's moon. */
+    private const val EMAKI_PREFIX = "emaki"
+    const val EMAKI_ARG_MOON = "moon"
+    const val EMAKI_ARG_WALK_ID = "walkId"
+    const val EMAKI_PATTERN = "$EMAKI_PREFIX/{$EMAKI_ARG_MOON}/{$EMAKI_ARG_WALK_ID}"
+    fun emaki(moon: Int, walkId: Long): String = "$EMAKI_PREFIX/$moon/$walkId"
+
+    /**
+     * The Ways sheet, the "Walk again" picker, and the overview: reachable
+     * only with Honor on. The overview names an own walk to rebuild or a
+     * listed Way to read back, so either survives a process death.
+     */
+    const val HONOR_WAYS = "honor_ways"
+    const val HONOR_OWN_WALKS = "honor_own_walks"
+    private const val HONOR_OVERVIEW_PREFIX = "honor_overview"
+    const val HONOR_OVERVIEW_PATTERN =
+        "$HONOR_OVERVIEW_PREFIX?${HonorOverviewViewModel.ARG_SOURCE_WALK_ID}={${HonorOverviewViewModel.ARG_SOURCE_WALK_ID}}" +
+            "&${HonorOverviewViewModel.ARG_WAY_ID}={${HonorOverviewViewModel.ARG_WAY_ID}}"
+    fun honorOverview(way: HonorWayChoice): String = "$HONOR_OVERVIEW_PREFIX?" + when (way) {
+        is HonorWayChoice.OwnWalk -> "${HonorOverviewViewModel.ARG_SOURCE_WALK_ID}=${way.sourceWalkId}"
+        is HonorWayChoice.Stored -> "${HonorOverviewViewModel.ARG_WAY_ID}=${Uri.encode(way.wayId)}"
+    }
+
+    /**
+     * The pilgrimage catalog and a route's page, sheets over the Ways sheet
+     * (pilgrimage-stage spec P4 §1.3). The page names its route by id, a
+     * slug, so it comes back from its route after a process death.
+     */
+    const val HONOR_PILGRIMAGES = "honor_pilgrimages"
+    private const val HONOR_PILGRIMAGE_PREFIX = "honor_pilgrimage"
+    const val HONOR_PILGRIMAGE_PATTERN = "$HONOR_PILGRIMAGE_PREFIX/{${PilgrimageRouteViewModel.ARG_ROUTE_ID}}"
+    fun honorPilgrimage(routeId: String): String = "$HONOR_PILGRIMAGE_PREFIX/${Uri.encode(routeId)}"
+
+    /**
+     * A route's page opened by a stage link: a sheet of its own over the
+     * Path tab, iOS's route sheet keyed by `entry.id:focus`
+     * (`StageLink.swift:11@3b78728`, `MainTabView.swift:79-91@3b78728`).
+     * The focus is the 0-based stage to bring into view, absent for none.
+     */
+    private const val HONOR_ROUTE_LINK_PREFIX = "honor_route_link"
+    const val HONOR_ROUTE_LINK_PATTERN =
+        "$HONOR_ROUTE_LINK_PREFIX/{${PilgrimageRouteViewModel.ARG_ROUTE_ID}}" +
+            "?${PilgrimageRouteViewModel.ARG_FOCUS}={${PilgrimageRouteViewModel.ARG_FOCUS}}"
+    fun honorRouteLink(routeId: String, focus: Int?): String =
+        "$HONOR_ROUTE_LINK_PREFIX/${Uri.encode(routeId)}" + (focus?.let { "?${PilgrimageRouteViewModel.ARG_FOCUS}=$it" } ?: "")
 
     const val SETTINGS = "settings"
     const val VOICE_GUIDE_PICKER = "voice_guides"
@@ -89,6 +206,10 @@ object Routes {
     const val SOUND_SETTINGS = "sound_settings"
     const val RECORDINGS_LIST = "recordings"
     const val DATA_SETTINGS = "data_settings"
+    const val WAYS_LIST = "ways_list"
+
+    /** Settings → Maps; registered only with the release flag on (spec D C4 §3.3, R21). */
+    const val OFFLINE_MAPS = "offline_maps"
     const val JOURNEY_VIEWER = "journey_viewer"
     const val JOURNEY_EDITOR = "journey_editor"
     const val ABOUT = "about"
@@ -139,13 +260,22 @@ fun PilgrimNavHost(
      * required perms are already granted).
      */
     welcomeCompleted: Boolean = true,
+    /** The 2.0.0 release flag: off, no Honor route exists and no door leads to one (AE12). */
+    honorEnabled: Boolean = false,
+    /** A walk the swipe from Recents finalized: the recovery banner shows over the Path tab until [onRecoveryBannerDone]. */
+    walkRecovered: Boolean = false,
+    onRecoveryBannerDone: () -> Unit = {},
 ) {
     val currentEntry by navController.currentBackStackEntryAsState()
     val currentRoute = currentEntry?.destination?.route
     val showBottomBar = currentRoute in TAB_ROUTES
+    // Every move the Honor routing tracks changes the top entry, which recomposes this.
+    val backStackRoutes = navController.honorBackStack(currentRoute)
+    // Activity-scoped, so the graph builder below captures one stable instance.
+    val honorHost: HonorImportHostViewModel? = if (honorEnabled) hiltViewModel() else null
 
     val appHazeState = remember { HazeState() }
-    CompositionLocalProvider(LocalAppHazeState provides appHazeState) {
+    CompositionLocalProvider(LocalAppHazeState provides appHazeState, LocalHonorLinkToast provides honorHost?.linkToast) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors.parchment,
@@ -196,11 +326,17 @@ fun PilgrimNavHost(
         }
         composable(Routes.PATH) {
             org.walktalkmeditate.pilgrim.ui.path.WalkStartScreen(
-                onEnterActiveWalk = {
-                    navController.navigate(Routes.ACTIVE_WALK) {
+                onEnterActiveWalk = { mode ->
+                    navController.navigate(Routes.activeWalk(mode)) {
                         launchSingleTop = true
                     }
                 },
+                onChooseWay = {
+                    if (honorEnabled) {
+                        navController.navigate(Routes.HONOR_WAYS) { launchSingleTop = true }
+                    }
+                },
+                honorEnabled = honorEnabled,
             )
         }
         composable(Routes.HOME) {
@@ -213,7 +349,7 @@ fun PilgrimNavHost(
                     // stacking. A different walkId still pushes a new
                     // entry, so Home → Summary(1) → Home → Summary(2)
                     // behaves normally.
-                    navController.navigate(Routes.walkSummary(walkId)) {
+                    navController.navigate(Routes.walkSummary(walkId, walkAgainDoor = honorEnabled)) {
                         launchSingleTop = true
                     }
                 },
@@ -242,19 +378,19 @@ fun PilgrimNavHost(
                 },
             )
         }
-        composable(Routes.SOUNDSCAPE_PICKER) {
+        composable(Routes.SOUNDSCAPE_PICKER) { entry ->
             SoundscapePickerScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.RECORDINGS_LIST) {
+        composable(Routes.RECORDINGS_LIST) { entry ->
             // Stage 10-D: Recordings list reachable from VoiceCard's
             // Recordings nav row (SettingsAction.OpenRecordings).
             // Tapping a section header navigates to that walk's
             // WalkSummary; launchSingleTop guards a double-tap from
             // pushing two summary entries.
             RecordingsListScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
                 onWalkClick = { walkId ->
                     navController.navigate(Routes.walkSummary(walkId)) {
                         launchSingleTop = true
@@ -262,7 +398,7 @@ fun PilgrimNavHost(
                 },
             )
         }
-        composable(Routes.SOUND_SETTINGS) {
+        composable(Routes.SOUND_SETTINGS) { entry ->
             // Stage 10-B: Bells & Soundscapes sub-screen. Routed from
             // AtmosphereCard's conditional nav row via
             // SettingsAction.OpenBellsAndSoundscapes. The screen reuses
@@ -274,46 +410,52 @@ fun PilgrimNavHost(
                 onAction = { action ->
                     handleSettingsAction(action, navController, soundsContext)
                 },
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.DATA_SETTINGS) {
+        composable(Routes.DATA_SETTINGS) { entry ->
             val dataSettingsContext = LocalContext.current
             org.walktalkmeditate.pilgrim.ui.settings.data.DataSettingsScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
                 onAction = { action ->
                     handleSettingsAction(action, navController, dataSettingsContext)
                 },
             )
         }
-        composable(Routes.FEEDBACK) {
+        composable(Routes.WAYS_LIST) {
+            // Popped by name: the screen also leaves on its own when a walk starts.
+            org.walktalkmeditate.pilgrim.ui.settings.data.WaysListScreen(
+                onBack = { navController.popBackStack(Routes.WAYS_LIST, inclusive = true) },
+            )
+        }
+        composable(Routes.FEEDBACK) { entry ->
             org.walktalkmeditate.pilgrim.ui.settings.connect.FeedbackScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.JOURNEY_VIEWER) {
+        composable(Routes.JOURNEY_VIEWER) { entry ->
             org.walktalkmeditate.pilgrim.ui.settings.data.JourneyViewerScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.JOURNEY_EDITOR) {
+        composable(Routes.JOURNEY_EDITOR) { entry ->
             org.walktalkmeditate.pilgrim.ui.settings.data.JourneyEditorScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.ABOUT) {
+        composable(Routes.ABOUT) { entry ->
             org.walktalkmeditate.pilgrim.ui.settings.about.AboutScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.APPEARANCE) {
+        composable(Routes.APPEARANCE) { entry ->
             org.walktalkmeditate.pilgrim.ui.settings.AppearanceScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.VOICE_GUIDE_PICKER) {
+        composable(Routes.VOICE_GUIDE_PICKER) { entry ->
             VoiceGuidePickerScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
                 onOpenPack = { packId ->
                     // Same nav pattern as Goshuin → Summary: launchSingleTop
                     // plus popUpTo(picker) so cross-pack double-tap never
@@ -332,13 +474,23 @@ fun PilgrimNavHost(
                     type = NavType.StringType
                 },
             ),
-        ) {
+        ) { entry ->
             VoiceGuidePackDetailScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.ACTIVE_WALK) {
+        composable(
+            Routes.ACTIVE_WALK,
+            arguments = activeWalkArguments,
+        ) { backStackEntry ->
+            val honorWay = honorWayOf(backStackEntry.arguments)?.takeIf { honorEnabled }
+            val walkMode = activeWalkMode(
+                WalkMode.fromWire(backStackEntry.arguments?.getString(Routes.ACTIVE_WALK_ARG_MODE)),
+                honorWay,
+            )
             ActiveWalkScreen(
+                mode = walkMode,
+                honorWay = honorWay,
                 onFinished = { walkId ->
                     // Stage 9.5-A: a walk launched from Path leaves HOME
                     // off the back stack. popUpTo(HOME) would no-op +
@@ -346,7 +498,7 @@ fun PilgrimNavHost(
                     // effective root) so [PATH, walkSummary] is the
                     // resulting stack — Done returns to PATH which is
                     // adjacent to the Journal tab.
-                    navController.navigate(Routes.walkSummary(walkId)) {
+                    navController.navigate(Routes.walkSummary(walkId, isNew = true)) {
                         popUpTo(Routes.PATH) { inclusive = false }
                         launchSingleTop = true
                     }
@@ -408,9 +560,23 @@ fun PilgrimNavHost(
             route = Routes.WALK_SUMMARY_PATTERN,
             arguments = listOf(
                 navArgument(WalkSummaryViewModel.ARG_WALK_ID) { type = NavType.LongType },
+                navArgument(Routes.WALK_SUMMARY_ARG_WALK_AGAIN) {
+                    type = NavType.BoolType
+                    defaultValue = false
+                },
+                navArgument(Routes.WALK_SUMMARY_ARG_NEW) {
+                    type = NavType.BoolType
+                    defaultValue = false
+                },
+                navArgument(Routes.WALK_SUMMARY_ARG_FROM_EMAKI) {
+                    type = NavType.BoolType
+                    defaultValue = false
+                },
             ),
         ) { entry ->
             val walkId = entry.arguments?.getLong(WalkSummaryViewModel.ARG_WALK_ID) ?: 0L
+            val hostOffersWalkAgain = honorEnabled &&
+                entry.arguments?.getBoolean(Routes.WALK_SUMMARY_ARG_WALK_AGAIN) == true
             // Stage 5: present Walk Summary as a Dialog so the host screen
             // (Home / Path / Recordings / Goshuin) stays behind it instead
             // of being replaced — matches iOS .sheet semantics. The Dialog's
@@ -419,32 +585,7 @@ fun PilgrimNavHost(
             // Dialog's dismiss share the same handler.
             val onDone: () -> Unit = remember(navController) {
                 {
-                    // Done always lands the user on the Journal (HOME)
-                    // tab, regardless of how walkSummary was reached:
-                    //  - Path-launched walk: stack is [PATH, walkSummary].
-                    //    popBackStack(HOME) returns false → fall through
-                    //    to the Path-launch branch below.
-                    //  - HOME-launched: stack [PATH, HOME, walkSummary].
-                    //    popBackStack(HOME) pops walkSummary, lands on HOME.
-                    //  - Goshuin-launched: stack [PATH, HOME, GOSHUIN,
-                    //    walkSummary]. popBackStack(HOME) pops both
-                    //    walkSummary AND GOSHUIN — user lands on HOME, not
-                    //    Goshuin. This is intentional: "Done" is the user
-                    //    saying "I'm done; show me the Journal." Re-opening
-                    //    Goshuin is a one-FAB-tap away.
-                    //
-                    // Stage 9.5-B device-QA fix: for Path-launched walks,
-                    // we MUST pop walkSummary off PATH's stack before
-                    // navigateToTab(HOME), otherwise navigateToTab's
-                    // `popUpTo(PATH){saveState=true}` captures walkSummary
-                    // as part of PATH's tab state. The next Path-tab tap
-                    // then restores [PATH, walkSummary] instead of the
-                    // bare [PATH] (WalkStartScreen) the user expects —
-                    // they get stuck in a Done → Path → walkSummary loop.
-                    if (!navController.popBackStack(Routes.HOME, inclusive = false)) {
-                        navController.popBackStack(Routes.PATH, inclusive = false)
-                        navController.navigateToTab(Routes.HOME)
-                    }
+                    navController.doneFromSummary()
                 }
             }
             @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -468,17 +609,7 @@ fun PilgrimNavHost(
                 }
             }
             @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-            androidx.compose.material3.ModalBottomSheet(
-                onDismissRequest = onDone,
-                sheetState = sheetState,
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(
-                    topStart = 20.dp,
-                    topEnd = 20.dp,
-                ),
-                dragHandle = null,
-                containerColor = org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors.parchmentSecondary,
-                contentWindowInsets = { androidx.compose.foundation.layout.WindowInsets(0) },
-            ) {
+            SummarySheet(onDismiss = onDone, sheetState = sheetState) {
                 WalkSummaryScreen(
                     onDone = dismissAndDone,
                     onShareJourney = {
@@ -486,8 +617,54 @@ fun PilgrimNavHost(
                             launchSingleTop = true
                         }
                     },
+                    onWalkAgain = if (hostOffersWalkAgain) {
+                        { result ->
+                            summaryWalkAgain(
+                                result,
+                                openOverview = { sourceWalkId ->
+                                    sheetScope.launch { sheetState.hide() }.invokeOnCompletion {
+                                        navController.openHonorOverviewFromSummary(sourceWalkId)
+                                    }
+                                },
+                                closeSummary = dismissAndDone,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    isNew = entry.arguments?.getBoolean(Routes.WALK_SUMMARY_ARG_NEW) == true,
+                    onOpenEmaki = if (entry.arguments?.getBoolean(Routes.WALK_SUMMARY_ARG_FROM_EMAKI) == true) {
+                        null
+                    } else {
+                        { moon -> navController.navigate(Routes.emaki(moon, walkId)) { launchSingleTop = true } }
+                    },
                 )
             }
+        }
+        composable(
+            route = Routes.EMAKI_PATTERN,
+            arguments = listOf(
+                navArgument(Routes.EMAKI_ARG_MOON) { type = NavType.IntType },
+                navArgument(Routes.EMAKI_ARG_WALK_ID) { type = NavType.LongType },
+            ),
+        ) { entry ->
+            val moon = entry.arguments?.getInt(Routes.EMAKI_ARG_MOON) ?: 0
+            val from = entry.arguments?.getLong(Routes.EMAKI_ARG_WALK_ID) ?: 0L
+            EmakiScreen(
+                moon = moon,
+                onOpenWalk = { walkId ->
+                    // The walk it came from is still beneath the scroll.
+                    if (walkId == from) {
+                        navController.popBackStack(Routes.EMAKI_PATTERN, inclusive = true)
+                    } else {
+                        navController.navigate(Routes.walkSummary(walkId, fromEmaki = true)) {
+                            launchSingleTop = true
+                            popUpTo(Routes.EMAKI_PATTERN) { inclusive = false }
+                        }
+                    }
+                },
+                onDone = { navController.popBackStack(Routes.EMAKI_PATTERN, inclusive = true) },
+            )
         }
         composable(
             route = Routes.WALK_SHARE_PATTERN,
@@ -496,14 +673,14 @@ fun PilgrimNavHost(
                     type = NavType.LongType
                 },
             ),
-        ) {
+        ) { entry ->
             org.walktalkmeditate.pilgrim.ui.walk.share.WalkShareScreen(
-                onDone = { navController.popBackStack() },
+                onDone = { navController.leaveScreen(entry.id) },
             )
         }
-        composable(Routes.GOSHUIN) {
+        composable(Routes.GOSHUIN) { entry ->
             GoshuinScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.leaveScreen(entry.id) },
                 onSealTap = { walkId ->
                     // launchSingleTop only dedupes the SAME route
                     // string; two different walkIds tapped within
@@ -516,13 +693,14 @@ fun PilgrimNavHost(
                     // so the stack is always [Goshuin, Summary(N)] —
                     // correct for double-tap races AND for sequential
                     // browsing (Summary(A) → back → Summary(B)).
-                    navController.navigate(Routes.walkSummary(walkId)) {
+                    navController.navigate(Routes.walkSummary(walkId, walkAgainDoor = honorEnabled)) {
                         launchSingleTop = true
                         popUpTo(Routes.GOSHUIN) { inclusive = false }
                     }
                 },
             )
         }
+        honorRoutes(navController, honorEnabled = honorEnabled)
         }
 
         // iOS parity v1.6.0: constellation overlay painted on top of
@@ -540,10 +718,27 @@ fun PilgrimNavHost(
             currentRoute in noNebulaeRoutes -> false
             currentRoute.startsWith("walk_summary") -> false
             currentRoute.startsWith("walk_share") -> false
+            currentRoute.startsWith("honor_overview") -> false
             else -> true
         }
         org.walktalkmeditate.pilgrim.ui.design
             .ConstellationDecoration(includesNebulae = nebulaeOn)
+
+        // iOS's one top overlay on the tab view (`MainTabView.swift:146-159@7c200bf`,
+        // S2 §7.2): the recovery banner, then the link toast under it, 4 apart.
+        // One host for every screen, so a toast that rises over one tab rides
+        // the switch to another rather than starting again.
+        Column(
+            modifier = Modifier.align(Alignment.TopCenter),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(PilgrimSpacing.xs),
+        ) {
+            RecoveryBanner(
+                visible = walkRecovered && currentRoute == Routes.PATH,
+                onDismiss = onRecoveryBannerDone,
+            )
+            if (honorHost != null) LinkToastHost(honorHost, shows = linkToastShows(backStackRoutes))
+        }
 
         // Pill overlays the screen content at BottomCenter — content
         // extends edge-to-edge behind the pill so the area around the
@@ -582,6 +777,10 @@ fun PilgrimNavHost(
         }
     }
 
+    if (honorHost != null) {
+        HonorLinksLanding(navController = navController, backStack = backStackRoutes, host = honorHost)
+    }
+
     // Stage 9-A/B: handle widget + notification deep links.
     //
     // ActiveWalk fires UNCONDITIONALLY (the target IS an active-session
@@ -600,12 +799,8 @@ fun PilgrimNavHost(
     // the journal scroll regardless of the entry point.
     LaunchedEffect(pendingDeepLink, currentEntry?.destination?.route) {
         val link = pendingDeepLink ?: return@LaunchedEffect
-        val currentRoute = currentEntry?.destination?.route ?: return@LaunchedEffect
-        if (currentRoute == Routes.PERMISSIONS) {
-            // Auto-nav to PATH is in flight; wait for it to land
-            // before consuming the deep link.
-            return@LaunchedEffect
-        }
+        val currentRoute = currentEntry?.destination?.route
+        if (deepLinkWaits(currentRoute)) return@LaunchedEffect
         if (link is org.walktalkmeditate.pilgrim.widget.DeepLinkTarget.ActiveWalk) {
             val alreadyInSession = currentRoute == Routes.ACTIVE_WALK ||
                 currentRoute == Routes.MEDITATION
@@ -616,7 +811,13 @@ fun PilgrimNavHost(
                 // while in-progress), so we don't bounce back to PATH.
                 // launchSingleTop is the dedup mechanism for any
                 // accidental concurrent navigate(ACTIVE_WALK) calls.
-                navController.navigate(Routes.ACTIVE_WALK) {
+                // Deep links always navigate with the Wander default —
+                // the mode arg only drives the pre-walk seek setup, and
+                // deep links target an already-running walk whose mode
+                // lives on the accumulator, not the nav arg.
+                navController.navigate(
+                    Routes.activeWalk(WalkMode.Wander),
+                ) {
                     popUpTo(Routes.PATH) { saveState = false }
                     launchSingleTop = true
                 }
@@ -638,7 +839,7 @@ fun PilgrimNavHost(
                 // summary lands on Path; Done navigates to HOME via
                 // navigateToTab. HOME may not be on the back stack
                 // (cold-launch with widget tap → only PATH is there).
-                navController.navigate(Routes.walkSummary(link.walkId)) {
+                navController.navigate(Routes.walkSummary(link.walkId, walkAgainDoor = honorEnabled)) {
                     popUpTo(Routes.PATH) { saveState = false }
                     launchSingleTop = true
                 }
@@ -653,6 +854,567 @@ fun PilgrimNavHost(
             }
         }
         onDeepLinkConsumed()
+    }
+}
+
+/** The `honorSource` default: no own walk to follow. */
+internal const val NO_HONOR_SOURCE = -1L
+
+/** The walk screen's arguments; tests build their graph from the same list. */
+internal val activeWalkArguments = listOf(
+    navArgument(Routes.ACTIVE_WALK_ARG_MODE) {
+        type = NavType.StringType
+        defaultValue = WalkMode.Wander.name
+    },
+    navArgument(Routes.ACTIVE_WALK_ARG_HONOR_SOURCE) {
+        type = NavType.LongType
+        defaultValue = NO_HONOR_SOURCE
+    },
+    navArgument(Routes.ACTIVE_WALK_ARG_HONOR_WAY) {
+        type = NavType.StringType
+        nullable = true
+        defaultValue = null
+    },
+)
+
+/** The overview's arguments: exactly one of the two is set. */
+internal val honorOverviewArguments = listOf(
+    navArgument(HonorOverviewViewModel.ARG_SOURCE_WALK_ID) {
+        type = NavType.LongType
+        defaultValue = HonorOverviewViewModel.NO_SOURCE_WALK
+    },
+    navArgument(HonorOverviewViewModel.ARG_WAY_ID) {
+        type = NavType.StringType
+        nullable = true
+        defaultValue = null
+    },
+)
+
+/** The Way the walk screen's arguments name, if any: a listed Way, or an own walk to rebuild. */
+internal fun honorWayOf(arguments: Bundle?): HonorWayChoice? {
+    arguments ?: return null
+    arguments.getString(Routes.ACTIVE_WALK_ARG_HONOR_WAY)?.let { return HonorWayChoice.Stored(it) }
+    return arguments.getLong(Routes.ACTIVE_WALK_ARG_HONOR_SOURCE, NO_HONOR_SOURCE)
+        .takeIf { it != NO_HONOR_SOURCE }
+        ?.let(HonorWayChoice::OwnWalk)
+}
+
+/**
+ * An Honor walk needs the Way it follows; one without (a redirect into a
+ * running walk, a flag-off build) is a plain walk screen, whose running
+ * walk's mode lives on the accumulator anyway.
+ */
+internal fun activeWalkMode(mode: WalkMode, honorWay: HonorWayChoice?): WalkMode =
+    if (mode == WalkMode.Honor && honorWay == null) WalkMode.Wander else mode
+
+private val SETUP_ROUTES = setOf(Routes.WELCOME, Routes.PERMISSIONS, Routes.BREATH)
+
+/** A widget or notification tap is kept until setup is over, or it would skip the rest of it. */
+internal fun deepLinkWaits(currentRoute: String?): Boolean = currentRoute == null || currentRoute in SETUP_ROUTES
+
+/** The routes the Honor routing asks the back stack about. */
+private val HONOR_TRACKED_ROUTES = listOf(
+    Routes.ACTIVE_WALK,
+    Routes.HONOR_WAYS,
+    Routes.WALK_SUMMARY_PATTERN,
+    Routes.HONOR_OVERVIEW_PATTERN,
+    Routes.HONOR_ROUTE_LINK_PATTERN,
+)
+
+/**
+ * Which tracked routes the back stack holds, with [currentRoute] last: the
+ * list [honorLinkScreen], [fetchedWayLanding] and [routeLinkLanding]
+ * read. The full back stack is a restricted API;
+ * [NavController.getBackStackEntry] answers per route.
+ */
+internal fun NavController.honorBackStack(currentRoute: String?): List<String> =
+    HONOR_TRACKED_ROUTES.filter(::hasBackStackEntry) + listOfNotNull(currentRoute)
+
+/**
+ * The back stack as the link routing reads it, [backStack] holding route
+ * patterns with the current one last. Every route in front of the first
+ * `PATH` is setup (S2 resolution 3), and so is a back stack the graph
+ * hasn't filled yet.
+ */
+internal fun honorLinkScreen(backStack: List<String>): HonorLinkScreen {
+    val current = backStack.lastOrNull()
+    return HonorLinkScreen(
+        inSetup = current == null || current in SETUP_ROUTES,
+        atPath = current == Routes.PATH,
+        walkScreenUp = Routes.ACTIVE_WALK in backStack,
+        waysSheetUp = Routes.HONOR_WAYS in backStack,
+        summaryUp = Routes.WALK_SUMMARY_PATTERN in backStack,
+        overviewUp = Routes.HONOR_OVERVIEW_PATTERN in backStack,
+        routeSheetUp = Routes.HONOR_ROUTE_LINK_PATTERN in backStack,
+    )
+}
+
+/** What a Way an import just listed, or a stage link's route page, does on the screen showing now. */
+internal enum class FetchedWayLanding {
+    /** Its overview opens over the Path tab. */
+    PRESENT,
+
+    /** It waits for this screen to go: the Ways sheet takes it itself, and setup holds it. */
+    WAIT,
+
+    /** It waits behind a summary, from any host, until the walker closes it (owner decision 5). */
+    PARK,
+
+    /** Nothing interrupts a walk, or a "walk this again" that took the summary's place (iOS drops it silently; the Way stays listed). */
+    DROP,
+}
+
+/**
+ * iOS `openWay`'s success and `openOverview` (S1 §6.3, S2 §4.3), over
+ * [backStack] as [honorLinkScreen] reads it. A Way [parkedBehindSummary]
+ * gives way to the overview "walk this again" opens in the summary's
+ * place, as iOS's `walkAgain` overwrites the park.
+ */
+internal fun fetchedWayLanding(backStack: List<String>, parkedBehindSummary: Boolean = false): FetchedWayLanding {
+    val screen = honorLinkScreen(backStack)
+    return when {
+        screen.walkScreenUp -> FetchedWayLanding.DROP
+        screen.inSetup || backStack.lastOrNull() == Routes.HONOR_WAYS -> FetchedWayLanding.WAIT
+        screen.summaryUp -> FetchedWayLanding.PARK
+        parkedBehindSummary && screen.overviewUp -> FetchedWayLanding.DROP
+        else -> FetchedWayLanding.PRESENT
+    }
+}
+
+/**
+ * iOS `openRouteLink` (`MainCoordinatorView.swift:332-348@3b78728`) over
+ * [backStack]: [fetchedWayLanding]'s answers, except that a route link never
+ * waits on the Ways sheet, which takes only Ways; the page takes its place.
+ * One parked behind a summary gives way to the overview "walk this again"
+ * opens in the summary's place, as iOS's `walkAgain` clears it.
+ */
+internal fun routeLinkLanding(backStack: List<String>, parkedBehindSummary: Boolean = false): FetchedWayLanding {
+    val screen = honorLinkScreen(backStack)
+    return when {
+        screen.walkScreenUp -> FetchedWayLanding.DROP
+        screen.inSetup -> FetchedWayLanding.WAIT
+        screen.summaryUp -> FetchedWayLanding.PARK
+        parkedBehindSummary && screen.overviewUp -> FetchedWayLanding.DROP
+        else -> FetchedWayLanding.PRESENT
+    }
+}
+
+/** The Honor routes that are dialogs: each sheet draws the link toast inside its own window (stage-links spec Q6). */
+private val HONOR_SHEET_ROUTES = setOf(
+    Routes.HONOR_WAYS,
+    Routes.HONOR_OWN_WALKS,
+    Routes.HONOR_PILGRIMAGES,
+    Routes.HONOR_PILGRIMAGE_PATTERN,
+    Routes.HONOR_ROUTE_LINK_PATTERN,
+)
+
+/**
+ * Whether the app-wide toast shows over [backStack]'s screen. During a
+ * walk only the walk screen shows it: not meditation (owner decision 3,
+ * matching iOS's toast hidden under the meditation cover), nor anything
+ * over it. An Honor sheet draws its own inside its window, so this one
+ * hides behind it and one toast shows at a time. The overview, a screen in
+ * this window, shows it, as iOS repeats the toast inside its overview
+ * sheet (`MainTabView.swift:77@3b78728`). The summary's sheet, a window of
+ * its own, covers it, as iOS's summary sheet carries none (Q6, option A).
+ */
+internal fun linkToastShows(backStack: List<String>): Boolean {
+    val current = backStack.lastOrNull() ?: return false
+    return when {
+        Routes.ACTIVE_WALK in backStack -> current == Routes.ACTIVE_WALK
+        current in HONOR_SHEET_ROUTES -> false
+        else -> true
+    }
+}
+
+@Composable
+private fun LinkToastHost(host: HonorImportHostViewModel, shows: Boolean) {
+    val toast by host.linkToast.collectAsState()
+    org.walktalkmeditate.pilgrim.ui.honor.HonorLinkToastView(toast = toast.takeIf { shows })
+}
+
+/**
+ * The app's end of the links and a shared walk's import: the back stack
+ * goes to the link routing, which holds a link through setup and cancels
+ * an import as the walk screen opens; the Path switch it asks for is made
+ * here; and the Way or route page the links resolved to lands through
+ * [StageLinkLandings].
+ */
+@Composable
+private fun HonorLinksLanding(
+    navController: NavHostController,
+    backStack: List<String>,
+    host: HonorImportHostViewModel,
+) {
+    val screen = honorLinkScreen(backStack)
+    LaunchedEffect(screen) { host.screenChanged(screen) }
+    DisposableEffect(host) { onDispose { host.screenGone() } }
+
+    val pathSwitch by host.pathSwitch.collectAsState()
+    LaunchedEffect(pathSwitch) {
+        if (!pathSwitch) return@LaunchedEffect
+        host.pathSwitchTaken()
+        if (navController.currentDestination?.route != Routes.PATH) navController.navigateToTab(Routes.PATH)
+    }
+
+    val fetched by host.fetched.collectAsState()
+    val routeLink by host.routeLink.collectAsState()
+    StageLinkLandings(
+        navController = navController,
+        backStack = backStack,
+        fetched = fetched,
+        routeLink = routeLink,
+        consumeFetched = host::consumeFetched,
+        consumeRouteLink = host::consumeRouteLink,
+        gatherShownAgain = host::gatherShownAgain,
+    )
+}
+
+/**
+ * A Way an import listed with no Ways sheet up to take it opens its
+ * overview over the Path tab, or waits behind a summary, its own overview
+ * already showing staying and gathering again; a stage link's route page
+ * opens over Path or waits behind a summary the same way. Each has a park
+ * of its own, since publishing one clears the other's slot and must not
+ * clear its park. Each runs again on every back-stack change, so a summary
+ * closing from any host is what promotes a parked one (stage-links spec
+ * Q2): there is no dismiss callback to forget.
+ */
+@Composable
+internal fun StageLinkLandings(
+    navController: NavHostController,
+    backStack: List<String>,
+    fetched: String?,
+    routeLink: HonorRouteLink?,
+    consumeFetched: (String) -> Unit,
+    consumeRouteLink: (HonorRouteLink) -> Unit,
+    gatherShownAgain: (String) -> Unit,
+) {
+    var wayParkedBehindSummary by remember { mutableStateOf(false) }
+    LaunchedEffect(fetched, backStack) {
+        if (fetched == null) {
+            wayParkedBehindSummary = false
+            return@LaunchedEffect
+        }
+        when (fetchedWayLanding(backStack, wayParkedBehindSummary)) {
+            FetchedWayLanding.WAIT -> Unit
+            FetchedWayLanding.PARK -> wayParkedBehindSummary = true
+            FetchedWayLanding.DROP -> consumeFetched(fetched)
+            FetchedWayLanding.PRESENT -> {
+                consumeFetched(fetched)
+                if (navController.showsStoredOverview(fetched)) {
+                    gatherShownAgain(fetched)
+                } else {
+                    navController.openFetchedWayOverview(fetched)
+                }
+            }
+        }
+    }
+
+    var linkParkedBehindSummary by remember { mutableStateOf(false) }
+    LaunchedEffect(routeLink, backStack) {
+        if (routeLink == null) {
+            linkParkedBehindSummary = false
+            return@LaunchedEffect
+        }
+        when (routeLinkLanding(backStack, linkParkedBehindSummary)) {
+            FetchedWayLanding.WAIT -> Unit
+            FetchedWayLanding.PARK -> linkParkedBehindSummary = true
+            FetchedWayLanding.DROP -> consumeRouteLink(routeLink)
+            FetchedWayLanding.PRESENT -> {
+                consumeRouteLink(routeLink)
+                navController.openLinkedRoutePage(routeLink)
+            }
+        }
+    }
+}
+
+/**
+ * The overview showing is [wayId]'s. A link for that share keeps it, as
+ * iOS's sheet keeps an item of the same id and only takes its new value
+ * (`Way.swift:222@7c200bf`, S2 §5 rows 8–9): its scroll and any open
+ * moment preview stay.
+ */
+internal fun NavController.showsStoredOverview(wayId: String): Boolean {
+    val entry = currentBackStackEntry ?: return false
+    return entry.destination.route == Routes.HONOR_OVERVIEW_PATTERN &&
+        entry.arguments?.getString(HonorOverviewViewModel.ARG_WAY_ID) == wayId
+}
+
+private fun NavController.hasBackStackEntry(route: String): Boolean = try {
+    getBackStackEntry(route)
+    true
+} catch (_: IllegalArgumentException) {
+    false
+}
+
+/**
+ * The Ways sheet → "Walk again" picker, or catalog → route page → overview
+ * → walk screen chain (parity spec F §2–§12, pilgrimage-stage spec P4 §1).
+ * Each step leaves the one before it: the sheets are gone before the
+ * overview opens, and Back from the overview never lands on a sheet. Begin
+ * closes the overview and opens the walk screen before its Start. Settings
+ * → Maps is here too, the Data card's row being its only door. With Honor
+ * off, none of these routes exists.
+ */
+internal fun androidx.navigation.NavGraphBuilder.honorRoutes(navController: NavHostController, honorEnabled: Boolean) {
+    if (!honorEnabled) return
+    honorSheet(Routes.HONOR_WAYS) {
+        org.walktalkmeditate.pilgrim.ui.honor.HonorWaysSheetRoute(
+            onClosed = { navController.popBackStack(Routes.HONOR_WAYS, inclusive = true) },
+            onOpenOwnWalks = {
+                navController.navigate(Routes.HONOR_OWN_WALKS) { launchSingleTop = true }
+            },
+            onOpenPilgrimages = {
+                navController.navigate(Routes.HONOR_PILGRIMAGES) { launchSingleTop = true }
+            },
+            onOpenOverview = navController::openStoredWayOverview,
+        )
+    }
+    honorSheet(Routes.HONOR_PILGRIMAGES) {
+        org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.PilgrimageCatalogSheet(
+            onClosed = navController::closePilgrimages,
+            onOpenRoute = { routeId ->
+                navController.navigate(Routes.honorPilgrimage(routeId)) { launchSingleTop = true }
+            },
+        )
+    }
+    honorSheet(Routes.HONOR_PILGRIMAGE_PATTERN, arguments = honorPilgrimageArguments) {
+        org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.PilgrimageRouteSheet(
+            onBack = navController::closePilgrimageRoute,
+            onClosed = navController::closePilgrimages,
+            onOpenStage = navController::openStoredWayOverview,
+        )
+    }
+    honorSheet(Routes.HONOR_ROUTE_LINK_PATTERN, arguments = honorRouteLinkArguments) { entry ->
+        org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.PilgrimageRouteLinkSheet(
+            onClose = { navController.closeRouteLinkPage(entry.id) },
+            onOpenStage = navController::openStoredWayOverview,
+        )
+    }
+    honorSheet(Routes.HONOR_OWN_WALKS) {
+        org.walktalkmeditate.pilgrim.ui.honor.OwnWalkPickerRoute(
+            onClosed = { navController.popBackStack(Routes.HONOR_OWN_WALKS, inclusive = true) },
+            onOpenOverview = { sourceWalkId ->
+                navController.navigate(Routes.honorOverview(HonorWayChoice.OwnWalk(sourceWalkId))) {
+                    popUpTo(Routes.HONOR_WAYS) { inclusive = true }
+                    launchSingleTop = true
+                }
+            },
+        )
+    }
+    composable(
+        route = Routes.HONOR_OVERVIEW_PATTERN,
+        arguments = honorOverviewArguments,
+    ) {
+        org.walktalkmeditate.pilgrim.ui.honor.HonorOverviewScreen(
+            onClose = navController::closeHonorOverview,
+            onBegin = navController::beginHonorWalk,
+        )
+    }
+    composable(Routes.OFFLINE_MAPS) {
+        // Popped by name: the screen also leaves on its own when a walk starts.
+        org.walktalkmeditate.pilgrim.ui.settings.data.OfflineMapsScreen(
+            onBack = { navController.popBackStack(Routes.OFFLINE_MAPS, inclusive = true) },
+        )
+    }
+}
+
+/**
+ * The Ways sheet and the sheets over it: dialog routes, so the screen
+ * beneath them (the Path tab) stays composed behind the sheet, as iOS's
+ * sheet sits over its tab view. Each draws its own sheet in its own window
+ * over the route's.
+ */
+internal fun androidx.navigation.NavGraphBuilder.honorSheet(
+    route: String,
+    arguments: List<androidx.navigation.NamedNavArgument> = emptyList(),
+    content: @Composable (androidx.navigation.NavBackStackEntry) -> Unit,
+) {
+    dialog(route, arguments = arguments, content = content)
+}
+
+/** The route page's route id, required: a page is always some route's. */
+internal val honorPilgrimageArguments = listOf(
+    navArgument(PilgrimageRouteViewModel.ARG_ROUTE_ID) { type = NavType.StringType },
+)
+
+/** The link page's route id, required, and its focus, [PilgrimageRouteViewModel.NO_FOCUS] when the link names none. */
+internal val honorRouteLinkArguments = listOf(
+    navArgument(PilgrimageRouteViewModel.ARG_ROUTE_ID) { type = NavType.StringType },
+    navArgument(PilgrimageRouteViewModel.ARG_FOCUS) {
+        type = NavType.IntType
+        defaultValue = PilgrimageRouteViewModel.NO_FOCUS
+    },
+)
+
+/**
+ * The catalog's Close and swipe, and the route page's swipe, which closes
+ * both as iOS's swipe takes the one sheet holding both: the Ways sheet
+ * shows again.
+ */
+internal fun NavController.closePilgrimages() {
+    popBackStack(Routes.HONOR_PILGRIMAGES, inclusive = true)
+}
+
+/** The route page's Back, system or its own: the catalog shows again (P4 §1.3). */
+internal fun NavController.closePilgrimageRoute() {
+    popBackStack(Routes.HONOR_PILGRIMAGE_PATTERN, inclusive = true)
+}
+
+/**
+ * A stage link's route page over the Path tab (stage-links spec Q1, Q4;
+ * iOS `openRouteLink`, `MainCoordinatorView.swift:332-348@3b78728`). The
+ * same route at the same focus already on top stays, as iOS keeps a sheet
+ * whose item has the same id. Otherwise an overview, the Ways sheet with
+ * whatever is over it, and a link page already up give up their place in
+ * this one step, so no two Honor surfaces stand together. Two explicit
+ * calls, never `launchSingleTop`, which would keep the old entry and its
+ * focus.
+ */
+internal fun NavHostController.openLinkedRoutePage(link: HonorRouteLink) {
+    if (showsLinkedRoutePage(link)) return
+    clearHonorSurfacesForPath()
+    navigate(Routes.honorRouteLink(link.entry.id, link.focus))
+}
+
+/** The page on top is [link]'s route at [link]'s focus: iOS's `HonorRouteLink.id` (`StageLink.swift:11@3b78728`). */
+internal fun NavController.showsLinkedRoutePage(link: HonorRouteLink): Boolean {
+    val entry = currentBackStackEntry ?: return false
+    val arguments = entry.arguments ?: return false
+    return entry.destination.route == Routes.HONOR_ROUTE_LINK_PATTERN &&
+        arguments.getString(PilgrimageRouteViewModel.ARG_ROUTE_ID) == link.entry.id &&
+        arguments.getInt(PilgrimageRouteViewModel.ARG_FOCUS, PilgrimageRouteViewModel.NO_FOCUS) ==
+        (link.focus ?: PilgrimageRouteViewModel.NO_FOCUS)
+}
+
+/**
+ * The link page's Close, swipe and system Back, which land on Path: only
+ * [entryId]'s page goes, so a slide-down that ends after a newer link
+ * replaced the page closes nothing.
+ */
+internal fun NavController.closeRouteLinkPage(entryId: String) = leaveScreen(entryId)
+
+/**
+ * A pushed screen's Back or Done: only [entryId]'s screen goes. It stays
+ * touchable while it fades out, and a second tap would otherwise pop the
+ * screen beneath it too.
+ */
+internal fun NavController.leaveScreen(entryId: String) {
+    if (currentBackStackEntry?.id == entryId) popBackStack()
+}
+
+/**
+ * Gives up an overview, the Ways sheet with whatever is over it, and a
+ * link page, unsaved and before any tab switch so `saveState` never saves
+ * a dialog into Path's state, then leaves Path showing.
+ */
+private fun NavHostController.clearHonorSurfacesForPath() {
+    popBackStack(Routes.HONOR_OVERVIEW_PATTERN, inclusive = true)
+    popBackStack(Routes.HONOR_WAYS, inclusive = true)
+    popBackStack(Routes.HONOR_ROUTE_LINK_PATTERN, inclusive = true)
+    if (currentDestination?.route != Routes.PATH) navigateToTab(Routes.PATH)
+}
+
+/**
+ * The summary's Done.
+ * Done always lands the user on the Journal (HOME)
+ * tab, regardless of how walkSummary was reached:
+ * - Path-launched walk: stack is [PATH, walkSummary].
+ *   popBackStack(HOME) returns false → fall through
+ *   to the Path-launch branch in the body.
+ * - HOME-launched: stack [PATH, HOME, walkSummary].
+ *   popBackStack(HOME) pops walkSummary, lands on HOME.
+ * - Goshuin-launched: stack [PATH, HOME, GOSHUIN,
+ *   walkSummary]. popBackStack(HOME) pops both
+ *   walkSummary AND GOSHUIN — user lands on HOME, not
+ *   Goshuin. This is intentional: "Done" is the user
+ *   saying "I'm done; show me the Journal." Re-opening
+ *   Goshuin is a one-FAB-tap away.
+ *
+ * Stage 9.5-B device-QA fix: for Path-launched walks,
+ * we MUST pop walkSummary off PATH's stack before
+ * navigateToTab(HOME), otherwise navigateToTab's
+ * `popUpTo(PATH){saveState=true}` captures walkSummary
+ * as part of PATH's tab state. The next Path-tab tap
+ * then restores [PATH, walkSummary] instead of the
+ * bare [PATH] (WalkStartScreen) the user expects —
+ * they get stuck in a Done → Path → walkSummary loop.
+ *
+ * A walk opened from the scroll of moons is the exception: iOS shows it as a
+ * sheet over the scroll (`EmakiCard.swift:112-113@6b112a5`), so Done goes
+ * back to the scroll.
+ */
+internal fun NavHostController.doneFromSummary() {
+    if (previousBackStackEntry?.destination?.route == Routes.EMAKI_PATTERN) {
+        popBackStack()
+        return
+    }
+    if (!popBackStack(Routes.HOME, inclusive = false)) {
+        popBackStack(Routes.PATH, inclusive = false)
+        navigateToTab(Routes.HOME)
+    }
+}
+
+/** "walk this again" built a Way: the overview takes the summary's place over its host (F §6.2). */
+internal fun NavController.openHonorOverviewFromSummary(sourceWalkId: Long) {
+    navigate(Routes.honorOverview(HonorWayChoice.OwnWalk(sourceWalkId))) {
+        popUpTo(Routes.WALK_SUMMARY_PATTERN) { inclusive = true }
+        launchSingleTop = true
+    }
+}
+
+/**
+ * iOS `walkAgain` (`MainCoordinatorView.swift:420-424@3b78728`): a Way
+ * built opens its overview in the summary's place, and that overview
+ * takes the place of a link parked behind the summary (the landing's
+ * `DROP`); a walk too short to build one only closes the summary, and the
+ * park opens once the summary has gone. Changed at `3b78728`: a nil build
+ * used to drop the park.
+ */
+internal fun summaryWalkAgain(result: WalkAgainResult, openOverview: (sourceWalkId: Long) -> Unit, closeSummary: () -> Unit) {
+    if (result.built) openOverview(result.sourceWalkId) else closeSummary()
+}
+
+/** Close returns to whatever hosted the overview; system Back does the same. */
+internal fun NavController.closeHonorOverview() {
+    popBackStack(Routes.HONOR_OVERVIEW_PATTERN, inclusive = true)
+}
+
+/**
+ * A listed Way's overview, from its "Shared with you" row, a route page's
+ * stage (the catalog's page or a link's), or a finished import: it takes
+ * the place of the Ways sheet (and the picker, or the catalog and route
+ * page, over it), of a link page, or of an overview already up, as iOS
+ * swaps the overview's Way (S1 §8.16); anywhere else it opens over the
+ * screen showing.
+ */
+internal fun NavController.openStoredWayOverview(wayId: String) {
+    val replaces = listOf(Routes.HONOR_WAYS, Routes.HONOR_ROUTE_LINK_PATTERN, Routes.HONOR_OVERVIEW_PATTERN)
+        .firstOrNull(::hasBackStackEntry)
+    navigate(Routes.honorOverview(HonorWayChoice.Stored(wayId))) {
+        replaces?.let { popUpTo(it) { inclusive = true } }
+        launchSingleTop = true
+    }
+}
+
+/**
+ * A Way a link or a paste fetched opens over the Path tab, so Close lands
+ * there, as it does on iOS, whose link switched the tab beneath (S2 §4.1).
+ * An overview already up, the Ways sheet with its picker, or a link page
+ * gives up its place unsaved; any other screen is left as a tab tap
+ * leaves it.
+ */
+internal fun NavHostController.openFetchedWayOverview(wayId: String) {
+    clearHonorSurfacesForPath()
+    navigate(Routes.honorOverview(HonorWayChoice.Stored(wayId))) { launchSingleTop = true }
+}
+
+/** Begin takes the overview's place with the walk screen, before its Start (spec correction 1). */
+internal fun NavController.beginHonorWalk(way: HonorWayChoice) {
+    navigate(Routes.activeWalk(WalkMode.Honor, way)) {
+        popUpTo(Routes.HONOR_OVERVIEW_PATTERN) { inclusive = true }
+        launchSingleTop = true
     }
 }
 
@@ -703,5 +1465,9 @@ private fun handleSettingsAction(
             navController.navigate(Routes.JOURNEY_EDITOR) { launchSingleTop = true }
         SettingsAction.OpenAppearance ->
             navController.navigate(Routes.APPEARANCE) { launchSingleTop = true }
+        SettingsAction.OpenWays ->
+            navController.navigate(Routes.WAYS_LIST) { launchSingleTop = true }
+        SettingsAction.OpenMaps ->
+            navController.navigate(Routes.OFFLINE_MAPS) { launchSingleTop = true }
     }
 }

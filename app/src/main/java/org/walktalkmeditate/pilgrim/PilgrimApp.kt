@@ -14,10 +14,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.audio.MeditationBellObserver
 import org.walktalkmeditate.pilgrim.audio.OrphanSweeperScheduler
+import org.walktalkmeditate.pilgrim.audio.honor.ShareIdRedactingMedia3Logger
+import org.walktalkmeditate.pilgrim.core.flags.ReleaseFlags
 import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesSeeder
 import org.walktalkmeditate.pilgrim.audio.voiceguide.VoiceGuideOrchestrator
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepoScope
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
+import org.walktalkmeditate.pilgrim.data.collective.routes.CollectiveRouteCatalogService
 import org.walktalkmeditate.pilgrim.data.launcher.IconSwitcher
 import org.walktalkmeditate.pilgrim.data.soundscape.SoundscapeAutoDownloadObserver
 import org.walktalkmeditate.pilgrim.data.voiceguide.VoiceGuideDownloadObserver
@@ -25,7 +28,10 @@ import org.walktalkmeditate.pilgrim.data.recovery.WalkRecoveryRepository
 import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsBackfillCoordinator
 import org.walktalkmeditate.pilgrim.walk.WalkController
 import org.walktalkmeditate.pilgrim.walk.WalkFinalizationObserver
+import org.walktalkmeditate.pilgrim.walk.WalkFinalizationScope
 import org.walktalkmeditate.pilgrim.walk.WalkLifecycleObserver
+import org.walktalkmeditate.pilgrim.walk.honor.HonorFinalizer
+import org.walktalkmeditate.pilgrim.walk.seek.SeekOrchestrator
 
 @HiltAndroidApp
 class PilgrimApp : Application(), Configuration.Provider {
@@ -40,6 +46,18 @@ class PilgrimApp : Application(), Configuration.Provider {
     // never initializes WorkManager so workerFactory stays uninstantiated.
     @Inject lateinit var workerFactoryProvider: Provider<HiltWorkerFactory>
     @Inject lateinit var orphanSweeperSchedulerProvider: Provider<OrphanSweeperScheduler>
+
+    /**
+     * U6: iOS parity `MainCoordinator.init()`'s unconditional
+     * `Task { @MainActor in ThreadsBackfill.runIfNeeded() }` — called on
+     * every process start regardless of the toggle or battery state;
+     * [org.walktalkmeditate.pilgrim.core.threads.ThreadsBackfillScheduler.ensureScheduled]'s
+     * own KEEP-policy enqueue and [org.walktalkmeditate.pilgrim.core.threads.ThreadsBackfillWorker]'s
+     * internal guards decide whether real work happens, not this call
+     * site. Without it the backfill never runs at all.
+     */
+    @Inject lateinit var threadsBackfillSchedulerProvider:
+        Provider<org.walktalkmeditate.pilgrim.core.threads.ThreadsBackfillScheduler>
 
     /**
      * E2 cold-start reconcile for the launcher-icon switcher. When the
@@ -88,6 +106,13 @@ class PilgrimApp : Application(), Configuration.Provider {
     @Inject lateinit var voiceGuideOrchestratorProvider: Provider<VoiceGuideOrchestrator>
 
     /**
+     * U18: sends the guide's prompt and the recorder's take to `:tracker`
+     * as the walk audio gates, and re-sends both when the walk's gate
+     * generation changes. Sends nothing with the release flag off.
+     */
+    @Inject lateinit var uiAudioGatePublisherProvider: Provider<org.walktalkmeditate.pilgrim.audio.walk.UiAudioGatePublisher>
+
+    /**
      * App-scoped auto-download observer for soundscapes. Matches
      * iOS's behavior of downloading all soundscapes in the background
      * as soon as the manifest is fetched — users never need to tap
@@ -95,6 +120,24 @@ class PilgrimApp : Application(), Configuration.Provider {
      * installs begin downloading immediately.
      */
     @Inject lateinit var soundscapeAutoDownloadObserverProvider: Provider<SoundscapeAutoDownloadObserver>
+
+    /**
+     * U9: app-scoped seek session owner. Boots the seek engine from the
+     * setup's pending session when a seek walk starts, routes engine
+     * events to sonar/haptics/persistence/map, and implements "Seek
+     * anew". Started explicitly (like the voice-guide orchestrator) so
+     * the walk-state subscription is visible + cancellable. UI process
+     * only — the engine and every sense it drives live here; the
+     * `:tracker` FGS keeps recording regardless.
+     */
+    @Inject lateinit var seekOrchestratorProvider: Provider<SeekOrchestrator>
+
+    /**
+     * U25: sends the walker's sonar settings to a seek walk's session in
+     * `:tracker`, which can't read them. Sends nothing with the release flag off.
+     */
+    @Inject lateinit var seekPreferencesPublisherProvider:
+        Provider<org.walktalkmeditate.pilgrim.walk.seek.SeekPreferencesPublisher>
 
     /**
      * Stage 8-B: collective counter. Boot-time fetch warms the cached
@@ -106,6 +149,14 @@ class PilgrimApp : Application(), Configuration.Provider {
     @Inject lateinit var collectiveRepositoryProvider: Provider<CollectiveRepository>
 
     @Inject @CollectiveRepoScope lateinit var collectiveScopeProvider: Provider<CoroutineScope>
+
+    /**
+     * U3: collective route-catalog CDN refresh. Fire-and-forget off the
+     * launch path, mirroring iOS AppDelegate's post-setup `syncIfNeeded`
+     * family. The service awaits its own initial load internally, so the
+     * cache/bootstrap tier can never be stomped by a fast response.
+     */
+    @Inject lateinit var collectiveRouteCatalogServiceProvider: Provider<CollectiveRouteCatalogService>
 
     /**
      * Stage 9-A: home-screen widget refresh scheduler. PilgrimApp.onCreate
@@ -141,6 +192,16 @@ class PilgrimApp : Application(), Configuration.Provider {
     @Inject lateinit var walkLifecycleObserverProvider: Provider<WalkLifecycleObserver>
 
     /**
+     * U6: two of the [org.walktalkmeditate.pilgrim.core.threads.AutoTranscriptionSkipState]'s
+     * five clear-sites (walk start, walk cancel/discard) — see that
+     * observer's KDoc for the full five-site mapping. Same eager-
+     * instantiation reasoning as [walkLifecycleObserverProvider]: without
+     * this reference the `init { scope.launch { ... } }` block never runs.
+     */
+    @Inject lateinit var autoTranscriptionSkipClearObserverProvider:
+        Provider<org.walktalkmeditate.pilgrim.walk.AutoTranscriptionSkipClearObserver>
+
+    /**
      * Cold-launch recovery: any Walk row whose `end_timestamp IS NULL`
      * is a walk the OS killed (swipe-from-recents, force-stop, low-mem
      * kill) without going through the normal `finishWalk` path.
@@ -156,6 +217,15 @@ class PilgrimApp : Application(), Configuration.Provider {
     @Inject lateinit var walkRepositoryProvider: Provider<org.walktalkmeditate.pilgrim.data.WalkRepository>
     @Inject lateinit var walkRecoveryRepositoryProvider: Provider<WalkRecoveryRepository>
     @Inject lateinit var walkTrackingWatchdogProvider: Provider<org.walktalkmeditate.pilgrim.walk.WalkTrackingWatchdog>
+
+    /**
+     * U17: after recovery, the launch retries every Honor step still
+     * pending and sweeps staging no walk needs. Flag-gated, and off the
+     * launch path on the finalization scope.
+     */
+    @Inject lateinit var releaseFlagsProvider: Provider<ReleaseFlags>
+    @Inject lateinit var honorFinalizerProvider: Provider<HonorFinalizer>
+    @Inject @WalkFinalizationScope lateinit var walkFinalizationScopeProvider: Provider<CoroutineScope>
 
     /**
      * Stage 11-A: drains stale walk-metrics cache columns for legacy
@@ -175,6 +245,8 @@ class PilgrimApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        // Both processes play shared voices, whose paths carry share ids.
+        ShareIdRedactingMedia3Logger.install()
         // WalkTrackingService runs in the `:tracker` process (manifest
         // android:process=":tracker") so the UI process being OEM-killed
         // mid-walk no longer kills GPS tracking. The tracker process
@@ -211,6 +283,12 @@ class PilgrimApp : Application(), Configuration.Provider {
         // there — that's the rss savings.
         orphanSweeperSchedulerProvider.get().scheduleDaily()
 
+        // U6: unconditional on every process start — the scheduler's KEEP
+        // policy dedupes a redundant call while a sweep is already
+        // enqueued/running, and the worker's own toggle/battery/
+        // completion guards decide whether real work happens.
+        threadsBackfillSchedulerProvider.get().ensureScheduled()
+
         // Seed bell + soundscape selection defaults on first launch
         // so MeditationBellObserver's null-id "None" guard doesn't
         // silence a fresh install. runBlocking matches the
@@ -236,10 +314,20 @@ class PilgrimApp : Application(), Configuration.Provider {
         // lives on `VoiceGuideCatalogScope`, so no per-screen tether.
         voiceGuideDownloadObserverProvider.get().start()
 
+        // The audio gates first, so the first prompt's level has a
+        // publisher listening; a no-op with the release flag off.
+        uiAudioGatePublisherProvider.get().start()
+
         // Start the voice-guide playback orchestrator. Observes the
         // walk-state flow + selected-pack flow and drives the player
         // via per-session scheduler coroutines on VoiceGuidePlaybackScope.
         voiceGuideOrchestratorProvider.get().start()
+
+        // Start the seek orchestrator (U9). Observes the walk-state flow
+        // and boots/tears down the seek engine per session; wander walks
+        // cost one no-op state check per transition.
+        seekOrchestratorProvider.get().start()
+        seekPreferencesPublisherProvider.get().start()
 
         // The soundscape playback orchestrator is NOT started here. It
         // runs in the :tracker process (WalkTrackingService) so the
@@ -252,6 +340,11 @@ class PilgrimApp : Application(), Configuration.Provider {
         // manifest sync and enqueues background downloads for any
         // soundscape assets not already on disk (iOS parity).
         soundscapeAutoDownloadObserverProvider.get().start()
+
+        // U3: refresh the collective route catalog once per process —
+        // Application.onCreate matches iOS AppDelegate's once-per-launch
+        // semantics, and the service's CAS dedup makes re-entry a no-op.
+        collectiveRouteCatalogServiceProvider.get().syncIfNeeded()
 
         // Stage 8-B: warm the collective-counter cache once per
         // process. fetchIfStale is TTL-gated so a re-launch within
@@ -285,6 +378,11 @@ class PilgrimApp : Application(), Configuration.Provider {
         // controller state flow. Without this, voice auto-stop on the
         // discardWalk path (Active → Idle) silently fails.
         walkLifecycleObserverProvider.get()
+
+        // U6: force Hilt to instantiate the skip-clear observer so its
+        // `init { scope.launch { ... } }` block subscribes to the
+        // controller state flow for the whole process.
+        autoTranscriptionSkipClearObserverProvider.get()
 
         // Stage 11-A: arm the cache backfill coordinator. Idempotent
         // start() — re-invocation is a no-op via AtomicBoolean.
@@ -331,6 +429,14 @@ class PilgrimApp : Application(), Configuration.Provider {
             } catch (t: Throwable) {
                 Log.w(TAG, "recoverStaleWalks failed", t)
             }
+        }
+
+        // After recovery, whether it ran or a live :tracker walk skipped
+        // it: runAtLaunch only finishes walks already finished and keeps
+        // the staging of any walk still on.
+        if (releaseFlagsProvider.get().honor) {
+            val honorFinalizer = honorFinalizerProvider.get()
+            walkFinalizationScopeProvider.get().launch { honorFinalizer.runAtLaunch() }
         }
 
         // E2: reap any launcher alias left enabled by an in-place icon

@@ -11,13 +11,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.audio.BellDurationResolver
 import org.walktalkmeditate.pilgrim.data.audio.AudioAsset
 import org.walktalkmeditate.pilgrim.data.audio.AudioAssetType
 import org.walktalkmeditate.pilgrim.data.audio.AudioManifestService
 import org.walktalkmeditate.pilgrim.data.soundscape.SoundscapeFileStore
+import org.walktalkmeditate.pilgrim.data.sounds.SittingMuteRepository
 import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesRepository
+import org.walktalkmeditate.pilgrim.data.sounds.isSittingFrom
 import org.walktalkmeditate.pilgrim.domain.WalkState
 
 /**
@@ -86,6 +89,9 @@ class SoundscapeOrchestrator @Inject constructor(
     private val soundsPreferences: SoundsPreferencesRepository,
     private val bellDurationResolver: BellDurationResolver,
     @SoundscapePlaybackScope private val scope: CoroutineScope,
+    // The default keeps the many positional test constructions
+    // source-compatible; Hilt ignores defaults and injects the binding.
+    private val sittingMute: SittingMuteRepository = SittingMuteRepository.NoOp,
 ) {
     // Guards against double-wiring. The orchestrator is a process-lifetime
     // @Singleton; under the :tracker process split a cached :tracker
@@ -189,6 +195,13 @@ class SoundscapeOrchestrator @Inject constructor(
             soundsPreferences.soundscapeVolume.collect { v ->
                 player.setVolume(v)
             }
+        }
+        // The mute keeps the loop running, so it stays out of the spawn
+        // decision in `observe()` for the same reason as the volume.
+        scope.launch {
+            combine(walkState, sittingMute.mutedSitting) { state, sitting -> state.isSittingFrom(sitting) }
+                .distinctUntilChanged()
+                .collect(player::setMuted)
         }
     }
 

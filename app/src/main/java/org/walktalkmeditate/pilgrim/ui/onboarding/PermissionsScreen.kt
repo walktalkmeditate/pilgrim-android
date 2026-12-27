@@ -3,6 +3,7 @@ package org.walktalkmeditate.pilgrim.ui.onboarding
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -101,6 +102,7 @@ fun PermissionsScreen(
         )
     }
     var notificationGranted by remember { mutableStateOf(PermissionChecks.isNotificationGranted(context)) }
+    var notificationBlocked by remember { mutableStateOf(false) }
     var microphoneGranted by remember { mutableStateOf(PermissionChecks.isMicrophoneGranted(context)) }
     var activityGranted by remember { mutableStateOf(PermissionChecks.isActivityRecognitionGranted(context)) }
 
@@ -144,26 +146,18 @@ fun PermissionsScreen(
         locationStatus = when {
             fine -> LocationStatus.Granted
             coarse -> LocationStatus.CoarseOnly
-            else -> {
-                // System auto-denied (permanent): launcher resolved instantly
-                // and rationale is no longer available. Only a Settings trip
-                // gets us out.
-                val activity = context as? Activity
-                val canPromptAgain = activity?.let {
-                    ActivityCompat.shouldShowRequestPermissionRationale(
-                        it,
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                    )
-                } ?: true
-                if (canPromptAgain) LocationStatus.NotRequested else LocationStatus.NeedsSettings
-            }
+            canPromptAgain(context, Manifest.permission.ACCESS_FINE_LOCATION) -> LocationStatus.NotRequested
+            else -> LocationStatus.NeedsSettings
         }
         if (fine) celebrate(PermissionRitual.Permission.Location)
     }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = singlePermissionContract,
-    ) { granted -> notificationGranted = granted }
+    ) { granted ->
+        notificationGranted = granted
+        notificationBlocked = !granted && !canPromptAgain(context, Manifest.permission.POST_NOTIFICATIONS)
+    }
 
     val microphoneLauncher = rememberLauncherForActivityResult(
         contract = singlePermissionContract,
@@ -222,11 +216,19 @@ fun PermissionsScreen(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             PermissionCard(
                 title = stringResource(R.string.permission_notification_title),
-                rationale = stringResource(R.string.permission_notification_rationale),
+                rationale = stringResource(
+                    if (notificationBlocked && !notificationGranted) {
+                        R.string.permission_notification_needs_settings
+                    } else {
+                        R.string.permission_notification_rationale
+                    },
+                ),
                 granted = notificationGranted,
+                blocked = notificationBlocked,
                 onRequest = {
                     notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 },
+                onOpenSettings = { context.startActivity(AppSettings.openDetailsIntent(context)) },
             )
             Spacer(Modifier.height(PilgrimSpacing.normal))
         }
@@ -278,6 +280,13 @@ fun PermissionsScreen(
         }
     }
 }
+
+/**
+ * False once Android refuses by itself, without asking (after the second
+ * refusal): only the app's settings page can grant [permission] then.
+ */
+private fun canPromptAgain(context: Context, permission: String): Boolean =
+    (context as? Activity)?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, permission) } ?: true
 
 @Composable
 private fun LocationPermissionCard(
@@ -338,6 +347,8 @@ private fun PermissionCard(
     onRequest: () -> Unit,
     optional: Boolean = false,
     pulse: Boolean = false,
+    blocked: Boolean = false,
+    onOpenSettings: () -> Unit = {},
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -379,10 +390,12 @@ private fun PermissionCard(
                 // One consistent action for every card (required and
                 // optional alike) — the "(optional)" label beside the
                 // title carries the distinction, not the button weight.
-                if (granted) {
-                    GrantedLabel(pulse = pulse)
-                } else {
-                    TextButton(onClick = onRequest) {
+                when {
+                    granted -> GrantedLabel(pulse = pulse)
+                    blocked -> TextButton(onClick = onOpenSettings) {
+                        Text(stringResource(R.string.permissions_open_settings))
+                    }
+                    else -> TextButton(onClick = onRequest) {
                         Text(stringResource(R.string.permissions_grant))
                     }
                 }

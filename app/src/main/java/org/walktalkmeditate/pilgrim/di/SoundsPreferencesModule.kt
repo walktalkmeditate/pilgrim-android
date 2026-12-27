@@ -10,7 +10,9 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import org.walktalkmeditate.pilgrim.data.sounds.DataStoreSittingMuteRepository
 import org.walktalkmeditate.pilgrim.data.sounds.DataStoreSoundsPreferencesRepository
+import org.walktalkmeditate.pilgrim.data.sounds.SittingMuteRepository
 import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesRepository
 import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesScope
 
@@ -27,6 +29,12 @@ abstract class SoundsPreferencesModule {
     abstract fun bindSoundsPreferencesRepository(
         impl: DataStoreSoundsPreferencesRepository,
     ): SoundsPreferencesRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindSittingMuteRepository(
+        impl: DataStoreSittingMuteRepository,
+    ): SittingMuteRepository
 
     companion object {
         @Provides

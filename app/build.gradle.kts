@@ -1,3 +1,4 @@
+import com.android.build.api.variant.HostTestBuilder
 import java.util.Properties
 
 plugins {
@@ -32,8 +33,8 @@ android {
         applicationId = "org.walktalkmeditate.pilgrim"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 987
+        versionName = "2.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -91,6 +92,10 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
             isMinifyEnabled = false
+            // The 2.0.0 release flag (ReleaseFlags): Honor, and every change
+            // that shipped dark with it, is on in both build types since the
+            // 2.0.0 flip.
+            buildConfigField("boolean", "HONOR", "true")
             // Debug builds target the dev devices only (OnePlus 13 + any
             // arm64 emulator). Skipping armeabi-v7a + x86_64 cuts the
             // debug APK's native-lib footprint and halves device-install
@@ -102,6 +107,7 @@ android {
         getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true
+            buildConfigField("boolean", "HONOR", "true")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -136,14 +142,6 @@ android {
             // Page-aligned (16 KB) JNI .so packaging for Android 15+.
             useLegacyPackaging = false
         }
-    }
-
-    androidResources {
-        // The whisper.cpp ggml model is already incompressible binary;
-        // packaging it as STORE rather than DEFLATE skips runtime
-        // decompression and lets openFd() expose a real length so the
-        // installer can verify on-disk size against bundled size.
-        noCompress += "bin"
     }
 
     testOptions {
@@ -192,6 +190,15 @@ android {
     }
 }
 
+// AGP 9 builds unit tests for the tested build type (debug) only. The
+// release variant gets them too, so CI can prove the flag-off build:
+// src/testRelease holds the checks on what the release build contains.
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variant ->
+        variant.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.enable = true
+    }
+}
+
 // Play publishing config. serviceAccountCredentials is provisioned at CI
 // runtime via the PLAY_SERVICE_ACCOUNT_JSON_BASE64 GHA secret (see
 // .github/workflows/internal.yml + production.yml). Local invocation
@@ -221,6 +228,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.activity.compose)
 
     implementation(libs.androidx.browser)
@@ -289,7 +297,15 @@ dependencies {
     // goshuin labeler's 0.6).
     implementation(libs.mlkit.text.recognition)
     implementation(libs.mlkit.face.detection)
+    // Phase 20 U3: on-device language detection gating theme/marker
+    // analysis to English (R5) — mirrors iOS's NLLanguageRecognizer via
+    // MlKitLanguageIdClient.
+    implementation(libs.mlkit.language.id)
     implementation(libs.kotlinx.coroutines.play.services)
+
+    // Phase 21 U27: an install from an honor page's Play link opens its
+    // Way once setup finishes (R19), read through InstallReferrerClientAdapter.
+    implementation(libs.install.referrer)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

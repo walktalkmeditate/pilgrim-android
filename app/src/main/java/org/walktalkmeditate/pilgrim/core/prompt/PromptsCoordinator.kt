@@ -3,12 +3,15 @@ package org.walktalkmeditate.pilgrim.core.prompt
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.compose.ui.graphics.vector.ImageVector
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.Instant
 import java.time.ZoneId
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -19,22 +22,32 @@ import org.walktalkmeditate.pilgrim.core.celestial.CelestialSnapshot
 import org.walktalkmeditate.pilgrim.core.celestial.CelestialSnapshotCalc
 import org.walktalkmeditate.pilgrim.core.celestial.MoonCalc
 import org.walktalkmeditate.pilgrim.core.celestial.Planet
+import org.walktalkmeditate.pilgrim.core.flags.ReleaseFlags
 import org.walktalkmeditate.pilgrim.core.prompt.voices.CustomPromptStyleVoice
+import org.walktalkmeditate.pilgrim.core.threads.ThreadsAnalysisEnvironment
+import org.walktalkmeditate.pilgrim.core.threads.ThreadsDossierBuilder
 import org.walktalkmeditate.pilgrim.data.WalkRepository
-import org.walktalkmeditate.pilgrim.data.entity.ActivityInterval
+import org.walktalkmeditate.pilgrim.data.entity.AltitudeSample
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.entity.Walk
+import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
 import org.walktalkmeditate.pilgrim.data.entity.WalkPhoto
 import org.walktalkmeditate.pilgrim.data.entity.Waypoint
+import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimagePackageManager
 import org.walktalkmeditate.pilgrim.data.practice.PracticePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.practice.ZodiacSystem
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.data.units.UnitsPreferencesRepository
+import org.walktalkmeditate.pilgrim.data.walk.AltitudeCalculator
+import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsMath
+import org.walktalkmeditate.pilgrim.data.walk.deriveActivityIntervals
 import org.walktalkmeditate.pilgrim.data.weather.WeatherCondition
-import org.walktalkmeditate.pilgrim.domain.ActivityType
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.haversineMeters
+import org.walktalkmeditate.pilgrim.domain.honor.HonorWayKind
+import org.walktalkmeditate.pilgrim.domain.honor.WayStage
+import org.walktalkmeditate.pilgrim.honor.HonorWalkRecords
 
 /**
  * Single-entry-point facade for the Stage 13-XZ AI Prompts surface.
@@ -74,6 +87,48 @@ open class PromptsCoordinator internal constructor(
     private val unitsPreferences: UnitsPreferencesRepository,
     @ApplicationContext private val appContext: Context,
     /**
+     * U9: the dossier builder consulted once per [buildContext] call.
+     * [ThreadsDossierBuilder.build] already gates itself on the
+     * `threadsAfterWalks` toggle and returns `null` on any content
+     * shortfall — [buildContext] additionally swallows any THROWN
+     * failure (silent-failure, matching iOS's own "a call site that
+     * forgets the bundle ships a dossier-less prompt, never an error").
+     */
+    private val threadsDossierBuilder: ThreadsDossierBuilder,
+    /**
+     * U9: language detection over the joined transcript, feeding
+     * [ActivityContext.detectedLanguageCode] — the single resolution
+     * point [generateAll] threads into every prompt style via
+     * [PromptGenerator.resolvedDerivations] (BEH-77: derived once,
+     * reused across every style).
+     */
+    private val mlKitLanguageIdClient: MlKitLanguageIdClient,
+    /**
+     * Installs [org.walktalkmeditate.pilgrim.core.threads.TranscriptNlp] /
+     * [org.walktalkmeditate.pilgrim.core.threads.VaderSentiment] before
+     * [buildContext] hands back a context [generateAll] will run
+     * [AttentionDirectives.detect] against. That detector is deliberately
+     * toggle-independent (the recurring-word / intention-echo directives
+     * fire regardless of [org.walktalkmeditate.pilgrim.core.threads.ThreadsPreferencesRepository.threadsAfterWalks]),
+     * so it cannot rely on [threadsDossierBuilder]'s own internal install —
+     * that one only runs on a toggle-ON, cache-miss, English recording,
+     * leaving three real gaps this call closes: toggle OFF, an
+     * all-cache-hit walk after a process restart, and an all-non-English
+     * history.
+     */
+    private val threadsAnalysisEnvironment: ThreadsAnalysisEnvironment,
+    /** Honor reads as a practice only with the release flag on (AE12). */
+    private val releaseFlags: ReleaseFlags,
+    /** Fills an honor walk's story with its Way's title, as iOS's prompt screen does from the Ways store. */
+    private val honorWalkRecords: HonorWalkRecords,
+    /**
+     * The route on the phone, for a stage's route name: the package
+     * manager's read-only lookup, which gives `installed()`'s answer
+     * without finishing an interrupted Replace (owner decision 11; that
+     * cleanup is the launch's and the route page's). Asked only for a stage.
+     */
+    private val installedRoute: suspend () -> PilgrimagePackageManager.Installed?,
+    /**
      * CPU-bound dispatcher for the [buildContext] orchestration. The body
      * does CPU work (per-sample haversine for `routeSpeeds`, celestial /
      * lunar math, recent-walk snippet truncation) that would otherwise
@@ -82,6 +137,13 @@ open class PromptsCoordinator internal constructor(
      * `withContext(Dispatchers.IO)` already hop off this dispatcher
      * internally, so [Dispatchers.Default] is correct for the orchestration
      * itself.
+     *
+     * [generateAll] hops on the same dispatcher for the same reason:
+     * [AttentionDirectives.detect] runs several full lemmatization passes
+     * over the walk's transcripts, and it reaches Main through the exact
+     * `viewModelScope.launch` path above. The hop lives here rather than at
+     * each ViewModel call site so a future caller cannot reintroduce the
+     * regression by forgetting it.
      *
      * Production wires [Dispatchers.Default] via the [Inject]-annotated
      * secondary constructor; tests pass a `TestDispatcher` so virtual time
@@ -107,6 +169,12 @@ open class PromptsCoordinator internal constructor(
         practicePreferences: PracticePreferencesRepository,
         unitsPreferences: UnitsPreferencesRepository,
         @ApplicationContext appContext: Context,
+        threadsDossierBuilder: ThreadsDossierBuilder,
+        mlKitLanguageIdClient: MlKitLanguageIdClient,
+        threadsAnalysisEnvironment: ThreadsAnalysisEnvironment,
+        releaseFlags: ReleaseFlags,
+        honorWalkRecords: HonorWalkRecords,
+        packages: Provider<PilgrimagePackageManager>,
     ) : this(
         repository = repository,
         customStyleStore = customStyleStore,
@@ -116,6 +184,12 @@ open class PromptsCoordinator internal constructor(
         practicePreferences = practicePreferences,
         unitsPreferences = unitsPreferences,
         appContext = appContext,
+        threadsDossierBuilder = threadsDossierBuilder,
+        mlKitLanguageIdClient = mlKitLanguageIdClient,
+        threadsAnalysisEnvironment = threadsAnalysisEnvironment,
+        releaseFlags = releaseFlags,
+        honorWalkRecords = honorWalkRecords,
+        installedRoute = { packages.get().installedRoute() },
         defaultDispatcher = Dispatchers.Default,
     )
 
@@ -124,7 +198,7 @@ open class PromptsCoordinator internal constructor(
 
     /**
      * Build the full [ActivityContext] for [walkId] — orchestrates every
-     * sub-fetch (location samples, recordings, intervals, waypoints,
+     * sub-fetch (location samples, recordings, events, waypoints,
      * photos, photo analysis, geocoding, recent-walk snippets, celestial
      * snapshot, lunar phase) and pre-formats the weather string.
      *
@@ -134,29 +208,35 @@ open class PromptsCoordinator internal constructor(
         walkId: Long,
         zone: ZoneId = ZoneId.systemDefault(),
     ): ActivityContext? = withContext(defaultDispatcher) {
+        // Unconditional, ahead of everything else in this function: see
+        // threadsAnalysisEnvironment's KDoc above for the three gaps this
+        // closes (toggle off, warm-cache-after-restart, all-non-English).
+        threadsAnalysisEnvironment.ensureInstalled()
+
         val walk = repository.getWalk(walkId) ?: return@withContext null
 
         val fetches = coroutineScope {
             val samplesAsync = async { repository.locationSamplesFor(walkId) }
             val recordingsAsync = async { repository.voiceRecordingsFor(walkId) }
-            val intervalsAsync = async { repository.activityIntervalsFor(walkId) }
             val waypointsAsync = async { repository.waypointsFor(walkId) }
             val photosAsync = async { repository.photosFor(walkId) }
+            val eventsAsync = async { repository.walkEventsFor(walkId) }
+            val altitudesAsync = async { repository.altitudeSamplesFor(walkId) }
             val recentAsync = async {
                 repository.recentFinishedWalksBefore(walk.startTimestamp, RECENT_WALKS_LOOKBACK)
             }
             SubFetches(
                 locationSamples = samplesAsync.await(),
                 recordings = recordingsAsync.await(),
-                intervals = intervalsAsync.await(),
                 waypoints = waypointsAsync.await(),
                 photos = photosAsync.await(),
+                events = eventsAsync.await(),
+                altitudeSamples = altitudesAsync.await(),
                 recentWalks = recentAsync.await(),
             )
         }
         val locationSamples = fetches.locationSamples
         val recordings = fetches.recordings
-        val intervals = fetches.intervals
         val waypoints = fetches.waypoints
         val photos = fetches.photos
         val recentWalksRaw = fetches.recentWalks
@@ -164,8 +244,13 @@ open class PromptsCoordinator internal constructor(
         val routeSamples = locationSamples.toRouteSamples()
         val placeNames = geocodePlaceNames(locationSamples)
         val photoContexts = analyzePhotos(photos, routeSamples)
-        val meditationContexts = intervals
-            .filter { it.activityType == ActivityType.MEDITATING }
+        // Sittings come from the walk's events (#223), in start order like
+        // iOS's `sorted { $0.startDate < $1.startDate }`.
+        val meditationContexts = deriveActivityIntervals(
+            events = fetches.events,
+            walkId = walkId,
+            closeAt = walk.endTimestamp,
+        )
             .map { interval ->
                 MeditationContext(
                     startDate = interval.startTimestamp,
@@ -204,13 +289,32 @@ open class PromptsCoordinator internal constructor(
         val imperial = unitsPreferences.distanceUnits.value == UnitSystem.Imperial
         val weather = ContextFormatter.formatWeather(walk, weatherLabelResolver(), imperial)
         val routeSpeeds = computeRouteSpeeds(locationSamples)
+        val practice = WalkPracticeModel.practice(fetches.events, releaseFlags.honor)
+        // iOS `PromptListView.practice` (`PromptListView.swift:226-236@7c200bf`):
+        // the Way costs a store read, and only for an honor walk.
+        val honorStory = practice.honorStory?.let { story ->
+            val way = honorWalkRecords.record(walkId, walk.uuid).way
+            val stage = way?.stage
+            story.copy(
+                wayTitle = way?.title,
+                routeName = stage?.let { routeName(it) },
+                stageLabel = stage?.let { "stage ${it.index + 1} of ${it.count}" },
+                isOwnWalk = way?.kind == HonorWayKind.OWN,
+            )
+        }
+        val pauses = pauseContexts(walk, fetches.events)
+        val (ascent, descent) = AltitudeCalculator.computeAscentDescent(fetches.altitudeSamples)
+        val threadsDossier = buildThreadsDossierSafely(walkId)
+        val detectedLanguageCode = if (recordingContexts.isEmpty()) {
+            null
+        } else {
+            detectLanguageSafely(recordingContexts.joinToString(separator = " ") { it.text })
+        }
 
         return@withContext ActivityContext(
             recordings = recordingContexts,
             meditations = meditationContexts,
-            durationSeconds = (walk.endTimestamp ?: walk.startTimestamp).let { end ->
-                ((end - walk.startTimestamp) / 1000L).coerceAtLeast(0L)
-            },
+            durationSeconds = WalkMetricsMath.computeActiveDurationSeconds(walk, fetches.events),
             distanceMeters = walk.distanceMeters ?: 0.0,
             startTimestamp = walk.startTimestamp,
             placeNames = placeNames,
@@ -223,7 +327,58 @@ open class PromptsCoordinator internal constructor(
             celestial = celestial,
             photoContexts = photoContexts,
             narrativeArc = if (photoContexts.isEmpty()) null else NarrativeArc.EMPTY,
+            mode = practice.mode,
+            seekStory = practice.seekStory,
+            pauses = pauses,
+            ascentMeters = ascent,
+            descentMeters = descent,
+            threadsDossier = threadsDossier,
+            detectedLanguageCode = detectedLanguageCode,
+            honorStory = honorStory,
         )
+    }
+
+    /**
+     * iOS `routeName(for:)` (`PromptListView.swift:239-246@7c200bf`): the
+     * route's own name while its package is the one on the phone, else the
+     * slug the stage carries, so the journal still names the route after
+     * the package is removed. With two routes mid-Replace, the lookup's
+     * first may be the other one, and the slug is said (P3 §15).
+     */
+    private suspend fun routeName(stage: WayStage): String =
+        installedRoute()?.takeIf { it.routeId == stage.routeId }?.route?.name ?: stage.routeId
+
+    /**
+     * Silent-failure by design (matching [ThreadsDossierBuilder.build]'s
+     * own "no bundle → no error, just no block" shape): any THROWN
+     * failure here must not break the rest of prompt-context assembly —
+     * a walker never sees "prompts are unavailable" because the on-
+     * device linguistic analysis pipeline hiccuped.
+     */
+    private suspend fun buildThreadsDossierSafely(walkId: Long): String? = try {
+        threadsDossierBuilder.build(walkId)?.text
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (e: Exception) {
+        Log.w(TAG, "threads dossier build failed for walk $walkId; prompts continue without it", e)
+        null
+    }
+
+    /**
+     * Detection failure (including "no on-device model yet") reads
+     * identically to "nothing detected" — [AttentionDirectives] and
+     * [PromptGenerator.resolvedDerivations] already treat a `null` code
+     * as "assume English", so there is no separate error state to
+     * surface here.
+     */
+    private suspend fun detectLanguageSafely(joinedTranscript: String): String? = try {
+        mlKitLanguageIdClient.detect(joinedTranscript)
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (e: Exception) {
+        // Never log the transcript or any detected-language value here.
+        Log.w(TAG, "language detection failed; prompts continue without a detected language", e)
+        null
     }
 
     /**
@@ -250,8 +405,10 @@ open class PromptsCoordinator internal constructor(
      * parameter, since the StateFlow may not have re-emitted by the time
      * the persist suspend returns.
      */
-    open fun generateAll(context: ActivityContext, zone: ZoneId = ZoneId.systemDefault()): List<GeneratedPrompt> =
-        generateAll(context, customStyleStore.styles.value, zone)
+    open suspend fun generateAll(
+        context: ActivityContext,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): List<GeneratedPrompt> = generateAll(context, customStyleStore.styles.value, zone)
 
     /**
      * Render every built-in prompt plus one per [customStyles] entry for
@@ -260,18 +417,25 @@ open class PromptsCoordinator internal constructor(
      * in hand and reads it directly here, sidestepping the DataStore
      * StateFlow's emission lag.
      */
-    open fun generateAll(
+    open suspend fun generateAll(
         context: ActivityContext,
         customStyles: List<CustomPromptStyle>,
         zone: ZoneId = ZoneId.systemDefault(),
-    ): List<GeneratedPrompt> {
+    ): List<GeneratedPrompt> = withContext(defaultDispatcher) {
         val imperial = unitsPreferences.distanceUnits.value == UnitSystem.Imperial
         val weatherLabel = weatherLabelResolver()
+        // Resolved ONCE here — not per style — so [context.detectedLanguageCode]'s
+        // directives/language-name derivation reaches EVERY style,
+        // built-in AND custom alike (U9: previously only the built-ins'
+        // own internal resolution ran, and only with a null code).
+        val resolved = promptGenerator.resolvedDerivations(context, detectedLanguageCode = context.detectedLanguageCode)
         val builtins = promptGenerator.generateAll(
             activityContext = context,
             imperial = imperial,
             weatherLabel = weatherLabel,
             zone = zone,
+            directives = resolved.directives,
+            detectedLanguageName = resolved.languageName,
         )
         val customs = customStyles.map { custom ->
             promptGenerator.generateCustom(
@@ -281,9 +445,11 @@ open class PromptsCoordinator internal constructor(
                 customIconResolver = ::resolveCustomPromptIconLocal,
                 weatherLabel = weatherLabel,
                 zone = zone,
+                directives = resolved.directives,
+                detectedLanguageName = resolved.languageName,
             )
         }
-        return builtins + customs
+        return@withContext builtins + customs
     }
 
     /**
@@ -378,6 +544,20 @@ open class PromptsCoordinator internal constructor(
         return "Sun in $sunSign, Moon in $moonSign"
     }
 
+    /**
+     * Maps [WalkMetricsMath.pauseSpans] into [PauseContext]s — the same
+     * PAUSED/RESUMED automaton [WalkMetricsMath.computeActiveDurationSeconds]
+     * subtracts, so the pause story and the active-duration math can
+     * never drift.
+     */
+    private fun pauseContexts(walk: Walk, events: List<WalkEvent>): List<PauseContext> =
+        WalkMetricsMath.pauseSpans(walk, events).map { span ->
+            PauseContext(
+                startDate = span.startMs,
+                durationSeconds = span.durationMillis / 1_000L,
+            )
+        }
+
     private fun computeRouteSpeeds(samples: List<RouteDataSample>): List<Double> =
         samples.zipWithNext().mapNotNull { (a, b) ->
             val dtSeconds = (b.timestamp - a.timestamp) / 1000.0
@@ -398,6 +578,7 @@ open class PromptsCoordinator internal constructor(
         resolveCustomPromptIcon(iconKey)
 
     private companion object {
+        const val TAG = "PromptsCoordinator"
         const val RECENT_WALKS_LOOKBACK = 20
         const val MAX_RECENT_SNIPPETS = 3
     }
@@ -406,9 +587,10 @@ open class PromptsCoordinator internal constructor(
 private data class SubFetches(
     val locationSamples: List<RouteDataSample>,
     val recordings: List<VoiceRecording>,
-    val intervals: List<ActivityInterval>,
     val waypoints: List<Waypoint>,
     val photos: List<WalkPhoto>,
+    val events: List<WalkEvent>,
+    val altitudeSamples: List<AltitudeSample>,
     val recentWalks: List<Walk>,
 )
 

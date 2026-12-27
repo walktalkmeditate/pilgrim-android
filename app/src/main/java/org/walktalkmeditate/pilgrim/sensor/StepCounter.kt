@@ -40,7 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * unregister and the next re-register event are never observed and so
  * never counted.
  *
- * Single-walk lifetime: [start] → ([pause]/[resume])* → [stop]. The
+ * Single-walk lifetime: [start] or [startPaused] → ([pause]/[resume])* → [stop]. The
  * caller (WalkController) drives [pause]/[resume] from the reducer's
  * Active↔Paused / Active↔Meditating transitions. Re-entrant [start] is
  * idempotent. [stop] returns null if [start] was never called or
@@ -132,8 +132,12 @@ class StepCounter @Inject constructor(
      * Idempotent — a second call while [active] is ignored. The sensor
      * is `SENSOR_DELAY_NORMAL` (~200ms cadence) which is enough
      * resolution for a live count and easy on battery.
+     *
+     * A walk restored by a new process passes the steps saved for it in
+     * [countedBefore] and counts on from them, as iOS does from its
+     * snapshot (`StepCounter.swift:91-104@6b112a5`).
      */
-    fun start() {
+    fun start(countedBefore: Int? = null) {
         if (active) return
         val sm = sensorManager
         val sensor = stepSensor
@@ -141,18 +145,32 @@ class StepCounter @Inject constructor(
             Log.i(TAG, "TYPE_STEP_COUNTER unavailable on this device")
             return
         }
-        segmentBaseline = null
-        segmentLatest = null
-        accumulatedBeforePause = 0
-        _liveSteps.value = null
+        openSession(countedBefore)
         val registered = sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
         if (registered) {
             active = true
-            sessionOpen = true
             Log.i(TAG, "step counter started")
         } else {
+            sessionOpen = false
             Log.w(TAG, "registerListener returned false; permission likely denied")
         }
+    }
+
+    /**
+     * Open the session of a walk restored while Paused or Meditating: the
+     * sensor stays off, and [resume] counts on from [countedBefore].
+     */
+    fun startPaused(countedBefore: Int?) {
+        if (sessionOpen || stepSensor == null) return
+        openSession(countedBefore)
+    }
+
+    private fun openSession(countedBefore: Int?) {
+        segmentBaseline = null
+        segmentLatest = null
+        accumulatedBeforePause = countedBefore ?: 0
+        sessionOpen = true
+        _liveSteps.value = currentTotalOrNull()
     }
 
     /**

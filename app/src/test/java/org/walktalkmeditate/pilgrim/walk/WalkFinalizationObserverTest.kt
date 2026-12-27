@@ -20,6 +20,8 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -32,17 +34,23 @@ import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
 import org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveCacheStore
+import org.walktalkmeditate.pilgrim.data.collective.ContributionLedger
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveCounterDelta
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveCounterService
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveStats
 import org.walktalkmeditate.pilgrim.data.collective.MilestoneChecking
 import org.walktalkmeditate.pilgrim.data.collective.PostResult
+import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
+import org.walktalkmeditate.pilgrim.data.entity.Walk
+import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
+import org.walktalkmeditate.pilgrim.data.honor.HonorFinishKind
 import org.walktalkmeditate.pilgrim.data.share.DeviceTokenStore
 import org.walktalkmeditate.pilgrim.data.voice.FakeVoicePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsCaching
 import org.walktalkmeditate.pilgrim.domain.WalkAccumulator
+import org.walktalkmeditate.pilgrim.domain.WalkEventType
 import org.walktalkmeditate.pilgrim.domain.WalkState
 import org.walktalkmeditate.pilgrim.location.FakeLocationSource
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.HemisphereRepository
@@ -73,9 +81,12 @@ class WalkFinalizationObserverTest {
     private lateinit var collectiveCacheStore: CollectiveCacheStore
     private lateinit var collectiveScope: CoroutineScope
     private lateinit var fakeCollectiveService: FakeCollectiveCounterService
+    private lateinit var contributionLedgerStore: DataStore<Preferences>
+    private lateinit var contributionLedger: ContributionLedger
     private lateinit var collectiveRepository: CollectiveRepository
     private lateinit var widgetRefreshScheduler: CountingWidgetRefreshScheduler
     private lateinit var walkMetricsCache: RecordingWalkMetricsCache
+    private lateinit var skipState: org.walktalkmeditate.pilgrim.core.threads.FakeAutoTranscriptionSkipState
     private lateinit var stateFlow: MutableStateFlow<WalkState>
     private lateinit var observedFlow: CountingStateFlow<WalkState>
     private lateinit var observerScope: CoroutineScope
@@ -113,14 +124,18 @@ class WalkFinalizationObserverTest {
         collectiveCacheStore = CollectiveCacheStore(collectiveDataStore, collectiveJson)
         fakeCollectiveService = FakeCollectiveCounterService(context, collectiveJson)
         collectiveScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        contributionLedgerStore = FakePreferencesDataStore()
+        contributionLedger = ContributionLedger(contributionLedgerStore, collectiveJson)
         collectiveRepository = CollectiveRepository(
             cacheStore = collectiveCacheStore,
             service = fakeCollectiveService,
             scope = collectiveScope,
             milestoneChecker = NoopMilestoneChecker,
+            contributionLedger = contributionLedger,
         )
         widgetRefreshScheduler = CountingWidgetRefreshScheduler()
         walkMetricsCache = RecordingWalkMetricsCache()
+        skipState = org.walktalkmeditate.pilgrim.core.threads.FakeAutoTranscriptionSkipState()
 
         stateFlow = MutableStateFlow(WalkState.Idle)
         observedFlow = CountingStateFlow(stateFlow)
@@ -128,6 +143,7 @@ class WalkFinalizationObserverTest {
         observer = WalkFinalizationObserver(
             walkState = observedFlow,
             scope = observerScope,
+            context = context,
             repository = repository,
             transcriptionScheduler = transcriptionScheduler,
             hemisphereRepository = hemisphereRepo,
@@ -135,6 +151,7 @@ class WalkFinalizationObserverTest {
             widgetRefreshScheduler = widgetRefreshScheduler,
             voicePreferences = FakeVoicePreferencesRepository(initialAutoTranscribe = true),
             walkMetricsCache = walkMetricsCache,
+            autoTranscriptionSkipState = skipState,
         )
         // Deterministic collector-attach handshake (replaces a blind
         // Thread.sleep that flaked when a saturated runner hadn't
@@ -144,6 +161,23 @@ class WalkFinalizationObserverTest {
         // collector returns from a value, so awaiting >= 1 proves the
         // initial Idle was consumed + the latch is spent.
         awaitCollectorAttached(observedFlow)
+    }
+
+    /**
+     * U6: the enqueue-site gate now requires at least one voice
+     * recording before it will schedule transcription (BEH-82) — tests
+     * that expect scheduling to fire must give the walk one.
+     */
+    private suspend fun insertRecording(walkId: Long) {
+        repository.recordVoice(
+            VoiceRecording(
+                walkId = walkId,
+                startTimestamp = 0L,
+                endTimestamp = 1_000L,
+                durationMillis = 1_000L,
+                fileRelativePath = "recordings/w/rec.wav",
+            ),
+        )
     }
 
     /** Block until [flow]'s downstream collector has consumed its first value. */
@@ -183,7 +217,8 @@ class WalkFinalizationObserverTest {
 
     @Test
     fun `Active to Finished transition fires all four side-effects`() = runBlocking {
-        val walkId = 42L
+        val walkId = repository.startWalk(startTimestamp = 0L, intention = null).id
+        insertRecording(walkId)
         stateFlow.value = WalkState.Active(WalkAccumulator(walkId = walkId, startedAt = 0L))
         stateFlow.value = WalkState.Finished(
             WalkAccumulator(
@@ -204,7 +239,8 @@ class WalkFinalizationObserverTest {
 
     @Test
     fun `repeated Finished emission for same walkId only fires side-effects once`() = runBlocking {
-        val walkId = 99L
+        val walkId = repository.startWalk(startTimestamp = 0L, intention = null).id
+        insertRecording(walkId)
         val active = WalkState.Active(WalkAccumulator(walkId = walkId, startedAt = 0L))
         val finished = WalkState.Finished(
             WalkAccumulator(walkId = walkId, startedAt = 0L, distanceMeters = 100.0),
@@ -266,6 +302,94 @@ class WalkFinalizationObserverTest {
         assertEquals(2, posted.talkMin)
     }
 
+    @Test
+    fun `contributed walk is claimed in the ledger by uuid even when finalize crosses UTC midnight`() = runBlocking {
+        // U4: the ledger stores only the walk uuid — no date — so the
+        // summary's route anchor (the walk row's start_timestamp, read
+        // at render time) cannot drift when the finalize clock lands on
+        // the next UTC day. Pinned here at the call-site level; the
+        // resolution against the catalog is U6's test surface.
+        collectiveCacheStore.setOptIn(true)
+        collectiveRepository.optIn.first { it }
+        val start = java.time.Instant.parse("2026-07-22T23:50:00Z").toEpochMilli()
+        val walk = repository.startWalk(startTimestamp = start, intention = null)
+
+        stateFlow.value = WalkState.Active(WalkAccumulator(walkId = walk.id, startedAt = start))
+        stateFlow.value = WalkState.Finished(
+            WalkAccumulator(walkId = walk.id, startedAt = start, distanceMeters = 1_500.0),
+            endedAt = java.time.Instant.parse("2026-07-23T00:10:00Z").toEpochMilli(),
+        )
+        awaitUntil { fakeCollectiveService.recordedPosts.isNotEmpty() }
+
+        assertTrue(contributionLedger.wasContributed(walk.uuid))
+    }
+
+    @Test
+    fun `missing walk row still queues the delta without a ledger claim`() = runBlocking {
+        // U4: getWalk returning null must degrade to a null uuid —
+        // the contribution POSTs, the summary claim is skipped
+        // (under-claim in the safe direction).
+        collectiveCacheStore.setOptIn(true)
+        collectiveRepository.optIn.first { it }
+        val walkId = 404L
+
+        stateFlow.value = WalkState.Active(WalkAccumulator(walkId = walkId, startedAt = 0L))
+        stateFlow.value = WalkState.Finished(
+            WalkAccumulator(walkId = walkId, startedAt = 0L, distanceMeters = 1_500.0),
+            endedAt = 5_000L,
+        )
+        awaitUntil { fakeCollectiveService.recordedPosts.isNotEmpty() }
+
+        assertEquals(1, fakeCollectiveService.recordedPosts.size)
+        assertEquals(1, fakeCollectiveService.recordedPosts.single().walks)
+        assertNull(
+            "no ledger claim may be recorded for a walk without a uuid",
+            contributionLedgerStore.data.first()[ContributionLedger.KEY_CONTRIBUTED_WALK_UUIDS],
+        )
+    }
+
+    @Test
+    fun `walk uuid lookup failure still queues the delta without a ledger claim`() = runBlocking {
+        // Same rebuild pattern as runFinalize_doesNotPropagateCacheException:
+        // swap in a repository whose getWalk throws so the observer's
+        // uuid-lookup catch branch is the one under test.
+        observerScope.coroutineContext[Job]?.cancel()
+        observerScope = CoroutineScope(SupervisorJob() + TestRealTimeDispatcher.instance)
+        val throwingObserved = CountingStateFlow(stateFlow)
+        @Suppress("UNUSED_VARIABLE")
+        val throwingObserver = WalkFinalizationObserver(
+            walkState = throwingObserved,
+            scope = observerScope,
+            context = context,
+            repository = ThrowingGetWalkRepository(db),
+            transcriptionScheduler = transcriptionScheduler,
+            hemisphereRepository = hemisphereRepo,
+            collectiveRepository = collectiveRepository,
+            widgetRefreshScheduler = widgetRefreshScheduler,
+            voicePreferences = FakeVoicePreferencesRepository(initialAutoTranscribe = true),
+            walkMetricsCache = walkMetricsCache,
+            autoTranscriptionSkipState = skipState,
+        )
+        awaitCollectorAttached(throwingObserved)
+        collectiveCacheStore.setOptIn(true)
+        collectiveRepository.optIn.first { it }
+        val walk = repository.startWalk(startTimestamp = 0L, intention = null)
+
+        stateFlow.value = WalkState.Active(WalkAccumulator(walkId = walk.id, startedAt = 0L))
+        stateFlow.value = WalkState.Finished(
+            WalkAccumulator(walkId = walk.id, startedAt = 0L, distanceMeters = 1_500.0),
+            endedAt = 5_000L,
+        )
+        awaitUntil { fakeCollectiveService.recordedPosts.isNotEmpty() }
+
+        assertEquals(1, fakeCollectiveService.recordedPosts.size)
+        assertEquals(1, fakeCollectiveService.recordedPosts.single().walks)
+        assertFalse(
+            "a failed uuid lookup must not claim the walk",
+            contributionLedger.wasContributed(walk.uuid),
+        )
+    }
+
     // Voice auto-stop on Finished moved to WalkLifecycleObserver in
     // Stage 9.5-C — see WalkLifecycleObserverTest for the equivalent
     // assertion (Active→Finished stops + commits the row).
@@ -309,6 +433,7 @@ class WalkFinalizationObserverTest {
         val throwingObserver = WalkFinalizationObserver(
             walkState = throwingObserved,
             scope = observerScope,
+            context = context,
             repository = repository,
             transcriptionScheduler = transcriptionScheduler,
             hemisphereRepository = hemisphereRepo,
@@ -316,6 +441,7 @@ class WalkFinalizationObserverTest {
             widgetRefreshScheduler = widgetRefreshScheduler,
             voicePreferences = FakeVoicePreferencesRepository(initialAutoTranscribe = true),
             walkMetricsCache = throwingCache,
+            autoTranscriptionSkipState = skipState,
         )
         awaitCollectorAttached(throwingObserved)
         val walkId = 271L
@@ -338,6 +464,69 @@ class WalkFinalizationObserverTest {
             "widget refresh ran before cache hook (production order)",
             widgetRefreshScheduler.callCount >= 1,
         )
+    }
+
+    /** A walk of 1.11 km with 3 minutes of meditation and 2 of talk, finished while nothing here watched. */
+    private suspend fun finishWalkUnseen(): Walk {
+        val walk = repository.startWalk(startTimestamp = 0L, intention = null)
+        listOf(0.0, 0.01).forEachIndexed { index, latitude ->
+            repository.recordLocation(
+                RouteDataSample(walkId = walk.id, timestamp = index * 1_000L, latitude = latitude, longitude = 0.0),
+            )
+        }
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 10_000L, eventType = WalkEventType.MEDITATION_START))
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 190_000L, eventType = WalkEventType.MEDITATION_END))
+        repository.recordVoice(
+            VoiceRecording(
+                walkId = walk.id,
+                startTimestamp = 200_000L,
+                endTimestamp = 320_000L,
+                durationMillis = 120_000L,
+                fileRelativePath = "recordings/w/rec.wav",
+            ),
+        )
+        repository.finishWalkAtomic(walk.id, endTimestamp = 900_000L, finishKind = HonorFinishKind.CLEAN)
+        return walk
+    }
+
+    @Test
+    fun `a walk finished with no UI process alive still gets every side-effect`() = runBlocking {
+        collectiveCacheStore.setOptIn(true)
+        val walk = finishWalkUnseen()
+
+        observer.finalizeIfMissed(walk.id).join()
+
+        assertEquals(listOf(walk.id), transcriptionScheduler.scheduledWalkIds)
+        assertEquals(1, widgetRefreshScheduler.callCount)
+        assertEquals(listOf(walk.id), walkMetricsCache.computedWalkIds)
+        val posted = fakeCollectiveService.recordedPosts.single()
+        assertEquals(1.11, posted.distanceKm, 0.01)
+        assertEquals(3, posted.meditationMin)
+        assertEquals(2, posted.talkMin)
+        assertTrue(contributionLedger.wasContributed(walk.uuid))
+    }
+
+    @Test
+    fun `a walk the observer saw finish is not finalized again`() = runBlocking {
+        collectiveCacheStore.setOptIn(true)
+        val walk = finishWalkUnseen()
+        stateFlow.value = WalkState.Active(WalkAccumulator(walkId = walk.id, startedAt = 0L))
+        stateFlow.value = WalkState.Finished(WalkAccumulator(walkId = walk.id, startedAt = 0L), endedAt = 900_000L)
+        awaitUntil { widgetRefreshScheduler.callCount >= 1 }
+
+        observer.finalizeIfMissed(walk.id).join()
+
+        assertEquals(1, widgetRefreshScheduler.callCount)
+        assertEquals(1, fakeCollectiveService.recordedPosts.size)
+    }
+
+    @Test
+    fun `a walk still in progress is not finalized`() = runBlocking {
+        val walk = repository.startWalk(startTimestamp = 0L, intention = null)
+
+        observer.finalizeIfMissed(walk.id).join()
+
+        assertEquals(0, widgetRefreshScheduler.callCount)
     }
 
     @Test
@@ -368,15 +557,20 @@ class WalkFinalizationObserverTest {
         // milliseconds and awaitUntil returns the instant the predicate
         // holds; this bound only bites on a real hang. Do NOT treat it as a
         // tuned grace window — a wider bound can't fix a starvation race
-        // (that's what the dispatcher swap is for).
-        const val WAIT_FOR_OBSERVER_MS = 5_000L
+        // (that's what the dispatcher swap is for). It is deliberately
+        // generous rather than tight: a satisfied wait returns immediately,
+        // so the ceiling is free on green and only delays a genuine
+        // failure. Do not tidy it back down.
+        const val WAIT_FOR_OBSERVER_MS = 30_000L
         // Brief settle to let a (buggy) duplicate/ungated side-effect land
         // before a dedup/negative assertion checks the exact count.
         const val SETTLE_MS = 150L
         // Failsafe for the deterministic collector-attach handshake
         // (CountingStateFlow.processed >= 1); returns the instant the
         // initial Idle is consumed and the firstEmission latch is spent.
-        const val COLLECTOR_SUBSCRIBE_TIMEOUT_MS = 15_000L
+        // Generous by design — it costs nothing on green and only delays
+        // a genuine wedge. Do not tidy it back down.
+        const val COLLECTOR_SUBSCRIBE_TIMEOUT_MS = 30_000L
     }
 }
 
@@ -401,6 +595,21 @@ private class ThrowingWalkMetricsCache : WalkMetricsCaching {
         invocationCount += 1
         throw IllegalStateException("simulated cache failure for walk=$walkId")
     }
+}
+
+private class ThrowingGetWalkRepository(db: PilgrimDatabase) : WalkRepository(
+    database = db,
+    walkDao = db.walkDao(),
+    routeDao = db.routeDataSampleDao(),
+    altitudeDao = db.altitudeSampleDao(),
+    walkEventDao = db.walkEventDao(),
+    activityIntervalDao = db.activityIntervalDao(),
+    waypointDao = db.waypointDao(),
+    voiceRecordingDao = db.voiceRecordingDao(),
+    walkPhotoDao = db.walkPhotoDao(),
+) {
+    override suspend fun getWalk(id: Long): Walk? =
+        throw IllegalStateException("simulated uuid lookup failure for walk=$id")
 }
 
 private class FakeCollectiveCounterService(

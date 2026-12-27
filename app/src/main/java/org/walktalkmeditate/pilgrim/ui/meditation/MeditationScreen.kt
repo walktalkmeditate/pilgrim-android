@@ -37,6 +37,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalResources
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -64,8 +65,10 @@ import kotlinx.coroutines.isActive
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.data.sounds.BreathRhythm
 import org.walktalkmeditate.pilgrim.data.sounds.LocalBreathRhythm
+import org.walktalkmeditate.pilgrim.data.sounds.isSittingFrom
 import org.walktalkmeditate.pilgrim.domain.WalkState
 import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
+import org.walktalkmeditate.pilgrim.ui.honor.WayMomentCopy
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
@@ -113,6 +116,23 @@ internal fun circleLongPressAction(): SoundscapeGestureAction =
     SoundscapeGestureAction.OpenRhythmSheet
 
 /**
+ * After Done ([endedHere]) the screen stays for the closing ceremony. A
+ * meditation ended elsewhere (the notification's End or Finish) has none,
+ * so it closes at once. Idle alone is not an ending: a restored process
+ * reads Idle until Room answers.
+ */
+internal fun meditationScreenShouldClose(
+    state: WalkState,
+    hasSeenMeditating: Boolean,
+    endedHere: Boolean,
+    ceremonyComplete: Boolean,
+): Boolean = when {
+    !hasSeenMeditating || state is WalkState.Meditating -> false
+    endedHere -> ceremonyComplete
+    else -> state !is WalkState.Idle
+}
+
+/**
  * Stage 5-A: contemplative meditation surface. Entered from
  * `ActiveWalkScreen` when the walk state transitions to
  * [WalkState.Meditating]. Breathing circle + session timer + Done
@@ -142,7 +162,7 @@ fun MeditationScreen(
 ) {
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
     val soundscapeName by optionsViewModel.selectedSoundscapeName.collectAsStateWithLifecycle()
-    val soundscapeMuted by optionsViewModel.muted.collectAsStateWithLifecycle()
+    val mutedSitting by optionsViewModel.mutedSitting.collectAsStateWithLifecycle()
     val voicePlaying by optionsViewModel.voicePlaying.collectAsStateWithLifecycle()
     // Navigation observer reads this (not ui.walkState) — bypasses
     // the WhileSubscribed stateIn's stale-cache trap.
@@ -202,17 +222,13 @@ fun MeditationScreen(
     // `mutableIntStateOf` used for `elapsedSeconds` above.
     var hasSeenMeditating by rememberSaveable { mutableStateOf(false) }
     // Ceremony-complete latch: dispatched once the 6.5s closing
-    // animation finishes. The state observer below gates `onEnded` on
-    // BOTH `hasSeenMeditating` AND `ceremonyComplete` so we dispatch
-    // `endMeditation` immediately on Done (stops voice guide + fires
-    // end bell) while the visual ceremony stays mounted until the
-    // outro finishes.
+    // animation finishes. Done dispatches `endMeditation` immediately
+    // (stops voice guide + fires end bell) while the visual ceremony
+    // stays mounted until the outro finishes.
     var ceremonyComplete by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(navWalkState::class, ceremonyComplete) {
-        when {
-            navWalkState is WalkState.Meditating -> hasSeenMeditating = true
-            hasSeenMeditating && ceremonyComplete -> currentOnEnded()
-        }
+        if (navWalkState is WalkState.Meditating) hasSeenMeditating = true
+        if (meditationScreenShouldClose(navWalkState, hasSeenMeditating, didEnd, ceremonyComplete)) currentOnEnded()
     }
 
     // FLAG_KEEP_SCREEN_ON for the duration of the composable.
@@ -467,8 +483,22 @@ fun MeditationScreen(
         }
     }
 
+    // iOS `suggestedSitting`: set only by a place card's "Sit?".
+    // Done withdraws it at once, while the closing ceremony still fades the
+    // labels out, so the caption keeps its last value until the screen goes.
+    val resources = LocalResources.current
+    val liveSitting by viewModel.suggestedSitting.collectAsStateWithLifecycle()
+    var sittingCaption by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(liveSitting, didEnd) {
+        if (!didEnd) sittingCaption = liveSitting?.let { WayMomentCopy.sittingCaption(resources, it) }
+    }
+
+    val toggleSoundscapeMute: () -> Unit = {
+        (navWalkState as? WalkState.Meditating)?.let { optionsViewModel.toggleSoundscapeMute(it.meditationStartedAt) }
+    }
     MeditationScreenContent(
         elapsedSeconds = elapsedSeconds,
+        sittingCaption = sittingCaption,
         mossColor = moss,
         enabled = !didEnd,
         onDone = endSession,
@@ -479,12 +509,12 @@ fun MeditationScreen(
         milestoneFlash = milestoneFlash.value,
         rippleRings = rippleRings,
         soundscapeName = soundscapeName,
-        soundscapeMuted = soundscapeMuted,
+        soundscapeMuted = navWalkState.isSittingFrom(mutedSitting),
         voicePlaying = voicePlaying,
         onSoundscapeTap = {
             when (soundscapeTapAction(soundscapeSelected = soundscapeName != null)) {
                 SoundscapeGestureAction.ToggleMute ->
-                    optionsViewModel.toggleSoundscapeMute()
+                    toggleSoundscapeMute()
                 SoundscapeGestureAction.OpenSoundscapePicker ->
                     onOpenSoundscapePicker()
                 SoundscapeGestureAction.OpenRhythmSheet ->
@@ -497,7 +527,7 @@ fun MeditationScreen(
                 SoundscapeGestureAction.OpenSoundscapePicker ->
                     onOpenSoundscapePicker()
                 SoundscapeGestureAction.ToggleMute ->
-                    optionsViewModel.toggleSoundscapeMute()
+                    toggleSoundscapeMute()
                 SoundscapeGestureAction.OpenRhythmSheet ->
                     showRhythmPicker = true
             }
@@ -510,7 +540,7 @@ fun MeditationScreen(
                 SoundscapeGestureAction.OpenSoundscapePicker ->
                     onOpenSoundscapePicker()
                 SoundscapeGestureAction.ToggleMute ->
-                    optionsViewModel.toggleSoundscapeMute()
+                    toggleSoundscapeMute()
             }
         },
     )
@@ -554,6 +584,8 @@ private const val CEREMONY_TOTAL_MS = 6_500L
 internal fun MeditationScreenContent(
     elapsedSeconds: Int,
     mossColor: Color,
+    // What the card said of its sitting, for one a place card's "Sit?" began.
+    sittingCaption: String? = null,
     enabled: Boolean,
     onDone: () -> Unit,
     breathRhythm: BreathRhythm = BreathRhythm.byId(BreathRhythm.DEFAULT_ID),
@@ -746,6 +778,10 @@ internal fun MeditationScreenContent(
                         style = pilgrimType.statValue,
                         color = pilgrimColors.fog,
                     )
+                    if (sittingCaption != null) {
+                        Spacer(Modifier.height(6.dp))
+                        SittingCaption(sittingCaption)
+                    }
                     Spacer(Modifier.height(8.dp))
                     val labelText = when {
                         soundscapeName != null && soundscapeMuted ->
@@ -819,6 +855,19 @@ internal fun MeditationScreenContent(
             }
         }
     }
+}
+
+/**
+ * iOS `sittingCaption(_:)` (parity spec E §12): what the card said of its
+ * sitting, never a countdown. TalkBack reads it as shown.
+ */
+@Composable
+private fun SittingCaption(text: String) {
+    Text(
+        text = text,
+        style = pilgrimType.caption,
+        color = pilgrimColors.fog.copy(alpha = 0.4f),
+    )
 }
 
 private fun formatTimer(elapsedSeconds: Int): String {

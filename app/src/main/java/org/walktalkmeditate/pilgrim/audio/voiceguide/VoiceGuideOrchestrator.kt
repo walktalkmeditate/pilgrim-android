@@ -15,9 +15,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.walktalkmeditate.pilgrim.audio.TalkRecordingActive
+import org.walktalkmeditate.pilgrim.data.sounds.SittingMuteRepository
 import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesRepository
+import org.walktalkmeditate.pilgrim.data.sounds.isSittingFrom
 import org.walktalkmeditate.pilgrim.data.voice.VoicePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.voiceguide.PromptDensity
 import org.walktalkmeditate.pilgrim.data.voiceguide.VoiceGuideFileStore
@@ -67,11 +71,12 @@ private const val MEDITATION_GUIDE_ALWAYS_ENABLED = true
  *    Net effect: the scheduler moves on to a different prompt
  *    next tick rather than replaying the interrupted one — user
  *    hears variety instead of repeats. iOS distinguishes the two.
- *  - The scheduler's `isRecordingVoice` guard is hardcoded `false`
- *    by this orchestrator. Voice-memo recording doesn't pause the
- *    guide via this path (the OS-level audio-focus loss already
- *    stops the player via `AUDIOFOCUS_LOSS_TRANSIENT`). When a
- *    voice-recording-state flow exists, wire it here.
+ *  - The scheduler's `isRecordingVoice` guard reads the
+ *    `@TalkRecordingActive` flow (recorder-level
+ *    `VoiceRecorder.isRecording`, added with seek U9) so no new
+ *    prompt is scheduled while a talk is being captured; the
+ *    OS-level audio-focus loss still stops any in-flight prompt via
+ *    `AUDIOFOCUS_LOSS_TRANSIENT`.
  *  - Deselecting the pack mid-session doesn't abort the current
  *    scheduler (`eligiblePackOrNull` is checked once per session).
  *    Pack-switch mid-session is out of scope per Stage 5-E design.
@@ -90,8 +95,36 @@ class VoiceGuideOrchestrator @Inject constructor(
     private val voicePreferences: VoicePreferencesRepository,
     private val progressRepository: VoiceGuideProgressRepository,
     @VoiceGuidePlaybackScope private val scope: CoroutineScope,
+    // Kotlin default keeps the many positional test constructions
+    // source-compatible; Hilt ignores defaults and always injects the
+    // @TalkRecordingActive binding in production.
+    @TalkRecordingActive
+    private val talkRecordingActive: StateFlow<@JvmSuppressWildcards Boolean> =
+        MutableStateFlow(false),
+    // Same default reasoning as above; production always injects the UI's
+    // gate publisher, which sends nothing with the release flag off.
+    private val promptGate: VoiceGuidePromptGate = VoiceGuidePromptGate {},
+    // Same default reasoning again.
+    private val sittingMute: SittingMuteRepository = SittingMuteRepository.NoOp,
 ) : VoiceGuidePauseController {
     private val _isPaused = MutableStateFlow(false)
+
+    private val promptLock = Any()
+    private var promptCount = 0L
+
+    /** The prompt the player holds; 0 with none. */
+    private var currentPrompt = 0L
+    private val _promptSounding = MutableStateFlow(false)
+
+    /**
+     * iOS parity `VoiceGuidePlayer.isPlaying` as a level: true from just
+     * before a prompt is handed to the player until it ends by any path,
+     * and unbroken when one prompt replaces another (iOS re-checks
+     * `isPlaying` on every end signal, `WayVoicePlayer.swift:184-190@7c200bf`).
+     * [promptGate] hears each change first, so the walk audio gate leaves
+     * for `:tracker` before the player starts the prompt (parity spec C §3).
+     */
+    val promptSounding: StateFlow<Boolean> = _promptSounding.asStateFlow()
 
     /**
      * iOS parity `VoiceGuideManagement.isPaused` — true when the user
@@ -114,7 +147,19 @@ class VoiceGuideOrchestrator @Inject constructor(
 
     fun start() {
         scope.launch { observe() }
+        scope.launch {
+            combine(walkState, sittingMute.mutedSitting) { state, sitting -> state.isSittingFrom(sitting) }
+                .distinctUntilChanged()
+                .collect { muted -> if (muted) safeStopPlayer() }
+        }
     }
+
+    /**
+     * The walker's pause, or the mute of the sitting now on (iOS gives
+     * sittings their own `MeditationGuideManagement.pauseGuide()`).
+     */
+    private fun isHeld(): Boolean =
+        _isPaused.value || walkState.value.isSittingFrom(sittingMute.mutedSitting.value)
 
     /**
      * iOS parity `VoiceGuideManagement.pauseGuide()` — suspend the
@@ -335,8 +380,8 @@ class VoiceGuideOrchestrator @Inject constructor(
                 // paused. The in-flight prompt was stopped by
                 // `pause()`'s `safeStopPlayer()`.
                 val prompt = sched.decide(
-                    isPaused = _isPaused.value,
-                    isRecordingVoice = false,
+                    isPaused = isHeld(),
+                    isRecordingVoice = talkRecordingActive.value,
                 )
                 if (prompt != null) {
                     playOrSkip(
@@ -370,7 +415,7 @@ class VoiceGuideOrchestrator @Inject constructor(
         // Same 1-frame race as above, for the user pause path: a
         // `pause()` landing between the `decide()` non-null return and
         // this synchronous block must not let the prompt fire.
-        if (_isPaused.value) return
+        if (isHeld()) return
         // Filesystem read here is a few `exists + length` syscalls —
         // cheap, and the orchestrator scope is `Dispatchers.Default`
         // (CPU pool), not Main, so there's no ANR risk. Avoiding a
@@ -397,8 +442,10 @@ class VoiceGuideOrchestrator @Inject constructor(
         // the stored set in lockstep. Meditation plays stay per-session
         // (persistPackId is null for meditation context).
         Log.i(TAG, "play start prompt=${prompt.id} persistPackId=$persistPackId")
+        val promptToken = promptStarting()
         player.play(file) {
             Log.i(TAG, "play onCompletion prompt=${prompt.id} persistPackId=$persistPackId")
+            promptEnded(promptToken)
             sched.markPlayed(prompt.id)
             if (persistPackId != null) {
                 val snapshot = sched.playedSnapshot()
@@ -412,6 +459,32 @@ class VoiceGuideOrchestrator @Inject constructor(
                 }
             }
         }
+        // A pause that landed since the check above may have stopped the
+        // player before this prompt reached it.
+        if (isHeld()) safeStopPlayer()
+    }
+
+    /**
+     * Raises the level for the prompt about to be handed to the player. A
+     * replacing prompt keeps it up: the player ends the one it replaces
+     * after this call, and that end no longer names the current prompt.
+     */
+    private fun promptStarting(): Long = synchronized(promptLock) {
+        val token = ++promptCount
+        val wasSounding = currentPrompt != 0L
+        currentPrompt = token
+        if (!wasSounding) {
+            _promptSounding.value = true
+            promptGate.onPromptLevel(true)
+        }
+        token
+    }
+
+    private fun promptEnded(token: Long) = synchronized(promptLock) {
+        if (currentPrompt != token) return@synchronized
+        currentPrompt = 0L
+        _promptSounding.value = false
+        promptGate.onPromptLevel(false)
     }
 
     /**

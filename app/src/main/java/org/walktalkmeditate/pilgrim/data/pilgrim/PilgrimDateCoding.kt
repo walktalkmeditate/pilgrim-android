@@ -36,6 +36,22 @@ object EpochSecondsInstantSerializer : KSerializer<Instant> {
         val whole = kotlin.math.floor(seconds).toLong()
         val nanos = ((seconds - whole) * 1_000_000_000).toLong()
             .coerceIn(0, 999_999_999)
-        return Instant.ofEpochSecond(whole, nanos)
+        return Instant.ofEpochSecond(whole, wholeMillisecond(nanos) ?: nanos)
     }
+
+    /**
+     * Android's times are whole milliseconds, and most have no exact Double:
+     * 0.123 s comes back as 0.122999906 s, a millisecond early once cut to
+     * milliseconds. A value this close to one was one.
+     */
+    private fun wholeMillisecond(nanos: Long): Long? {
+        val nearest = (nanos + NANOS_PER_MILLI / 2) / NANOS_PER_MILLI * NANOS_PER_MILLI
+        return nearest.takeIf { it < NANOS_PER_SECOND && kotlin.math.abs(nanos - it) < DOUBLE_ERROR_NANOS }
+    }
+
+    private const val NANOS_PER_MILLI = 1_000_000L
+    private const val NANOS_PER_SECOND = 1_000_000_000L
+
+    /** Twice the step between neighboring Doubles at today's epoch seconds (238 ns). */
+    private const val DOUBLE_ERROR_NANOS = 500L
 }

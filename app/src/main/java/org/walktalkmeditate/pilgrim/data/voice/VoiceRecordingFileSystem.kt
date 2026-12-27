@@ -31,16 +31,18 @@ class VoiceRecordingFileSystem @Inject constructor(
     fun absolutePath(relativePath: String): File =
         File(context.filesDir, relativePath)
 
+    /**
+     * Whether there is audio at [relativePath]. An imported recording has none and an empty path,
+     * which resolves to filesDir itself, so a directory doesn't count.
+     */
     fun fileExists(relativePath: String): Boolean =
-        absolutePath(relativePath).exists()
+        absolutePath(relativePath).isFile
 
-    fun fileSizeBytes(relativePath: String): Long {
-        val f = absolutePath(relativePath)
-        return if (f.exists()) f.length() else 0L
-    }
+    fun fileSizeBytes(relativePath: String): Long =
+        if (fileExists(relativePath)) absolutePath(relativePath).length() else 0L
 
     suspend fun deleteFile(relativePath: String): Boolean = withContext(Dispatchers.IO) {
-        absolutePath(relativePath).delete()
+        fileExists(relativePath) && absolutePath(relativePath).delete()
     }
 
     private companion object {

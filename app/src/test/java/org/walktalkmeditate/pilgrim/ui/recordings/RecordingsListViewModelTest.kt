@@ -3,13 +3,24 @@ package org.walktalkmeditate.pilgrim.ui.recordings
 
 import android.app.Application
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
+import java.io.File
+import java.io.RandomAccessFile
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -30,7 +41,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.walktalkmeditate.pilgrim.audio.FakeTranscriptionScheduler
 import org.walktalkmeditate.pilgrim.audio.FakeVoicePlaybackController
+import org.walktalkmeditate.pilgrim.audio.model.ModelDownloadWork
+import org.walktalkmeditate.pilgrim.audio.model.ModelDownloadWorkSource
+import org.walktalkmeditate.pilgrim.audio.model.WhisperModelConfig
+import org.walktalkmeditate.pilgrim.audio.model.WhisperModelStore
 import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
+import org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.entity.Walk
@@ -48,12 +64,35 @@ class RecordingsListViewModelTest {
     private lateinit var scheduler: FakeTranscriptionScheduler
     private lateinit var fileSystem: VoiceRecordingFileSystem
     private lateinit var waveformCache: WaveformCache
+    private lateinit var modelStoreScope: CoroutineScope
+    private lateinit var modelStore: WhisperModelStore
+    private lateinit var threadsStore: org.walktalkmeditate.pilgrim.core.threads.TranscriptContextStore
+    private lateinit var threadsPreferences: org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository
+    private lateinit var threadsAnalyzer: org.walktalkmeditate.pilgrim.core.threads.TranscriptContextAnalyzer
+    private val downloadWork = MutableStateFlow<ModelDownloadWork?>(null)
     private val dispatcher = UnconfinedTestDispatcher()
+    private val viewModels = mutableListOf<RecordingsListViewModel>()
+
+    private val modelRoot: File
+        get() = File(context.filesDir, "whisper-model")
 
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         context = ApplicationProvider.getApplicationContext()
+        // Real store over the Robolectric filesDir (TranscriptionRunnerTest
+        // pattern): tests that need the retranscribe gate open install a
+        // sparse legacy tiny via installLegacyTiny().
+        modelRoot.deleteRecursively()
+        modelStoreScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        modelStore = WhisperModelStore(
+            context = context,
+            workSource = object : ModelDownloadWorkSource {
+                override fun observe(): Flow<ModelDownloadWork?> = downloadWork
+            },
+            unmeteredProbe = { true },
+            scope = modelStoreScope,
+        )
         // Same dispatcher-piping pattern as WalkSummaryViewModelTest:
         // pipe Room's executors through the test dispatcher so in-flight
         // queries are drained by runTest before db.close() — otherwise a
@@ -79,10 +118,31 @@ class RecordingsListViewModelTest {
         scheduler = FakeTranscriptionScheduler()
         fileSystem = VoiceRecordingFileSystem(context)
         waveformCache = WaveformCache()
+
+        // U7 edit-path wiring (BEH-59 carry): real store + real WordNet/
+        // VADER analysis, matching TranscriptContextAnalyzerTest's
+        // established pattern — only the language client is faked.
+        val threadsJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; explicitNulls = false }
+        java.io.File(context.filesDir, "transcript_contexts").deleteRecursively()
+        threadsStore = org.walktalkmeditate.pilgrim.core.threads.TranscriptContextStore(context, threadsJson)
+        threadsPreferences = org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository()
+        threadsAnalyzer = org.walktalkmeditate.pilgrim.core.threads.realTranscriptContextAnalyzerForTests(
+            context,
+            threadsPreferences,
+            threadsStore,
+        )
     }
 
     @After
     fun tearDown() {
+        // Before the main dispatcher is swapped: the model store reaches these view models from real threads.
+        runBlocking {
+            withTimeout(10_000L) {
+                viewModels.forEach { it.viewModelScope.coroutineContext[Job]?.cancelAndJoin() }
+                modelStoreScope.coroutineContext[Job]?.cancelAndJoin()
+            }
+        }
+        modelRoot.deleteRecursively()
         db.close()
         Dispatchers.resetMain()
     }
@@ -93,8 +153,48 @@ class RecordingsListViewModelTest {
         transcriptionScheduler = scheduler,
         fileSystem = fileSystem,
         waveformCache = waveformCache,
+        whisperModelStore = modelStore,
+        threadsAnalyzer = threadsAnalyzer,
         context = context,
-    )
+    ).also { viewModels += it }
+
+    private fun installLegacyTiny() {
+        val tiny = File(modelRoot, "ggml-tiny.en.bin")
+        tiny.parentFile?.mkdirs()
+        RandomAccessFile(tiny, "rw").use {
+            it.setLength(WhisperModelConfig.LEGACY_TINY_EXPECTED_BYTES)
+        }
+    }
+
+    /**
+     * The gate flows store probe (real IO) -> VM stateIn, so bridge to
+     * wall-clock on the dedicated real-clock dispatcher (house pattern
+     * — never Thread.sleep on the shared Default pool).
+     */
+    private suspend fun awaitRetranscribeEnabled(vm: RecordingsListViewModel) {
+        withContext(TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                vm.retranscribeEnabled.first { it }
+            }
+        }
+    }
+
+    /**
+     * The null-write rides viewModelScope through the repository's IO
+     * hop, so the assert must poll wall-clock like the gate helper
+     * above — asserting synchronously reads the pre-write row.
+     */
+    private suspend fun awaitTranscriptionCleared(recordingId: Long): VoiceRecording? =
+        withContext(TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                var row = repository.getVoiceRecording(recordingId)
+                while (row?.transcription != null) {
+                    delay(25L)
+                    row = repository.getVoiceRecording(recordingId)
+                }
+                row
+            }
+        }
 
     private suspend fun loaded(vm: RecordingsListViewModel): RecordingsListUiState.Loaded {
         var captured: RecordingsListUiState = RecordingsListUiState.Loading
@@ -274,6 +374,139 @@ class RecordingsListViewModelTest {
         assertNull(state.editingRecordingId)
     }
 
+    // --- U7 edit-path wiring (BEH-59 carry) -------------------------------
+
+    @Test
+    fun `onTranscriptionEdit eagerly analyzes when the threads toggle is on`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val rec = insertRecording(walkId = walk.id, startAt = 10_000L, transcription = "old text")
+
+        val vm = newViewModel()
+        vm.onTranscriptionEdit(rec.id, "The quiet mountain trail held a long stillness today")
+
+        withContext(TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                while (!threadsStore.hasContext(rec.uuid)) delay(25L)
+            }
+        }
+    }
+
+    @Test
+    fun `onTranscriptionEdit removes any stale context when the threads toggle is off`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val rec = insertRecording(walkId = walk.id, startAt = 10_000L, transcription = "old text")
+        threadsAnalyzer.analyzeAndStore(rec.uuid, "prior text analyzed while the toggle was on")
+        assertTrue(threadsStore.hasContext(rec.uuid))
+        threadsPreferences.setThreadsAfterWalks(false)
+
+        val vm = newViewModel()
+        vm.onTranscriptionEdit(rec.id, "an edit made while the feature is off")
+
+        withContext(TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                while (threadsStore.hasContext(rec.uuid)) delay(25L)
+            }
+        }
+    }
+
+    @Test
+    fun `onRetranscribe removes the stale context after the null write`() = runTest(dispatcher) {
+        installLegacyTiny()
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val rec = insertRecording(walkId = walk.id, startAt = 10_000L, transcription = "old transcription")
+        threadsAnalyzer.analyzeAndStore(rec.uuid, "old transcription")
+        assertTrue(threadsStore.hasContext(rec.uuid))
+
+        val vm = newViewModel()
+        awaitRetranscribeEnabled(vm)
+        vm.onRetranscribe(rec.id)
+
+        withContext(TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                while (threadsStore.hasContext(rec.uuid)) delay(25L)
+            }
+        }
+    }
+
+    /**
+     * A real analyzer whose very first internal read throws — stands in
+     * for any failure inside [org.walktalkmeditate.pilgrim.core.threads.TranscriptContextAnalyzer.analyzeOrForget]
+     * (the class is final, so the throw is injected via its preferences
+     * collaborator). [entered] counts entries so tests can prove the
+     * analyzer was genuinely reached AND threw during the test body.
+     */
+    private class ThrowingThreadsPreferences :
+        org.walktalkmeditate.pilgrim.core.threads.ThreadsPreferencesRepository
+        by org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository() {
+        val entered = java.util.concurrent.atomic.AtomicInteger(0)
+        override val threadsAfterWalks: kotlinx.coroutines.flow.StateFlow<Boolean>
+            get() {
+                entered.incrementAndGet()
+                throw IllegalStateException("threads preferences read failed")
+            }
+    }
+
+    private suspend fun awaitAnalyzerEntered(prefs: ThrowingThreadsPreferences) {
+        withContext(TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                while (prefs.entered.get() == 0) delay(25L)
+            }
+        }
+    }
+
+    @Test
+    fun `onTranscriptionEdit survives an analyzer failure and still commits the edit`() =
+        runTest(dispatcher) {
+            val throwingPrefs = ThrowingThreadsPreferences()
+            threadsAnalyzer = org.walktalkmeditate.pilgrim.core.threads.realTranscriptContextAnalyzerForTests(
+                context,
+                throwingPrefs,
+            )
+            val walk = repository.startWalk(startTimestamp = 0L)
+            repository.finishWalk(walk, endTimestamp = 60_000L)
+            val rec = insertRecording(walkId = walk.id, startAt = 10_000L, transcription = "old text")
+
+            val vm = newViewModel()
+            vm.onStartEditing(rec.id)
+            vm.onTranscriptionEdit(rec.id, "new text after analyzer failure")
+
+            awaitAnalyzerEntered(throwingPrefs)
+            assertEquals(
+                "new text after analyzer failure",
+                repository.getVoiceRecording(rec.id)?.transcription,
+            )
+            awaitEditingId(vm, expected = null)
+        }
+
+    @Test
+    fun `onRetranscribe survives an analyzer failure with the null write and schedule intact`() =
+        runTest(dispatcher) {
+            installLegacyTiny()
+            val throwingPrefs = ThrowingThreadsPreferences()
+            threadsAnalyzer = org.walktalkmeditate.pilgrim.core.threads.realTranscriptContextAnalyzerForTests(
+                context,
+                throwingPrefs,
+            )
+            val walk = repository.startWalk(startTimestamp = 0L)
+            repository.finishWalk(walk, endTimestamp = 60_000L)
+            val rec = insertRecording(walkId = walk.id, startAt = 10_000L, transcription = "old transcription")
+
+            val vm = newViewModel()
+            awaitRetranscribeEnabled(vm)
+            vm.onRetranscribe(rec.id)
+
+            awaitAnalyzerEntered(throwingPrefs)
+            assertNull(awaitTranscriptionCleared(rec.id)?.transcription)
+            assertEquals(setOf(rec.id), vm.manualTranscribing.value)
+            // Don't lean on the schedule preceding the analyzer call
+            // inside the press coroutine; wait for it explicitly.
+            awaitScheduledCount(1)
+            assertEquals(listOf(walk.id), scheduler.scheduledWalkIds)
+        }
+
     @Test
     fun `onDeleteFile removes file but keeps the row`() = runTest(dispatcher) {
         val walk = repository.startWalk(startTimestamp = 0L)
@@ -393,12 +626,12 @@ class RecordingsListViewModelTest {
             // Poll briefly because the state propagation from the
             // version bump runs through the test dispatcher but the
             // file delete itself ran on real Dispatchers.IO.
-            withContext(Dispatchers.Default) {
+            withContext(TestRealTimeDispatcher.instance) {
                 withTimeout(10_000L) {
                     while ((vm.state.value as? RecordingsListUiState.Loaded)
                             ?.fileExistenceById?.get(rec.id) != false
                     ) {
-                        Thread.sleep(25L)
+                        delay(25L)
                     }
                 }
             }
@@ -407,36 +640,189 @@ class RecordingsListViewModelTest {
         }
 
     private suspend fun awaitFileGone(relativePath: String) {
-        // Bridge real-time IO to virtual-time runTest by polling on a
-        // real dispatcher. `Default` rather than `IO` because we're
-        // not blocking — Thread.sleep'ing 25ms a few times is cheap.
-        withContext(Dispatchers.Default) {
+        // Bridge real-time IO to virtual-time runTest by polling on
+        // the dedicated real-clock dispatcher (house pattern — never
+        // Thread.sleep on the shared Default pool).
+        withContext(TestRealTimeDispatcher.instance) {
             withTimeout(10_000L) {
                 while (fileSystem.fileExists(relativePath)) {
-                    Thread.sleep(25L)
+                    delay(25L)
                 }
             }
         }
     }
 
     @Test
-    fun `onRetranscribe clears transcription and reschedules`() = runTest(dispatcher) {
+    fun `onRetranscribe clears transcription and reschedules once the model is ready`() =
+        runTest(dispatcher) {
+            installLegacyTiny()
+            val walk = repository.startWalk(startTimestamp = 0L)
+            repository.finishWalk(walk, endTimestamp = 60_000L)
+            val rec = insertRecording(
+                walkId = walk.id,
+                startAt = 10_000L,
+                transcription = "old transcription",
+                wpm = 120.0,
+            )
+
+            val vm = newViewModel()
+            awaitRetranscribeEnabled(vm)
+            vm.onRetranscribe(rec.id)
+
+            val updated = awaitTranscriptionCleared(rec.id)
+            assertNull(updated?.transcription)
+            assertNull(updated?.wordsPerMinute)
+            // The schedule lands after the null write the poll above
+            // observed — wait for it rather than racing it.
+            awaitScheduledCount(1)
+            assertEquals(listOf(walk.id), scheduler.scheduledWalkIds)
+        }
+
+    @Test
+    fun `onRetranscribe leaves the transcript alone when the audio is gone`() = runTest(dispatcher) {
+        installLegacyTiny()
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val withoutAudio = insertRecording(
+            walkId = walk.id,
+            startAt = 10_000L,
+            transcription = "the only copy",
+            writeAudio = false,
+        )
+        val withAudio = insertRecording(walkId = walk.id, startAt = 20_000L, transcription = "old transcription")
+
+        val vm = newViewModel()
+        awaitRetranscribeEnabled(vm)
+        vm.onRetranscribe(withoutAudio.id)
+        vm.onRetranscribe(withAudio.id)
+        awaitTranscriptionCleared(withAudio.id)
+
+        assertEquals("the only copy", repository.getVoiceRecording(withoutAudio.id)?.transcription)
+        assertFalse(withoutAudio.id in vm.manualTranscribing.value)
+    }
+
+    // U10 gating through the U11 window: the transitional tiny keeps
+    // the gate open while base delivery work is in flight — usability
+    // is split from the delivery display, so Downloading never closes
+    // an upgrader's retranscribe for the whole download window.
+    @Test
+    fun `retranscribe gate stays enabled during the base download while the tiny serves`() =
+        runTest(dispatcher) {
+            installLegacyTiny()
+            downloadWork.value = ModelDownloadWork.Downloading(
+                bytesDownloaded = 5L,
+                totalBytes = WhisperModelConfig.EXPECTED_BYTES,
+            )
+
+            val vm = newViewModel()
+
+            awaitRetranscribeEnabled(vm)
+        }
+
+    @Test
+    fun `onRetranscribe is a no-op while the model is absent`() = runTest(dispatcher) {
         val walk = repository.startWalk(startTimestamp = 0L)
         repository.finishWalk(walk, endTimestamp = 60_000L)
         val rec = insertRecording(
             walkId = walk.id,
             startAt = 10_000L,
-            transcription = "old transcription",
+            transcription = "precious transcription",
             wpm = 120.0,
         )
 
         val vm = newViewModel()
+        assertFalse("gate must start closed with no model on disk", vm.retranscribeEnabled.value)
         vm.onRetranscribe(rec.id)
 
+        // The destructive null write must never land pre-Ready (U11
+        // spec section 5 — silent data loss during the window).
         val updated = repository.getVoiceRecording(rec.id)
-        assertNull(updated?.transcription)
-        assertNull(updated?.wordsPerMinute)
-        assertEquals(listOf(walk.id), scheduler.scheduledWalkIds)
+        assertEquals("precious transcription", updated?.transcription)
+        assertTrue(scheduler.scheduledWalkIds.isEmpty())
+    }
+
+    @Test
+    fun `retranscribeEnabled opens once the legacy tiny probes ready`() = runTest(dispatcher) {
+        installLegacyTiny()
+
+        val vm = newViewModel()
+
+        awaitRetranscribeEnabled(vm)
+        assertTrue(vm.retranscribeEnabled.value)
+    }
+
+    // --- Post-swipe "Transcribing…" feedback (v1.3.0 QA finding) --------
+
+    @Test
+    fun `onRetranscribe marks the row transcribing until the new transcript lands`() =
+        runTest(dispatcher) {
+            installLegacyTiny()
+            val walk = repository.startWalk(startTimestamp = 0L)
+            repository.finishWalk(walk, endTimestamp = 60_000L)
+            val rec = insertRecording(
+                walkId = walk.id,
+                startAt = 10_000L,
+                transcription = "old transcription",
+            )
+
+            val vm = newViewModel()
+            awaitRetranscribeEnabled(vm)
+            vm.onRetranscribe(rec.id)
+
+            awaitTranscriptionCleared(rec.id)
+            awaitManualTranscribing(vm, setOf(rec.id))
+
+            // A second swipe while in-flight re-schedules but the
+            // marker never duplicates. Await its (idempotent) null
+            // write fully before committing the fresh transcript —
+            // the schedule call is the press coroutine's last step.
+            vm.onRetranscribe(rec.id)
+            awaitScheduledCount(2)
+            assertEquals(setOf(rec.id), vm.manualTranscribing.value)
+            assertEquals(listOf(walk.id, walk.id), scheduler.scheduledWalkIds)
+
+            // Simulate the worker committing the fresh transcript.
+            val row = repository.getVoiceRecording(rec.id)!!
+            repository.updateVoiceRecording(row.copy(transcription = "fresh transcript"))
+            awaitManualTranscribing(vm, emptySet())
+        }
+
+    @Test
+    fun `onRetranscribe pre-Ready leaves the transcribing set empty`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val rec = insertRecording(
+            walkId = walk.id,
+            startAt = 10_000L,
+            transcription = "precious transcription",
+        )
+
+        val vm = newViewModel()
+        assertFalse("gate must start closed with no model on disk", vm.retranscribeEnabled.value)
+        vm.onRetranscribe(rec.id)
+
+        assertTrue(vm.manualTranscribing.value.isEmpty())
+    }
+
+    /** Same real-clock polling bridge as [awaitRetranscribeEnabled]. */
+    private suspend fun awaitManualTranscribing(vm: RecordingsListViewModel, expected: Set<Long>) {
+        withContext(TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                while (vm.manualTranscribing.value != expected) {
+                    delay(25L)
+                }
+            }
+        }
+    }
+
+    private suspend fun awaitScheduledCount(expected: Int) {
+        withContext(TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                while (scheduler.scheduledWalkIds.size < expected) {
+                    delay(25L)
+                }
+            }
+        }
     }
 
     @Test
@@ -462,13 +848,14 @@ class RecordingsListViewModelTest {
 
     private suspend fun awaitEditingId(vm: RecordingsListViewModel, expected: Long?) {
         // Bridge the real-time IO hop in fileSnapshotFlow to virtual-time
-        // runTest by polling vm.state.value on a real dispatcher.
-        withContext(Dispatchers.Default) {
+        // runTest by polling vm.state.value on the dedicated real-clock
+        // dispatcher.
+        withContext(TestRealTimeDispatcher.instance) {
             withTimeout(10_000L) {
                 while ((vm.state.value as? RecordingsListUiState.Loaded)
                         ?.editingRecordingId != expected
                 ) {
-                    Thread.sleep(25L)
+                    delay(25L)
                 }
             }
         }
@@ -481,6 +868,7 @@ class RecordingsListViewModelTest {
         startAt: Long,
         transcription: String? = null,
         wpm: Double? = null,
+        writeAudio: Boolean = true,
     ): VoiceRecording = runBlocking {
         val walk = repository.getWalk(walkId)!!
         val rec = VoiceRecording(
@@ -493,6 +881,11 @@ class RecordingsListViewModelTest {
             wordsPerMinute = wpm,
         )
         val id = repository.recordVoice(rec)
+        if (writeAudio) {
+            val audio = fileSystem.absolutePath(rec.fileRelativePath)
+            audio.parentFile?.mkdirs()
+            audio.writeBytes(ByteArray(64))
+        }
         rec.copy(id = id)
     }
 

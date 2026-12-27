@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
+import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.domain.WalkState
 
 /**
@@ -50,7 +51,29 @@ interface WalkController {
      */
     val liveSteps: StateFlow<Int?>
 
-    suspend fun startWalk(intention: String? = null): Walk
+    /**
+     * @param mode the walk's contemplative posture (iOS
+     *   `MainCoordinator.startWalk(mode:)@c1745e8`). Rides the intent
+     *   channel to the `:tracker` controller, lands on
+     *   [org.walktalkmeditate.pilgrim.domain.WalkAccumulator.mode], and —
+     *   for [WalkMode.Seek] — makes the reducer persist one SEEK_MODE
+     *   event at start.
+     */
+    suspend fun startWalk(intention: String? = null, mode: WalkMode = WalkMode.Wander): Walk
+
+    /**
+     * A start that may carry the Begin-minted walk uuid, an Honor start, and
+     * a seek hand-off. A controller that cannot carry them refuses such a
+     * start rather than dropping them, since a walk row under another uuid
+     * would orphan the staged Way; every other request is the plain start.
+     */
+    suspend fun startWalk(request: WalkStartRequest): Walk {
+        check(request.walkUuid == null && request.honor == null && request.seek == null) {
+            "this controller cannot carry a walk uuid, an Honor start, or a seek hand-off"
+        }
+        return startWalk(request.intention, request.mode)
+    }
+
     suspend fun pauseWalk()
     suspend fun resumeWalk()
     suspend fun startMeditation()

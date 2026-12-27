@@ -112,7 +112,7 @@ class SealColorPaletteTest {
         val expected = SealColorPalette.sealInk(
             favicon = WalkFavicon.LEAF,
             marker = turningMarkerForEpochMillis(spec.startMillis),
-            hashByte = sealHashBytes(spec).u(30),
+            hashByte = sealHashBytes(spec.hash).u(30),
             isDark = false,
         )
         assertEquals(expected, SealColorPalette.sealInk(spec, isDark = false))

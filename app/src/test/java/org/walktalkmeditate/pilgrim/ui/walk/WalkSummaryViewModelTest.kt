@@ -19,11 +19,14 @@ import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -32,6 +35,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -40,10 +45,17 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.Instant
 import org.walktalkmeditate.pilgrim.audio.FakeTranscriptionScheduler
 import org.walktalkmeditate.pilgrim.audio.FakeVoicePlaybackController
 import org.walktalkmeditate.pilgrim.audio.OrphanRecordingSweeper
 import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
+import org.walktalkmeditate.pilgrim.data.collective.ContributionLedger
+import org.walktalkmeditate.pilgrim.data.collective.routes.CollectiveRouteCatalogService
+import org.walktalkmeditate.pilgrim.data.collective.routes.bootstrapRouteCatalogService
+import org.walktalkmeditate.pilgrim.data.collective.routes.inMemoryContributionLedger
+import org.walktalkmeditate.pilgrim.data.units.UnitSystem
+import org.walktalkmeditate.pilgrim.core.celestial.LightReading
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
@@ -75,7 +87,42 @@ class WalkSummaryViewModelTest {
     private lateinit var hemisphereRepo: HemisphereRepository
     private lateinit var hemisphereScope: CoroutineScope
     private lateinit var persistenceScope: CoroutineScope
+    private lateinit var routeCatalogScope: CoroutineScope
+    private lateinit var routeCatalogService: CollectiveRouteCatalogService
+    private lateinit var contributionLedger: ContributionLedger
+    private lateinit var modelStoreScope: CoroutineScope
+    private lateinit var modelStore: org.walktalkmeditate.pilgrim.audio.model.WhisperModelStore
+    // U7 edit-path wiring (BEH-59 carry): real store + real WordNet/VADER
+    // analysis, matching TranscriptContextAnalyzerTest's established
+    // pattern — only the language client is faked (always English).
+    private lateinit var threadsStore: org.walktalkmeditate.pilgrim.core.threads.TranscriptContextStore
+    private lateinit var threadsPreferences: org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository
+    private lateinit var threadsAnalyzer: org.walktalkmeditate.pilgrim.core.threads.TranscriptContextAnalyzer
     private val dispatcher = UnconfinedTestDispatcher()
+
+    /**
+     * Stage 7-A leak pattern (the sibling WalkSummaryViewModel*Test
+     * classes already carry it — this file was the one member missing
+     * it): every VM constructed in a test parks here so tearDown can
+     * cancel AND JOIN its `viewModelScope` before `Dispatchers.resetMain()`.
+     * The VM's Eagerly `state` sharing coroutine runs on
+     * Dispatchers.Main.immediate and hops through
+     * `withContext(Dispatchers.Default)` mid-`buildState`; if it
+     * outlives the test, its resume back into Dispatchers.Main races
+     * the @After resetMain / next-@Before setMain delegate swap on
+     * TestMainDispatcher — isDispatchNeeded can read the real main
+     * (true) and dispatch can land on the next test's
+     * UnconfinedTestDispatcher, whose dispatch() throws
+     * UnsupportedOperationException (TestCoroutineDispatchers.kt:106)
+     * into whichever runTest is active. Join (not just cancel) is what
+     * closes the window: dispatch happens even for cancelled
+     * coroutines, so only full completion guarantees no further Main
+     * dispatches.
+     */
+    private val createdViewModels = mutableListOf<WalkSummaryViewModel>()
+
+    private val modelRoot: java.io.File
+        get() = java.io.File(context.filesDir, "whisper-model")
 
     @Before
     fun setUp() {
@@ -110,6 +157,30 @@ class WalkSummaryViewModelTest {
             voiceRecordingDao = db.voiceRecordingDao(),
             walkPhotoDao = db.walkPhotoDao(),
         )
+        run {
+            val threadsJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; explicitNulls = false }
+            java.io.File(context.filesDir, "transcript_contexts").deleteRecursively()
+            threadsStore = org.walktalkmeditate.pilgrim.core.threads.TranscriptContextStore(context, threadsJson)
+            val threadsEnvironment = org.walktalkmeditate.pilgrim.core.threads.ThreadsAnalysisEnvironment(
+                context,
+                org.walktalkmeditate.pilgrim.core.threads.WordNetLexicon(context, threadsJson),
+            )
+            threadsPreferences = org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository()
+            val threadsLanguageClient = org.walktalkmeditate.pilgrim.core.prompt.MlKitLanguageIdClient(
+                object : org.walktalkmeditate.pilgrim.core.prompt.LanguageIdentifierGateway {
+                    override suspend fun identifyPossibleLanguages(
+                        text: String,
+                    ): List<org.walktalkmeditate.pilgrim.core.prompt.LanguageGuess> =
+                        listOf(org.walktalkmeditate.pilgrim.core.prompt.LanguageGuess("en", 0.99f))
+                },
+            )
+            threadsAnalyzer = org.walktalkmeditate.pilgrim.core.threads.TranscriptContextAnalyzer(
+                threadsStore,
+                threadsEnvironment,
+                threadsLanguageClient,
+                threadsPreferences,
+            )
+        }
         playback = FakeVoicePlaybackController()
         scheduler = FakeTranscriptionScheduler()
         sweeper = OrphanRecordingSweeper(context, repository, scheduler)
@@ -124,6 +195,50 @@ class WalkSummaryViewModelTest {
         // so DAO calls land on Room's test executor (set up at line ~95).
         // SupervisorJob mirrors the production provider's failure isolation.
         persistenceScope = CoroutineScope(SupervisorJob() + dispatcher)
+        // U6: real service over the bundled bootstrap asset (never
+        // fetches — syncIfNeeded is not called and the URL resolves
+        // nowhere). Tests that need the catalog await initialLoad.
+        routeCatalogScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        routeCatalogService = bootstrapRouteCatalogService(context, routeCatalogScope)
+        contributionLedger = inMemoryContributionLedger()
+        // U11: real model store over the Robolectric filesDir
+        // (TranscriptionRunnerTest pattern). Gating tests that need the
+        // retranscribe gate open call installLegacyTiny() and await the
+        // probe; everything else runs with the gate closed (Absent).
+        modelRoot.deleteRecursively()
+        modelStoreScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        modelStore = org.walktalkmeditate.pilgrim.audio.model.WhisperModelStore(
+            context = context,
+            workSource = object : org.walktalkmeditate.pilgrim.audio.model.ModelDownloadWorkSource {
+                override fun observe(): kotlinx.coroutines.flow.Flow<org.walktalkmeditate.pilgrim.audio.model.ModelDownloadWork?> =
+                    kotlinx.coroutines.flow.flowOf(null)
+            },
+            unmeteredProbe = { true },
+            scope = modelStoreScope,
+        )
+    }
+
+    private fun installLegacyTiny() {
+        val tiny = java.io.File(modelRoot, "ggml-tiny.en.bin")
+        tiny.parentFile?.mkdirs()
+        java.io.RandomAccessFile(tiny, "rw").use {
+            it.setLength(
+                org.walktalkmeditate.pilgrim.audio.model.WhisperModelConfig.LEGACY_TINY_EXPECTED_BYTES,
+            )
+        }
+    }
+
+    /**
+     * Bridge the store's real-IO probe to virtual-time runTest on the
+     * dedicated real-clock dispatcher (house pattern — never
+     * Thread.sleep on the shared Default pool).
+     */
+    private suspend fun awaitRetranscribeEnabled(vm: WalkSummaryViewModel) {
+        withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                vm.retranscribeEnabled.first { it }
+            }
+        }
     }
 
     private lateinit var photoAnalysisScheduler: org.walktalkmeditate.pilgrim.data.photo.FakePhotoAnalysisScheduler
@@ -131,6 +246,12 @@ class WalkSummaryViewModelTest {
     private fun newViewModel(
         walkId: Long,
         repositoryOverride: WalkRepository = repository,
+        routeCatalogServiceOverride: CollectiveRouteCatalogService = routeCatalogService,
+        transcriptionSchedulerOverride: org.walktalkmeditate.pilgrim.audio.TranscriptionScheduler =
+            object : org.walktalkmeditate.pilgrim.audio.TranscriptionScheduler {
+                override fun scheduleForWalk(walkId: Long) {}
+                override fun rescheduleForWalk(walkId: Long) {}
+            },
         practicePreferences: org.walktalkmeditate.pilgrim.data.practice.PracticePreferencesRepository =
             // Stage 10-C: light reading is gated on celestialAwarenessEnabled.
             // The legacy tests in this file all assert non-null lightReading
@@ -139,6 +260,11 @@ class WalkSummaryViewModelTest {
             org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository(
                 initialCelestialAwarenessEnabled = true,
             ),
+        autoTranscriptionSkipStateOverride: org.walktalkmeditate.pilgrim.core.threads.FakeAutoTranscriptionSkipState =
+            org.walktalkmeditate.pilgrim.core.threads.FakeAutoTranscriptionSkipState(),
+        threadsAnalyzerOverride: org.walktalkmeditate.pilgrim.core.threads.TranscriptContextAnalyzer = threadsAnalyzer,
+        honorEnabled: Boolean = false,
+        wayStore: org.walktalkmeditate.pilgrim.data.honor.WayStore? = null,
     ): WalkSummaryViewModel {
         photoAnalysisScheduler = org.walktalkmeditate.pilgrim.data.photo.FakePhotoAnalysisScheduler()
         val json = kotlinx.serialization.json.Json {
@@ -157,7 +283,7 @@ class WalkSummaryViewModelTest {
             ),
             json = json,
         )
-        return WalkSummaryViewModel(
+        val vm = WalkSummaryViewModel(
             context = context,
             repository = repositoryOverride,
             playback = playback,
@@ -196,13 +322,28 @@ class WalkSummaryViewModelTest {
             photoLibraryScanner = org.walktalkmeditate.pilgrim.data.photo.PhotoLibraryScanner(
                 context = context,
             ),
-            transcriptionScheduler = object : org.walktalkmeditate.pilgrim.audio.TranscriptionScheduler { override fun scheduleForWalk(walkId: Long) {} },
+            transcriptionScheduler = transcriptionSchedulerOverride,
+            recordingFiles = org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem(context),
             waveformCache = org.walktalkmeditate.pilgrim.audio.WaveformCache(
                 fileSystem = org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem(context),
             ),
+            whisperModelStore = modelStore,
+            routeCatalogService = routeCatalogServiceOverride,
+            contributionLedger = contributionLedger,
             persistenceScope = persistenceScope,
+            autoTranscriptionSkipState = autoTranscriptionSkipStateOverride,
+            threadsAnalyzer = threadsAnalyzerOverride,
+            releaseFlags = org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags(honor = honorEnabled),
+            honorWalkRecords = if (wayStore != null) {
+                org.walktalkmeditate.pilgrim.honor.honorWalkRecordsForTests(db, context, wayStore)
+            } else {
+                org.walktalkmeditate.pilgrim.honor.honorWalkRecordsForTests(db, context)
+            },
+            honorMediaFiles = org.walktalkmeditate.pilgrim.honor.honorMediaFilesForTests(context),
             savedStateHandle = SavedStateHandle(mapOf("walkId" to walkId)),
         )
+        createdViewModels += vm
+        return vm
     }
 
     /**
@@ -260,6 +401,27 @@ class WalkSummaryViewModelTest {
             practicePreferences = org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository(),
             unitsPreferences = org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
             appContext = ctxApp,
+            threadsDossierBuilder = org.walktalkmeditate.pilgrim.core.threads.realThreadsDossierBuilderForTests(
+                ctxApp,
+                db,
+                org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository(initialThreadsAfterWalks = false),
+            ),
+            mlKitLanguageIdClient = org.walktalkmeditate.pilgrim.core.prompt.MlKitLanguageIdClient(
+                object : org.walktalkmeditate.pilgrim.core.prompt.LanguageIdentifierGateway {
+                    override suspend fun identifyPossibleLanguages(text: String) =
+                        emptyList<org.walktalkmeditate.pilgrim.core.prompt.LanguageGuess>()
+                },
+            ),
+            threadsAnalysisEnvironment = org.walktalkmeditate.pilgrim.core.threads.ThreadsAnalysisEnvironment(
+                ctxApp,
+                org.walktalkmeditate.pilgrim.core.threads.WordNetLexicon(
+                    ctxApp,
+                    kotlinx.serialization.json.Json { ignoreUnknownKeys = true },
+                ),
+            ),
+            releaseFlags = org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags(honor = false),
+            honorWalkRecords = org.walktalkmeditate.pilgrim.honor.honorWalkRecordsForTests(db, ctxApp),
+            installedRoute = { null },
         ) {
             override suspend fun buildContext(walkId: Long, zone: java.time.ZoneId) = null
             override suspend fun generateAll(walkId: Long, zone: java.time.ZoneId) =
@@ -269,9 +431,20 @@ class WalkSummaryViewModelTest {
 
     @After
     fun tearDown() {
+        // Join BEFORE db.close() (Room observers on a closed db) and
+        // before resetMain (the TestMainDispatcher swap race above).
+        kotlinx.coroutines.runBlocking {
+            for (vm in createdViewModels) {
+                vm.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+            }
+        }
+        createdViewModels.clear()
         db.close()
         hemisphereScope.coroutineContext[Job]?.cancel()
         persistenceScope.coroutineContext[Job]?.cancel()
+        routeCatalogScope.coroutineContext[Job]?.cancel()
+        modelStoreScope.coroutineContext[Job]?.cancel()
+        modelRoot.deleteRecursively()
         context.preferencesDataStoreFile(hemisphereStoreName).delete()
         // cachedShareStore now uses a per-test DataStore file (unique
         // UUID), so the old shared global share_cache.preferences_pb
@@ -389,6 +562,49 @@ class WalkSummaryViewModelTest {
         }
     }
 
+    @Test
+    fun `meditation total is the clamped value the cache and export carry`() = runTest(dispatcher) {
+        // 60 s walk with 30 s paused → 30 s active. A corrupt stream opens
+        // a sitting at 5 s and never closes it, so the raw replay reads
+        // 55 s. iOS's summary shows the clamped meditateDuration; so do we.
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 5_000L, eventType = WalkEventType.MEDITATION_START))
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 10_000L, eventType = WalkEventType.PAUSED))
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 40_000L, eventType = WalkEventType.RESUMED))
+
+        val vm = newViewModel(walkId = walk.id)
+
+        vm.state.test(timeout = 10.seconds) {
+            var item = awaitItem()
+            while (item is WalkSummaryUiState.Loading) item = awaitItem()
+            val s = (item as WalkSummaryUiState.Loaded).summary
+            assertEquals(30_000L, s.totalMeditatedMillis)
+            assertEquals(30_000L, s.totalPausedMillis)
+            assertEquals(0L, s.activeWalkingMillis)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `meditation total counts whole seconds like the cache`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 10_000L, eventType = WalkEventType.MEDITATION_START))
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 15_750L, eventType = WalkEventType.MEDITATION_END))
+
+        val vm = newViewModel(walkId = walk.id)
+
+        vm.state.test(timeout = 10.seconds) {
+            var item = awaitItem()
+            while (item is WalkSummaryUiState.Loading) item = awaitItem()
+            val s = (item as WalkSummaryUiState.Loaded).summary
+            assertEquals(5_000L, s.totalMeditatedMillis)
+            assertEquals(55_000L, s.activeWalkingMillis)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
     // Note: Room Flow observation tests + sweep delegation tests are
     // intentionally omitted from the VM layer. observeVoiceRecordings
     // is exhaustively covered by VoiceRecordingDataLayerTest, and the
@@ -488,8 +704,8 @@ class WalkSummaryViewModelTest {
             assertEquals(walk.uuid, spec.uuid)
             assertEquals(walk.startTimestamp, spec.startMillis)
             assertTrue("distanceMeters=${spec.distanceMeters}", spec.distanceMeters > 0.0)
-            assertTrue("displayDistance should be non-empty", spec.displayDistance.isNotEmpty())
-            assertTrue("unitLabel ${spec.unitLabel} should be m or km", spec.unitLabel in setOf("m", "km"))
+            assertEquals("0.1", spec.displayDistance)
+            assertEquals("KM", spec.unitLabel)
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -515,15 +731,14 @@ class WalkSummaryViewModelTest {
 
     @Test
     fun `Loaded state carries a LightReading computed from first location`() = runTest(dispatcher) {
-        // Stage 6-B: the VM wraps LightReading.from in runCatching, so a
-        // regression that breaks the factory would silently set
-        // lightReading = null. Assert non-null on a walk with a real
-        // GPS sample — sun should also populate since we have lat/lon.
-        val walk = repository.startWalk(startTimestamp = 5_000_000L)
+        // A failure to make the reading is swallowed, so only this test
+        // would see it. Daylight can only be told of a
+        // walk whose place is known.
+        val walk = repository.startWalk(startTimestamp = 50_000_000L)
         repository.recordLocation(
-            RouteDataSample(walkId = walk.id, timestamp = 5_100_000L, latitude = 48.8566, longitude = 2.3522),
+            RouteDataSample(walkId = walk.id, timestamp = 50_100_000L, latitude = 48.8566, longitude = 2.3522),
         )
-        repository.finishWalk(walk, endTimestamp = 5_600_000L)
+        repository.finishWalk(walk, endTimestamp = 50_600_000L)
 
         val vm = newViewModel(walkId = walk.id)
 
@@ -533,10 +748,7 @@ class WalkSummaryViewModelTest {
             val loaded = item as WalkSummaryUiState.Loaded
             val reading = loaded.summary.lightReading
             assertNotNull("LightReading should be computed for a walk with GPS samples", reading)
-            assertNotNull("moon should be populated", reading!!.moon)
-            assertNotNull("sun should be populated when location is present", reading.sun)
-            assertNotNull("planetaryHour should be populated", reading.planetaryHour)
-            assertTrue("koan text should be non-blank", reading.koan.text.isNotBlank())
+            assertEquals(LightReading.Tier.Daylight, reading?.tier)
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -1023,12 +1235,7 @@ class WalkSummaryViewModelTest {
         insertRouteSample(walkId, t = 1_000L, lat = 1.0, lng = 1.0)
         insertRouteSample(walkId, t = 20_000L, lat = 2.0, lng = 2.0)
         insertRouteSample(walkId, t = 40_000L, lat = 3.0, lng = 3.0)
-        insertActivityInterval(
-            walkId,
-            startTimestamp = 15_000L,
-            endTimestamp = 25_000L,
-            type = ActivityType.MEDITATING,
-        )
+        insertMeditationEvents(walkId, startTimestamp = 15_000L, endTimestamp = 25_000L)
 
         val vm = newViewModel(walkId)
         val loaded = awaitLoaded(vm)
@@ -1060,12 +1267,7 @@ class WalkSummaryViewModelTest {
         val walkId = createFinishedWalk(durationMillis = 60_000L)
         insertRouteSample(walkId, t = 10_000L, lat = 1.0, lng = 1.0)
         insertRouteSample(walkId, t = 20_000L, lat = 2.0, lng = 2.0)
-        insertActivityInterval(
-            walkId,
-            startTimestamp = 5_000L,
-            endTimestamp = 25_000L,
-            type = ActivityType.MEDITATING,
-        )
+        insertMeditationEvents(walkId, startTimestamp = 5_000L, endTimestamp = 25_000L)
         insertVoiceRecording(walkId, startOffset = 10_000L, durationMillis = 10_000L)
 
         val vm = newViewModel(walkId)
@@ -1088,12 +1290,21 @@ class WalkSummaryViewModelTest {
     }
 
     @Test
-    fun meditationIntervals_filtered_excludesNonMeditationTypes() = runTest(dispatcher) {
-        val walkId = createFinishedWalk(durationMillis = 60_000L)
-        insertActivityInterval(walkId, startTimestamp = 5_000L, endTimestamp = 15_000L,
-            type = ActivityType.MEDITATING)
-        insertActivityInterval(walkId, startTimestamp = 20_000L, endTimestamp = 30_000L,
-            type = ActivityType.WALKING)
+    fun meditationIntervals_derivedFromEvents_excludesUnrelatedEventTypes() = runTest(dispatcher) {
+        // meditationIntervals is reconstructed from MEDITATION_START/END
+        // pairs in the walk's event log (activity_intervals has no
+        // production writer — see deriveActivityIntervals). A PAUSED/
+        // RESUMED pair in the same log must not leak in as a meditation
+        // interval.
+        val walkId = createFinishedWalk(
+            durationMillis = 60_000L,
+            events = listOf(
+                WalkEvent(walkId = 0L, timestamp = 5_000L, eventType = WalkEventType.MEDITATION_START),
+                WalkEvent(walkId = 0L, timestamp = 15_000L, eventType = WalkEventType.MEDITATION_END),
+                WalkEvent(walkId = 0L, timestamp = 20_000L, eventType = WalkEventType.PAUSED),
+                WalkEvent(walkId = 0L, timestamp = 30_000L, eventType = WalkEventType.RESUMED),
+            ),
+        )
 
         val vm = newViewModel(walkId)
         val loaded = awaitLoaded(vm)
@@ -1102,25 +1313,37 @@ class WalkSummaryViewModelTest {
         assertEquals(ActivityType.MEDITATING, loaded.summary.meditationIntervals[0].activityType)
     }
 
+    /**
+     * User product decision 2026-08-18: voice-recording pins are gone
+     * from the Walk Summary map entirely, even though this walk HAS a
+     * voice recording ([insertVoiceRecording] below) that would have
+     * produced one before the change (formerly
+     * `walkAnnotations_populated_includesStartEndMeditationVoice`,
+     * asserting a 4th `WalkMapAnnotationKind.VoiceRecording` entry).
+     * `computeWalkMapAnnotations` no longer has a `voiceRecordings`
+     * parameter at all (see its doc comment), so there is no
+     * `WalkMapAnnotationKind.VoiceRecording` type left to check against
+     * — the annotation count staying at 3 despite a recording being
+     * present is the proof that none reaches the map from this
+     * pipeline.
+     */
     @Test
-    fun walkAnnotations_populated_includesStartEndMeditationVoice() = runTest(dispatcher) {
+    fun walkAnnotations_populated_excludesVoiceRecording() = runTest(dispatcher) {
         val walkId = createFinishedWalk(durationMillis = 60_000L)
         insertRouteSample(walkId, t = 1_000L, lat = 1.0, lng = 1.0)
         insertRouteSample(walkId, t = 30_000L, lat = 2.0, lng = 2.0)
         insertRouteSample(walkId, t = 60_000L, lat = 3.0, lng = 3.0)
-        insertActivityInterval(walkId, startTimestamp = 28_000L, endTimestamp = 32_000L,
-            type = ActivityType.MEDITATING)
+        insertMeditationEvents(walkId, startTimestamp = 28_000L, endTimestamp = 32_000L)
         insertVoiceRecording(walkId, startOffset = 55_000L, durationMillis = 5_000L)
 
         val vm = newViewModel(walkId)
         val loaded = awaitLoaded(vm)
 
         val annotations = loaded.summary.walkAnnotations
-        assertEquals(4, annotations.size)
+        assertEquals(3, annotations.size)
         assertTrue(annotations.any { it.kind is WalkMapAnnotationKind.StartPoint })
         assertTrue(annotations.any { it.kind is WalkMapAnnotationKind.EndPoint })
         assertTrue(annotations.any { it.kind is WalkMapAnnotationKind.Meditation })
-        assertTrue(annotations.any { it.kind is WalkMapAnnotationKind.VoiceRecording })
     }
 
     // --- Stage 13-EFG: altitudeSamples + selectedFavicon -----------------
@@ -1382,6 +1605,495 @@ class WalkSummaryViewModelTest {
         )
     }
 
+    // --- U11: seek summary + seeking-seal milestone -------------------
+
+    private suspend fun insertArrivalWaypoint(
+        walkId: Long,
+        timestamp: Long,
+        ordinal: Int,
+        lat: Double = 0.0,
+        lng: Double = 0.0,
+    ) {
+        repository.addWaypoint(
+            org.walktalkmeditate.pilgrim.data.entity.Waypoint(
+                walkId = walkId,
+                timestamp = timestamp,
+                latitude = lat,
+                longitude = lng,
+                label = org.walktalkmeditate.pilgrim.domain.seek.SeekPersistence
+                    .arrivalWaypointLabel(context.resources, ordinal),
+                icon = org.walktalkmeditate.pilgrim.domain.seek.SeekPersistence
+                    .ARRIVAL_WAYPOINT_ICON,
+            ),
+        )
+    }
+
+    @Test
+    fun `seek summary populated with provenance from the SEEK_MODE event`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L, intention = "find calm")
+        repository.recordEvent(
+            WalkEvent(walkId = walk.id, timestamp = 1_000L, eventType = WalkEventType.SEEK_MODE),
+        )
+        repository.recordEvent(
+            WalkEvent(walkId = walk.id, timestamp = 30_000L, eventType = WalkEventType.SEEK_ARRIVAL),
+        )
+        insertArrivalWaypoint(walk.id, timestamp = 30_000L, ordinal = 1)
+        insertArrivalWaypoint(walk.id, timestamp = 50_000L, ordinal = 2, lat = 0.01)
+        repository.recordLocation(
+            RouteDataSample(walkId = walk.id, timestamp = 1_000L, latitude = 0.0, longitude = 0.0),
+        )
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+
+        val vm = newViewModel(walkId = walk.id)
+        val loaded = awaitLoaded(vm)
+
+        val seek = loaded.summary.seekSummary
+        assertNotNull("seeded walk with arrivals must carry the seek story", seek)
+        assertEquals(2, seek!!.groups.size)
+        assertEquals(listOf("First clearing", "Second clearing"), seek.groups.map { it.label })
+        assertEquals(1_000L, seek.seededAtEpochMs)
+        assertTrue(seek.intentionWasVoiced)
+        // Arrival waypoints render as hour-lit halos, not pins, on the
+        // summary map (iOS WalkSummaryView.swift:693-710@c1745e8).
+        assertEquals(
+            2,
+            loaded.summary.walkAnnotations.count { it.kind is WalkMapAnnotationKind.SeekArrival },
+        )
+        assertTrue(
+            loaded.summary.walkAnnotations.none {
+                (it.kind as? WalkMapAnnotationKind.Waypoint)?.iconKey ==
+                    org.walktalkmeditate.pilgrim.domain.seek.SeekPersistence.ARRIVAL_WAYPOINT_ICON
+            },
+        )
+    }
+
+    // --- U23: the honor section, the seal's Way line, and First Honor ---
+
+    /**
+     * A wander walk before it (soaking up First Walk), then an honor walk
+     * that arrived, linked by its finished Honor step to a stored Way.
+     */
+    private suspend fun linkedHonorWalk(store: org.walktalkmeditate.pilgrim.data.honor.WayStore): Long {
+        val earlier = repository.startWalk(startTimestamp = -200_000L)
+        repository.finishWalk(earlier, endTimestamp = -100_000L)
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 1_000L, eventType = WalkEventType.HONOR_MODE))
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 40_000L, eventType = WalkEventType.HONOR_ARRIVAL))
+        repository.addWaypoint(
+            org.walktalkmeditate.pilgrim.data.entity.Waypoint(
+                walkId = walk.id,
+                timestamp = 40_000L,
+                latitude = 0.0,
+                longitude = 0.004,
+                label = "Walked their way: Morning loop",
+                icon = org.walktalkmeditate.pilgrim.domain.honor.HonorPersistence.ARRIVAL_WAYPOINT_ICON,
+            ),
+        )
+        insertRouteSample(walk.id, 1_000L, 0.0, 0.0)
+        insertRouteSample(walk.id, 40_000L, 0.0, 0.004)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val way = org.walktalkmeditate.pilgrim.data.honor.HonorWalkState(db, store).way()
+        store.save(way)
+        store.link(walk.uuid, way.id, org.walktalkmeditate.pilgrim.data.honor.WayArrival(400.0, 100.0))
+        db.honorDao().insertMarker(
+            org.walktalkmeditate.pilgrim.data.honor.HonorWalkMarkerEntity(
+                walkUuid = walk.uuid,
+                finishedAt = 60_000L,
+                finishKind = org.walktalkmeditate.pilgrim.data.honor.HonorFinishKind.CLEAN,
+            ),
+        )
+        return walk.id
+    }
+
+    private fun newWayStore() = org.walktalkmeditate.pilgrim.data.honor.WayStore({
+        java.io.File(context.cacheDir, "summary-ways-${java.util.UUID.randomUUID()}")
+    })
+
+    @Test
+    fun `honor walk with the flag on carries its section, its Way's seal line, and First Honor`() = runTest(dispatcher) {
+        val store = newWayStore()
+        val walkId = linkedHonorWalk(store)
+
+        val vm = newViewModel(walkId = walkId, honorEnabled = true, wayStore = store)
+        val loaded = awaitLoaded(vm)
+
+        assertTrue(loaded.summary.isHonorWalk)
+        assertNotNull("the walk's own line", loaded.summary.sealSpec.watermark)
+        assertNotNull("and the Way's beneath it", loaded.summary.sealSpec.watermark?.wayLine)
+        assertEquals(GoshuinMilestone.FirstHonor, loaded.summary.milestone)
+        val honor = withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) { vm.honorSummary.first { it != null } }
+        }!!
+        assertEquals("Morning loop", honor.data.wayTitle)
+        assertEquals(300.0, honor.data.arrivedBeforeTheirsSeconds!!, 1e-9)
+        assertEquals("the summary map's ghost line", "walk:${org.walktalkmeditate.pilgrim.data.honor.HonorWalkState.SOURCE_WALK_UUID}", honor.ghost?.wayId)
+    }
+
+    @Test
+    fun `a revisited honor summary carries its section in its first state, before the live read`() = runTest(dispatcher) {
+        val store = newWayStore()
+        val walkId = linkedHonorWalk(store)
+
+        val loaded = awaitLoaded(newViewModel(walkId = walkId, honorEnabled = true, wayStore = store))
+
+        val first = loaded.summary.honorSummary!!
+        assertEquals("Morning loop", first.data.wayTitle)
+        assertEquals(300.0, first.data.arrivedBeforeTheirsSeconds!!, 1e-9)
+        assertNotNull("the map's ghost with the first frame too", first.ghost)
+    }
+
+    /**
+     * U40: an arrived pilgrimage stage, linked by its Honor step, with a
+     * reply to its closing line on the phone. The live flow has the walk's
+     * arrival, so the closing shows there as in the first state
+     * (pilgrimage-stage spec P5 C11).
+     */
+    private suspend fun linkedStageWalk(store: org.walktalkmeditate.pilgrim.data.honor.WayStore): Pair<Long, java.io.File> {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 1_000L, eventType = WalkEventType.HONOR_MODE))
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 40_000L, eventType = WalkEventType.HONOR_ARRIVAL))
+        insertRouteSample(walk.id, 1_000L, 0.0, 0.0)
+        insertRouteSample(walk.id, 40_000L, 0.0, 0.004)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val stage = org.walktalkmeditate.pilgrim.walk.honor.HonorHarness.stageWay()
+        store.save(stage)
+        val relativePath = "recordings/stage-reply-${java.util.UUID.randomUUID()}.wav"
+        val reply = java.io.File(context.filesDir, relativePath).apply {
+            parentFile!!.mkdirs()
+            writeBytes(ByteArray(64) { 1 })
+        }
+        store.setReply(stage.id, org.walktalkmeditate.pilgrim.domain.honor.HonorPersistence.STAGE_REFLECTION_ORIGIN, relativePath)
+        store.link(walk.uuid, stage.id, arrival = null)
+        db.honorDao().insertMarker(
+            org.walktalkmeditate.pilgrim.data.honor.HonorWalkMarkerEntity(
+                walkUuid = walk.uuid,
+                finishedAt = 60_000L,
+                finishKind = org.walktalkmeditate.pilgrim.data.honor.HonorFinishKind.CLEAN,
+            ),
+        )
+        return walk.id to reply
+    }
+
+    @Test
+    fun `an arrived stage's live section carries its closing, and its reply plays, pauses and stops alone`() = runTest(dispatcher) {
+        val store = newWayStore()
+        val (walkId, reply) = linkedStageWalk(store)
+        val vm = newViewModel(walkId = walkId, honorEnabled = true, wayStore = store)
+
+        val first = awaitLoaded(vm).summary.honorSummary!!
+        val live = withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) { vm.honorSummary.first { it != null } }
+        }!!
+
+        assertEquals("You crossed a border on foot.", first.data.closing)
+        assertEquals("the live flow has the walk's arrival too", "You crossed a border on foot.", live.data.closing)
+        assertTrue(live.data.isPilgrimageStage)
+        assertNull(live.data.arrivedBeforeTheirsSeconds)
+        assertEquals(reply.canonicalFile, live.replyFile)
+
+        vm.toggleStageReply(live.replyFile!!)
+        assertEquals(listOf(WalkSummaryViewModel.STAGE_REPLY_PLAYBACK_ID), playback.playCalls)
+        assertEquals(reply.canonicalFile, playback.playedFiles.single())
+        awaitStageReplyPlaying(vm, playing = true)
+
+        vm.toggleStageReply(live.replyFile!!)
+        assertEquals(1, playback.pauseCalls.get())
+        awaitStageReplyPlaying(vm, playing = false)
+
+        vm.stopStageReply()
+        assertEquals(1, playback.stopCalls.get())
+
+        playback.playFile(42L, reply)
+        vm.stopStageReply()
+        assertEquals("a voice row's playback is not the reply's to stop", 1, playback.stopCalls.get())
+        awaitStageReplyPlaying(vm, playing = false)
+    }
+
+    /** iOS's section-owned player has no speed control (`AudioPlayerModel.swift:9,87-88@7c200bf`). */
+    @Test
+    fun `the stage reply plays at 1x while the rows keep the speed their pills show`() = runTest(dispatcher) {
+        val store = newWayStore()
+        val (walkId, reply) = linkedStageWalk(store)
+        val vm = newViewModel(walkId = walkId, honorEnabled = true, wayStore = store)
+        awaitLoaded(vm)
+        vm.cyclePlaybackSpeed()
+
+        vm.toggleStageReply(reply)
+
+        assertEquals(listOf(1f) to 1.5f, playback.playedRates.toList() to vm.playbackSpeed.value)
+    }
+
+    private suspend fun awaitStageReplyPlaying(vm: WalkSummaryViewModel, playing: Boolean) {
+        withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) { vm.stageReplyPlaying.first { it == playing } }
+        }
+    }
+
+    @Test
+    fun `honor walk with the flag off is a plain walk with its own seal line only`() = runTest(dispatcher) {
+        val store = newWayStore()
+        val walkId = linkedHonorWalk(store)
+
+        val vm = newViewModel(walkId = walkId, honorEnabled = false, wayStore = store)
+        val loaded = awaitLoaded(vm)
+
+        assertFalse(loaded.summary.isHonorWalk)
+        assertNull(loaded.summary.honorSummary)
+        assertNotNull("every walk with a route keeps its own line", loaded.summary.sealSpec.watermark)
+        assertNull(loaded.summary.sealSpec.watermark?.wayLine)
+        assertNotEquals(GoshuinMilestone.FirstHonor, loaded.summary.milestone)
+        assertFalse(vm.honorEnabled)
+    }
+
+    @Test
+    fun `wander walk has null seekSummary`() = runTest(dispatcher) {
+        val walkId = createFinishedWalk(durationMillis = 60_000L)
+
+        val vm = newViewModel(walkId)
+        val loaded = awaitLoaded(vm)
+
+        assertNull(loaded.summary.seekSummary)
+    }
+
+    @Test
+    fun `zero-arrival seek walk has null seekSummary`() = runTest(dispatcher) {
+        val walkId = createFinishedWalk(
+            durationMillis = 60_000L,
+            events = listOf(
+                WalkEvent(walkId = 0L, timestamp = 1_000L, eventType = WalkEventType.SEEK_MODE),
+            ),
+        )
+
+        val vm = newViewModel(walkId)
+        val loaded = awaitLoaded(vm)
+
+        assertNull(
+            "zero-arrival seeks render the standard summary",
+            loaded.summary.seekSummary,
+        )
+    }
+
+    @Test
+    fun `seeded walk with two arrivals carries a seeking-seal milestone`() = runTest(dispatcher) {
+        // U12 handoff: foundPlaceCount must reach detectMilestoneFor —
+        // with the default 0, seeking seals never caption on the summary
+        // reveal. Prior wander walk keeps FirstWalk (displayPriority 0)
+        // off the seek walk, so FirstUnknown surfaces as primary.
+        val prior = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(prior, endTimestamp = 60_000L)
+
+        val seekWalk = repository.startWalk(startTimestamp = 100_000L)
+        repository.recordEvent(
+            WalkEvent(walkId = seekWalk.id, timestamp = 100_000L, eventType = WalkEventType.SEEK_MODE),
+        )
+        insertArrivalWaypoint(seekWalk.id, timestamp = 130_000L, ordinal = 1)
+        insertArrivalWaypoint(seekWalk.id, timestamp = 150_000L, ordinal = 2, lat = 0.01)
+        repository.finishWalk(seekWalk, endTimestamp = 200_000L)
+
+        val vm = newViewModel(walkId = seekWalk.id)
+        val loaded = awaitLoaded(vm)
+
+        assertEquals(GoshuinMilestone.FirstUnknown, loaded.summary.milestone)
+    }
+
+    // --- U6: walk-summary collective line ------------------------------
+    // Parity spec docs/parity/2026-07-23-port-collective-trail-u6.md.
+    // The gate + date-anchor semantics are pinned fixture-level in
+    // CollectiveTrailSectionTest; these pin the VM plumbing iOS has no
+    // ViewModel for (resolve in the parent, walk-row anchor, no clock).
+
+    private suspend fun createContributableWalk(
+        startTimestamp: Long,
+        endTimestamp: Long = startTimestamp + 3_600_000L,
+        latitudeSpan: Double = 0.001,
+    ): org.walktalkmeditate.pilgrim.data.entity.Walk {
+        val walk = repository.startWalk(startTimestamp = startTimestamp)
+        repository.recordLocation(
+            RouteDataSample(
+                walkId = walk.id,
+                timestamp = startTimestamp + 1_000L,
+                latitude = 0.0,
+                longitude = 0.0,
+            ),
+        )
+        repository.recordLocation(
+            RouteDataSample(
+                walkId = walk.id,
+                timestamp = startTimestamp + 2_000L,
+                latitude = latitudeSpan,
+                longitude = 0.0,
+            ),
+        )
+        repository.finishWalk(walk, endTimestamp = endTimestamp)
+        return walk
+    }
+
+    private suspend fun awaitCollectiveLine(vm: WalkSummaryViewModel): String {
+        return withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                vm.collectiveContributionLine.first { it != null }!!
+            }
+        }
+    }
+
+    @Test
+    fun `collective line resolves a contributed walk against its start days entry`() = runTest(dispatcher) {
+        val start = Instant.parse("2026-10-07T12:00:00Z").toEpochMilli()
+        val walk = createContributableWalk(start)
+        contributionLedger.record(walk.uuid)
+        routeCatalogService.initialLoad.await()
+
+        val vm = newViewModel(walkId = walk.id)
+        val loaded = awaitLoaded(vm)
+        val line = awaitCollectiveLine(vm)
+
+        val catalog = routeCatalogService.catalog.value
+        val walkKm = loaded.summary.distanceMeters / 1_000.0
+        // The bundled artifact agrees with the parity fixture on ids
+        // (CollectiveRouteBundledArtifactTest), so the fixture's pinned
+        // day holds here too.
+        assertEquals("camino-primitivo", catalog.entry(start)?.id)
+        assertEquals(
+            catalog.contributionLine(start, walkKm, UnitSystem.Metric),
+            line,
+        )
+        // Reopened weeks later it says the same thing: the resolve
+        // carries no clock, so another day's entry is never consulted.
+        val reopened = Instant.parse("2026-10-12T12:00:00Z").toEpochMilli()
+        assertNotEquals(
+            catalog.contributionLine(reopened, walkKm, UnitSystem.Metric),
+            line,
+        )
+    }
+
+    @Test
+    fun `collective line is null for a walk that never contributed`() = runTest(dispatcher) {
+        val start = Instant.parse("2026-10-07T12:00:00Z").toEpochMilli()
+        val walk = createContributableWalk(start)
+        routeCatalogService.initialLoad.await()
+
+        val vm = newViewModel(walkId = walk.id)
+        awaitLoaded(vm)
+
+        vm.walkWasContributed.test(timeout = 10.seconds) {
+            assertFalse(awaitItem())
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
+        }
+        vm.collectiveContributionLine.test(timeout = 10.seconds) {
+            assertNull(awaitItem())
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `collective line appears when the ledger write lands after the summary opens`() = runTest(dispatcher) {
+        // Regression for the finalize race: WalkFinalizationObserver's
+        // ledger write is a late step in an async chain, so the
+        // auto-opened summary can subscribe first. The reactive
+        // derivation must fill the line the moment the claim lands
+        // rather than leaving it blank for the visit.
+        val start = Instant.parse("2026-10-07T12:00:00Z").toEpochMilli()
+        val walk = createContributableWalk(start)
+        routeCatalogService.initialLoad.await()
+
+        val vm = newViewModel(walkId = walk.id)
+        val loaded = awaitLoaded(vm)
+        val expected = routeCatalogService.catalog.value.contributionLine(
+            epochMillis = start,
+            walkKm = loaded.summary.distanceMeters / 1_000.0,
+            units = UnitSystem.Metric,
+        )
+
+        vm.collectiveContributionLine.test(timeout = 10.seconds) {
+            assertNull(awaitItem())
+            contributionLedger.record(walk.uuid)
+            assertEquals(expected, awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `collective line stays null when the catalog never loads`() = runTest(dispatcher) {
+        // A missing bootstrap leaves the service on EMPTY forever —
+        // the Android analogue of iOS's forever-nil catalog. The gate
+        // must render nothing rather than a partial line.
+        val brokenService = bootstrapRouteCatalogService(
+            context,
+            routeCatalogScope,
+            bootstrapAssetPath = "collective/absent-bootstrap.json",
+        )
+        brokenService.initialLoad.await()
+        val start = Instant.parse("2026-10-07T12:00:00Z").toEpochMilli()
+        val walk = createContributableWalk(start)
+        contributionLedger.record(walk.uuid)
+
+        val vm = newViewModel(walkId = walk.id, routeCatalogServiceOverride = brokenService)
+        awaitLoaded(vm)
+
+        assertTrue(
+            withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+                withTimeout(10_000L) { vm.walkWasContributed.first { it } }
+            },
+        )
+        vm.collectiveContributionLine.test(timeout = 10.seconds) {
+            assertNull(awaitItem())
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `midnight-spanning walk anchors the collective line to its start day`() = runTest(dispatcher) {
+        val start = Instant.parse("2026-10-07T23:30:00Z").toEpochMilli()
+        val end = Instant.parse("2026-10-08T00:30:00Z").toEpochMilli()
+        val walk = createContributableWalk(start, endTimestamp = end)
+        contributionLedger.record(walk.uuid)
+        routeCatalogService.initialLoad.await()
+
+        val vm = newViewModel(walkId = walk.id)
+        val loaded = awaitLoaded(vm)
+        val line = awaitCollectiveLine(vm)
+
+        val catalog = routeCatalogService.catalog.value
+        val walkKm = loaded.summary.distanceMeters / 1_000.0
+        val startDayNoon = Instant.parse("2026-10-07T12:00:00Z").toEpochMilli()
+        val endDayNoon = Instant.parse("2026-10-08T12:00:00Z").toEpochMilli()
+        // Guard: the two days must resolve different entries or the
+        // anchor assertion below proves nothing.
+        assertNotEquals(catalog.entry(startDayNoon)?.id, catalog.entry(endDayNoon)?.id)
+        assertEquals(catalog.contributionLine(startDayNoon, walkKm, UnitSystem.Metric), line)
+        assertNotEquals(catalog.contributionLine(endDayNoon, walkKm, UnitSystem.Metric), line)
+    }
+
+    @Test
+    fun `milestone callout and the collective line render together`() = runTest(dispatcher) {
+        val start = Instant.parse("2026-10-07T12:00:00Z").toEpochMilli()
+        // ~11.1 km of route crosses the 10 km TotalDistance threshold
+        // on this first walk, so the callout prose fires without any
+        // seasonal-marker dependency (celestial pref off below).
+        val walk = createContributableWalk(start, latitudeSpan = 0.1)
+        contributionLedger.record(walk.uuid)
+        routeCatalogService.initialLoad.await()
+
+        val vm = newViewModel(
+            walkId = walk.id,
+            practicePreferences = org.walktalkmeditate.pilgrim.data.practice
+                .FakePracticePreferencesRepository(initialCelestialAwarenessEnabled = false),
+        )
+        awaitLoaded(vm)
+
+        val prose = withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                vm.walkSummaryCalloutProseDisplay.first { it != null }
+            }
+        }
+        val line = awaitCollectiveLine(vm)
+        assertNotNull(prose)
+        assertNotNull(line)
+    }
+
     private suspend fun createFinishedWalk(
         durationMillis: Long,
         events: List<WalkEvent> = emptyList(),
@@ -1394,10 +2106,447 @@ class WalkSummaryViewModelTest {
         return walk.id
     }
 
+    // --- U11 retranscribe gating (spec section 5) -----------------------
+
+    @Test
+    fun `retranscribeRecording is a no-op while the model is absent`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val recId = insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L)
+        repository.updateVoiceRecordingTranscription(recId, "precious transcription")
+
+        val vm = newViewModel(walkId = walk.id, transcriptionSchedulerOverride = scheduler)
+        assertFalse("gate must start closed with no model on disk", vm.retranscribeEnabled.value)
+        vm.retranscribeRecording(recId)
+        advanceUntilIdle()
+
+        assertEquals(
+            "the destructive null write must never land pre-Ready",
+            "precious transcription",
+            repository.getVoiceRecording(recId)?.transcription,
+        )
+        assertTrue(scheduler.scheduledWalkIds.isEmpty())
+    }
+
+    @Test
+    fun `retranscribeRecording clears and reschedules once the model is ready`() =
+        runTest(dispatcher) {
+            installLegacyTiny()
+            val walk = repository.startWalk(startTimestamp = 0L)
+            repository.finishWalk(walk, endTimestamp = 60_000L)
+            val recId = insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L)
+            repository.updateVoiceRecordingTranscription(recId, "old transcription")
+
+            val vm = newViewModel(walkId = walk.id, transcriptionSchedulerOverride = scheduler)
+            awaitRetranscribeEnabled(vm)
+            vm.retranscribeRecording(recId)
+
+            val cleared = withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+                withTimeout(10_000L) {
+                    var row = repository.getVoiceRecording(recId)
+                    while (row?.transcription != null) {
+                        delay(25L)
+                        row = repository.getVoiceRecording(recId)
+                    }
+                    row
+                }
+            }
+            assertNull(cleared?.transcription)
+            // The schedule call is the press coroutine's last step, so
+            // it lands strictly after the null write the poll above
+            // observed — wait for it rather than racing it.
+            awaitScheduledCount(1)
+            assertEquals(listOf(walk.id), scheduler.scheduledWalkIds)
+        }
+
+    // --- U7 edit-path wiring (BEH-59 carry) -------------------------------
+
+    @Test
+    fun `saveTranscription eagerly analyzes when the threads toggle is on`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val recId = insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L)
+        val uuid = repository.getVoiceRecording(recId)!!.uuid
+
+        val vm = newViewModel(walkId = walk.id)
+        vm.saveTranscription(recId, "The quiet mountain trail held a long stillness today")
+
+        withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                while (!threadsStore.hasContext(uuid)) delay(25L)
+            }
+        }
+    }
+
+    @Test
+    fun `saveTranscription removes any stale context when the threads toggle is off`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val recId = insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L)
+        val uuid = repository.getVoiceRecording(recId)!!.uuid
+        threadsAnalyzer.analyzeAndStore(uuid, "prior text analyzed while the toggle was on")
+        assertTrue(threadsStore.hasContext(uuid))
+        threadsPreferences.setThreadsAfterWalks(false)
+
+        val vm = newViewModel(walkId = walk.id)
+        vm.saveTranscription(recId, "an edit made while the feature is off")
+
+        withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                while (threadsStore.hasContext(uuid)) delay(25L)
+            }
+        }
+    }
+
+    @Test
+    fun `retranscribeRecording removes the stale context after the null write`() = runTest(dispatcher) {
+        installLegacyTiny()
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val recId = insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L)
+        val uuid = repository.getVoiceRecording(recId)!!.uuid
+        repository.updateVoiceRecordingTranscription(recId, "old transcription")
+        threadsAnalyzer.analyzeAndStore(uuid, "old transcription")
+        assertTrue(threadsStore.hasContext(uuid))
+
+        val vm = newViewModel(walkId = walk.id, transcriptionSchedulerOverride = scheduler)
+        awaitRetranscribeEnabled(vm)
+        vm.retranscribeRecording(recId)
+
+        withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                while (threadsStore.hasContext(uuid)) delay(25L)
+            }
+        }
+    }
+
+    @Test
+    fun `saveTranscription survives an analyzer failure and still commits the edit`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val recId = insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L)
+        repository.updateVoiceRecordingTranscription(recId, "old transcription")
+
+        // A real analyzer whose very first internal read throws — the
+        // class is final, so the throw is injected via its preferences
+        // collaborator. persistenceScope has no CoroutineExceptionHandler
+        // (WalkModule), so pre-wrap this throw crashed the process.
+        var analyzerEntered = 0
+        val throwingPrefs = object :
+            org.walktalkmeditate.pilgrim.core.threads.ThreadsPreferencesRepository
+            by org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository() {
+            override val threadsAfterWalks: kotlinx.coroutines.flow.StateFlow<Boolean>
+                get() {
+                    analyzerEntered++
+                    throw IllegalStateException("threads preferences read failed")
+                }
+        }
+        val throwingAnalyzer = org.walktalkmeditate.pilgrim.core.threads.realTranscriptContextAnalyzerForTests(
+            context,
+            throwingPrefs,
+        )
+
+        val vm = newViewModel(walkId = walk.id, threadsAnalyzerOverride = throwingAnalyzer)
+        vm.saveTranscription(recId, "edited text that survives")
+        advanceUntilIdle()
+
+        assertTrue("analyzer must have been reached and thrown", analyzerEntered > 0)
+        assertEquals("edited text that survives", repository.getVoiceRecording(recId)?.transcription)
+    }
+
+    @Test
+    fun `transcribePendingRecordings no-ops pre-Ready and schedules once ready`() =
+        runTest(dispatcher) {
+            val walk = repository.startWalk(startTimestamp = 0L)
+            repository.finishWalk(walk, endTimestamp = 60_000L)
+            val recId = insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L)
+
+            val vm = newViewModel(walkId = walk.id, transcriptionSchedulerOverride = scheduler)
+            vm.transcribePendingRecordings()
+            assertTrue(scheduler.scheduledWalkIds.isEmpty())
+
+            installLegacyTiny()
+            modelStore.invalidate()
+            awaitRetranscribeEnabled(vm)
+            vm.transcribePendingRecordings()
+
+            assertEquals(listOf(walk.id), scheduler.scheduledWalkIds)
+            // Manual transcribe never touches existing rows — the worker
+            // only fills WHERE transcription IS NULL.
+            assertNull(repository.getVoiceRecording(recId)?.transcription)
+        }
+
+    // --- Recordings whose audio is gone ----------------------------------
+
+    @Test
+    fun `retranscribeRecording leaves the transcript alone when the audio is gone`() = runTest(dispatcher) {
+        installLegacyTiny()
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val withoutAudio =
+            insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L, writeAudio = false)
+        val withAudio = insertVoiceRecording(walk.id, startOffset = 10_000L, durationMillis = 5_000L)
+        repository.updateVoiceRecordingTranscription(withoutAudio, "the only copy")
+        repository.updateVoiceRecordingTranscription(withAudio, "old transcription")
+
+        val vm = newViewModel(walkId = walk.id, transcriptionSchedulerOverride = scheduler)
+        awaitRetranscribeEnabled(vm)
+        vm.retranscribeRecording(withoutAudio)
+        vm.retranscribeRecording(withAudio)
+        awaitManualTranscribing(vm, setOf(withAudio))
+
+        assertEquals("the only copy", repository.getVoiceRecording(withoutAudio)?.transcription)
+    }
+
+    @Test
+    fun `transcribePendingRecordings only marks rows that have audio`() = runTest(dispatcher) {
+        installLegacyTiny()
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L, writeAudio = false)
+        val withAudio = insertVoiceRecording(walk.id, startOffset = 10_000L, durationMillis = 5_000L)
+
+        val vm = newViewModel(walkId = walk.id, transcriptionSchedulerOverride = scheduler)
+        awaitRetranscribeEnabled(vm)
+        vm.transcribePendingRecordings()
+
+        awaitManualTranscribing(vm, setOf(withAudio))
+    }
+
+    @Test
+    fun `unavailableRecordingIds names the recordings whose audio is gone`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val withoutAudio =
+            insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L, writeAudio = false)
+        insertVoiceRecording(walk.id, startOffset = 10_000L, durationMillis = 5_000L)
+        val vm = newViewModel(walkId = walk.id)
+
+        val ids = withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) { vm.unavailableRecordingIds.first { it.isNotEmpty() } }
+        }
+
+        assertEquals(setOf(withoutAudio), ids)
+    }
+
+    // --- Waveform tap ----------------------------------------------------
+
+    @Test
+    fun `seeking an idle recording plays it and seeks once the player is ready`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val recording = repository.getVoiceRecording(
+            insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L),
+        )!!
+        val vm = newViewModel(walkId = walk.id)
+
+        vm.seekRecording(recording, 0.5f)
+        runCurrent()
+
+        assertEquals(listOf(recording.id), playback.playCalls)
+        assertTrue("a seek before the player loads is dropped", playback.seekCalls.isEmpty())
+        advanceTimeBy(101L)
+        assertEquals(listOf(0.5f), playback.seekCalls)
+    }
+
+    @Test
+    fun `seeking the playing recording seeks at once`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        val recording = repository.getVoiceRecording(
+            insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L),
+        )!!
+        val vm = newViewModel(walkId = walk.id)
+        playback.play(recording)
+
+        vm.seekRecording(recording, 0.25f)
+        runCurrent()
+
+        assertEquals(listOf(recording.id), playback.playCalls)
+        assertEquals(listOf(0.25f), playback.seekCalls)
+    }
+
+    // --- Post-press "Transcribing…" feedback (v1.3.0 QA finding) --------
+
+    @Test
+    fun `manual transcribe marks pending rows and clears when the transcript lands`() =
+        runTest(dispatcher) {
+            installLegacyTiny()
+            val walk = repository.startWalk(startTimestamp = 0L)
+            repository.finishWalk(walk, endTimestamp = 60_000L)
+            val pendingId =
+                insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L)
+            val transcribedId =
+                insertVoiceRecording(walk.id, startOffset = 10_000L, durationMillis = 5_000L)
+            repository.updateVoiceRecordingTranscription(transcribedId, "already done")
+
+            val vm = newViewModel(walkId = walk.id, transcriptionSchedulerOverride = scheduler)
+            awaitRetranscribeEnabled(vm)
+
+            vm.transcribePendingRecordings()
+            awaitManualTranscribing(vm, setOf(pendingId))
+
+            // A second press while in-flight re-schedules but never
+            // grows the optimistic set beyond the pending row.
+            vm.transcribePendingRecordings()
+            assertEquals(2, scheduler.scheduledWalkIds.size)
+            advanceUntilIdle()
+            assertEquals(setOf(pendingId), vm.manualTranscribing.value)
+
+            repository.updateVoiceRecordingTranscription(pendingId, "fresh transcript")
+            awaitManualTranscribing(vm, emptySet())
+        }
+
+    // --- U6: transcribe-all clears the skip flag only on non-empty results ---
+
+    @Test
+    fun `transcribePendingRecordings landing a result clears the skip flag`() =
+        runTest(dispatcher) {
+            installLegacyTiny()
+            val walk = repository.startWalk(startTimestamp = 0L)
+            repository.finishWalk(walk, endTimestamp = 60_000L)
+            val pendingId =
+                insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L)
+            val skipState = org.walktalkmeditate.pilgrim.core.threads.FakeAutoTranscriptionSkipState()
+            skipState.setSkipped()
+
+            val vm = newViewModel(
+                walkId = walk.id,
+                transcriptionSchedulerOverride = scheduler,
+                autoTranscriptionSkipStateOverride = skipState,
+            )
+            awaitRetranscribeEnabled(vm)
+
+            vm.transcribePendingRecordings()
+            awaitManualTranscribing(vm, setOf(pendingId))
+
+            repository.updateVoiceRecordingTranscription(pendingId, "fresh transcript")
+            awaitManualTranscribing(vm, emptySet())
+
+            assertNull(
+                "a non-empty transcribe-all result must clear the skip flag",
+                skipState.skipReason.value,
+            )
+        }
+
+    @Test
+    fun `transcribePendingRecordings with no landed results leaves the skip flag up`() =
+        runTest(dispatcher) {
+            installLegacyTiny()
+            val walk = repository.startWalk(startTimestamp = 0L)
+            repository.finishWalk(walk, endTimestamp = 60_000L)
+            insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L)
+            val skipState = org.walktalkmeditate.pilgrim.core.threads.FakeAutoTranscriptionSkipState()
+            skipState.setSkipped()
+
+            val vm = newViewModel(
+                walkId = walk.id,
+                transcriptionSchedulerOverride = scheduler,
+                autoTranscriptionSkipStateOverride = skipState,
+            )
+            awaitRetranscribeEnabled(vm)
+
+            vm.transcribePendingRecordings()
+            advanceUntilIdle()
+            // No landed transcription simulated — an all-failed retry.
+
+            assertEquals(
+                "an all-failed retry must leave the banner up",
+                org.walktalkmeditate.pilgrim.core.threads.AutoTranscriptionSkipReason.LowBattery,
+                skipState.skipReason.value,
+            )
+        }
+
+    @Test
+    fun `retranscribeRecording (single) landing a result does NOT clear the skip flag`() =
+        runTest(dispatcher) {
+            installLegacyTiny()
+            val walk = repository.startWalk(startTimestamp = 0L)
+            repository.finishWalk(walk, endTimestamp = 60_000L)
+            val recId = insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L)
+            repository.updateVoiceRecordingTranscription(recId, "old transcription")
+            val skipState = org.walktalkmeditate.pilgrim.core.threads.FakeAutoTranscriptionSkipState()
+            skipState.setSkipped()
+
+            val vm = newViewModel(
+                walkId = walk.id,
+                transcriptionSchedulerOverride = scheduler,
+                autoTranscriptionSkipStateOverride = skipState,
+            )
+            awaitRetranscribeEnabled(vm)
+            vm.retranscribeRecording(recId)
+            awaitManualTranscribing(vm, setOf(recId))
+
+            repository.updateVoiceRecordingTranscription(recId, "fresh transcript")
+            awaitManualTranscribing(vm, emptySet())
+
+            assertEquals(
+                "a single-file retry must never touch the skip flag — only transcribe-all does (iOS parity)",
+                org.walktalkmeditate.pilgrim.core.threads.AutoTranscriptionSkipReason.LowBattery,
+                skipState.skipReason.value,
+            )
+        }
+
+    @Test
+    fun `manual transcribe pre-Ready leaves the transcribing set empty`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 0L)
+        repository.finishWalk(walk, endTimestamp = 60_000L)
+        insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L)
+
+        val vm = newViewModel(walkId = walk.id, transcriptionSchedulerOverride = scheduler)
+        vm.transcribePendingRecordings()
+        advanceUntilIdle()
+
+        assertTrue(vm.manualTranscribing.value.isEmpty())
+    }
+
+    @Test
+    fun `retranscribeRecording marks the row transcribing after the null write`() =
+        runTest(dispatcher) {
+            installLegacyTiny()
+            val walk = repository.startWalk(startTimestamp = 0L)
+            repository.finishWalk(walk, endTimestamp = 60_000L)
+            val recId = insertVoiceRecording(walk.id, startOffset = 1_000L, durationMillis = 5_000L)
+            repository.updateVoiceRecordingTranscription(recId, "old transcription")
+
+            val vm = newViewModel(walkId = walk.id, transcriptionSchedulerOverride = scheduler)
+            awaitRetranscribeEnabled(vm)
+            vm.retranscribeRecording(recId)
+
+            awaitManualTranscribing(vm, setOf(recId))
+            assertNull(repository.getVoiceRecording(recId)?.transcription)
+
+            repository.updateVoiceRecordingTranscription(recId, "fresh transcript")
+            awaitManualTranscribing(vm, emptySet())
+        }
+
+    /** Same real-clock polling bridge as [awaitRetranscribeEnabled]. */
+    private suspend fun awaitScheduledCount(expected: Int) {
+        withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                while (scheduler.scheduledWalkIds.size < expected) {
+                    delay(25L)
+                }
+            }
+        }
+    }
+
+    /** Same real-clock polling bridge as [awaitRetranscribeEnabled]. */
+    private suspend fun awaitManualTranscribing(vm: WalkSummaryViewModel, expected: Set<Long>) {
+        withContext(org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher.instance) {
+            withTimeout(10_000L) {
+                while (vm.manualTranscribing.value != expected) {
+                    delay(25L)
+                }
+            }
+        }
+    }
+
     private suspend fun insertVoiceRecording(
         walkId: Long,
         startOffset: Long,
         durationMillis: Long,
+        writeAudio: Boolean = true,
     ): Long {
         val walk = repository.getWalk(walkId)!!
         val rec = VoiceRecording(
@@ -1408,6 +2557,11 @@ class WalkSummaryViewModelTest {
             fileRelativePath = "recordings/${walk.uuid}/rec-$startOffset.wav",
             transcription = null,
         )
+        if (writeAudio) {
+            val audio = java.io.File(context.filesDir, rec.fileRelativePath)
+            audio.parentFile?.mkdirs()
+            audio.writeBytes(ByteArray(64))
+        }
         return repository.recordVoice(rec)
     }
 
@@ -1433,19 +2587,20 @@ class WalkSummaryViewModelTest {
         )
     }
 
-    private suspend fun insertActivityInterval(
-        walkId: Long,
-        startTimestamp: Long,
-        endTimestamp: Long,
-        type: ActivityType,
-    ) {
-        db.activityIntervalDao().insert(
-            org.walktalkmeditate.pilgrim.data.entity.ActivityInterval(
-                walkId = walkId,
-                startTimestamp = startTimestamp,
-                endTimestamp = endTimestamp,
-                activityType = type,
-            ),
+    /**
+     * Seeds a MEDITATION_START/END event pair directly (bypassing
+     * [createFinishedWalk]'s events param) for tests that need to add
+     * meditation after other post-hoc setup (route samples, etc.) —
+     * mirrors how the walk summary VM derives `meditationIntervals` /
+     * `routeSegments` / `walkAnnotations` from the event log rather than
+     * the (never production-written) `activity_intervals` table.
+     */
+    private suspend fun insertMeditationEvents(walkId: Long, startTimestamp: Long, endTimestamp: Long) {
+        repository.recordEvent(
+            WalkEvent(walkId = walkId, timestamp = startTimestamp, eventType = WalkEventType.MEDITATION_START),
+        )
+        repository.recordEvent(
+            WalkEvent(walkId = walkId, timestamp = endTimestamp, eventType = WalkEventType.MEDITATION_END),
         )
     }
 

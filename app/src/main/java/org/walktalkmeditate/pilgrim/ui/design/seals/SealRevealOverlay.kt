@@ -15,7 +15,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,8 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
@@ -47,8 +44,7 @@ import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
  *  2. **Pressing → Revealed**: scale 0.95 → 1.0 via spring (matches
  *     iOS `spring(response: 0.4, dampingFraction: 0.6)` — see the
  *     design spec's "spring parameter conversion" note). A single
- *     `LongPress` haptic fires at this transition. Shadow fades in
- *     to 25% alpha.
+ *     `LongPress` haptic fires at this transition.
  *  3. **Hold (2500ms) → Dismissing**: alpha 1 → 0 over 300ms, then
  *     [onDismiss] fires.
  *
@@ -102,12 +98,6 @@ fun SealRevealOverlay(
         animationSpec = tween(durationMillis = FADE_DURATION_MS),
         label = "sealRevealOpacity",
     )
-    val shadowAlpha by animateFloatAsState(
-        targetValue = if (phase == SealRevealPhase.Revealed) SHADOW_ALPHA_REVEALED else 0f,
-        animationSpec = tween(durationMillis = SHADOW_DURATION_MS),
-        label = "sealRevealShadow",
-    )
-
     // First effect drives the initial choreography. Each phase
     // assignment is guarded by a check that the user hasn't already
     // tapped to dismiss — without the checks:
@@ -189,18 +179,10 @@ fun SealRevealOverlay(
                 .scale(scale)
                 // The seal is Canvas-drawn (SealRenderer) — label it so it
                 // isn't an unannounced blank node for TalkBack (AF62).
-                .semantics { contentDescription = sealContentDescription }
-                // shape = CircleShape so the elevation shadow renders as
-                // a circular halo behind the seal. Without an explicit
-                // shape, Compose falls back to RectangleShape and draws
-                // an opaque white rect behind the (mostly-transparent)
-                // seal — visible as a square card on parchment.
-                .shadow(
-                    elevation = SHADOW_ELEVATION_DP.dp,
-                    shape = CircleShape,
-                    ambientColor = Color.Black.copy(alpha = shadowAlpha),
-                    spotColor = Color.Black.copy(alpha = shadowAlpha),
-                ),
+                // No shadow: an elevation shadow is a solid disc's, and shows
+                // through the seal as a grey polygon. iOS casts one from the
+                // ink lines alone, too faint to be seen.
+                .semantics { contentDescription = sealContentDescription },
         ) {
             SealRenderer(spec = spec)
         }
@@ -215,7 +197,6 @@ private const val SCALE_REVEALED = 1.0f
 
 private const val PRESS_DURATION_MS = 200
 private const val FADE_DURATION_MS = 300
-private const val SHADOW_DURATION_MS = 150
 private const val HOLD_DURATION_MS = 2500L
 // Stage 4-D milestone celebration timings.
 private const val MILESTONE_PULSE_GAP_MS = 120L
@@ -237,6 +218,4 @@ private const val SPRING_STIFFNESS = 500f
 // when `hasSeenInProgress.value` is true so the IntentionSettingSheet
 // can't slide up under the seal mid-transition.
 private const val OVERLAY_BACKGROUND_ALPHA = 0.95f
-private const val SHADOW_ALPHA_REVEALED = 0.25f
-private const val SHADOW_ELEVATION_DP = 12
 private const val DEFAULT_SEAL_SIZE_DP = 220

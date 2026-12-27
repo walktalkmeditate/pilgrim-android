@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.Serializable
@@ -53,6 +54,12 @@ interface ArchivedWalkRegistry {
     val archivedRegistry: StateFlow<Map<String, Double>>
     fun isArchived(uuid: String): Boolean
     fun snapshot(): Map<String, Double>
+
+    /**
+     * What is stored right now. [snapshot] is empty just after launch, and
+     * lags a moment behind [markArchived]. Throws when it cannot be read.
+     */
+    suspend fun current(): Map<String, Double> = snapshot()
     suspend fun markArchived(uuid: String, archivedAtEpoch: Double)
     suspend fun unmarkArchived(uuid: String)
     suspend fun clear()
@@ -85,6 +92,8 @@ class DataStoreArchivedWalkRegistry @Inject constructor(
     override fun isArchived(uuid: String): Boolean = archivedRegistry.value.containsKey(uuid)
 
     override fun snapshot(): Map<String, Double> = archivedRegistry.value
+
+    override suspend fun current(): Map<String, Double> = decode(dataStore.data.first()[KEY_REGISTRY])
 
     override suspend fun markArchived(uuid: String, archivedAtEpoch: Double) {
         dataStore.edit { prefs ->

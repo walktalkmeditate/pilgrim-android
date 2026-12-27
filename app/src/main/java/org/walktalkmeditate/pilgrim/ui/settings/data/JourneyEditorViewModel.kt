@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.data.pilgrim.builder.PilgrimPackageBuilder
+import org.walktalkmeditate.pilgrim.data.pilgrim.builder.PilgrimPackageError
 
 /**
  * iOS parity v1.6.0 `JourneyEditorView`. Builds a `.pilgrim` ZIP via
@@ -41,9 +42,10 @@ sealed interface JourneyEditorState {
     ) : JourneyEditorState
 }
 
+/** Loads once per visit: a rebuild reloads the web page and drops the edits made in it. */
 @HiltViewModel
 class JourneyEditorViewModel @Inject constructor(
-    private val builder: PilgrimPackageBuilder,
+    private val gateway: PilgrimPackageGateway,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<JourneyEditorState>(JourneyEditorState.Loading)
@@ -53,16 +55,11 @@ class JourneyEditorViewModel @Inject constructor(
         load()
     }
 
-    fun refresh() {
-        _state.value = JourneyEditorState.Loading
-        load()
-    }
-
     private fun load() {
         viewModelScope.launch {
             try {
                 val built = withContext(Dispatchers.IO) {
-                    builder.build(includePhotos = false)
+                    gateway.build(includePhotos = false)
                 }
                 val bytes = built.file.readBytes()
                 val payload = Base64.encodeToString(bytes, Base64.NO_WRAP)
@@ -72,6 +69,8 @@ class JourneyEditorViewModel @Inject constructor(
                 )
             } catch (ce: CancellationException) {
                 throw ce
+            } catch (_: PilgrimPackageError.NoWalksFound) {
+                _state.value = JourneyEditorState.NoWalks
             } catch (t: Throwable) {
                 Log.w(TAG, "journey editor build failed", t)
                 _state.value = JourneyEditorState.Error(

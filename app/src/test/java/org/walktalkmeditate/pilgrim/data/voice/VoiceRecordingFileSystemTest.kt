@@ -75,4 +75,25 @@ class VoiceRecordingFileSystemTest {
     fun `deleteFile returns false when file already missing`() = runTest {
         assertFalse(fileSystem.deleteFile("recordings/never.wav"))
     }
+
+    // An imported recording has no audio and an empty path, which resolves to filesDir itself.
+    @Test
+    fun `an empty path is not a file`() {
+        assertFalse(fileSystem.fileExists(""))
+    }
+
+    @Test
+    fun `an empty path has no size`() {
+        context.filesDir.resolve("something").writeText("here")
+        assertEquals(0L, fileSystem.fileSizeBytes(""))
+    }
+
+    @Test
+    fun `deleteFile leaves the files directory alone when the path is empty`() = runTest {
+        context.filesDir.deleteRecursively()
+        context.filesDir.mkdirs()
+
+        assertFalse(fileSystem.deleteFile(""))
+        assertTrue(context.filesDir.isDirectory)
+    }
 }

@@ -45,7 +45,7 @@ class GoshuinShareRendererTest {
             displayDistance = "5.00",
             unitLabel = "km",
             ink = Color.Transparent,
-            // Match production (Walk.toSealSpec sets this) so the renderer
+            // Match production (sealSpec sets this) so the renderer
             // exercises the favicon-family palette, not just the neutral one.
             favicon = favicon,
         ),
@@ -97,6 +97,15 @@ class GoshuinShareRendererTest {
         )
         assertTrue(bmp.width == GoshuinShareRenderer.CANVAS_W)
         assertEquals(GoshuinShareRenderer.CANVAS_H, bmp.height)
+    }
+
+    @Test
+    fun `an archived walk gives the shared image no seal`() {
+        val archived = seal(1L).copy(isArchived = true)
+        val live = seal(2L)
+
+        assertEquals(listOf(live), GoshuinShareRenderer.selectSeals(listOf(archived, live)))
+        assertEquals(emptyList<GoshuinSeal>(), GoshuinShareRenderer.selectSeals(listOf(archived)))
     }
 
     @Test

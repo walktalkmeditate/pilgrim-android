@@ -68,6 +68,8 @@ fun PilgrimDetailScaffold(
                         )
                     }
                 },
+                // The same inset again: the bar has its own default.
+                windowInsets = WindowInsets(0),
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                     containerColor = pilgrimColors.parchment,
                 ),

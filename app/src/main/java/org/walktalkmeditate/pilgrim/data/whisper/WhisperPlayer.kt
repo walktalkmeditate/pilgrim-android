@@ -20,9 +20,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -34,6 +36,21 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesRepository
+
+/**
+ * A newer master Sounds switch than this process's preferences hold, or
+ * null with none. `:tracker`'s read of the preference freezes once the
+ * process has made it, so while a seek session plays by the switch the UI
+ * sends, `:tracker`'s whispers follow that one (plan U25). The UI process
+ * never has one.
+ */
+fun interface WhisperSoundsOverride {
+    fun soundsEnabled(): Boolean?
+
+    companion object {
+        val None = WhisperSoundsOverride { null }
+    }
+}
 
 /**
  * iOS parity `WhisperPlayer.swift@db4196e`. Plays whisper audio files
@@ -63,12 +80,23 @@ import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesRepository
  * `isPlaying` StateFlow tracks the PREVIEW channel only — the
  * WhisperPlacementSheet UI gates its stop-button on this. Main-channel
  * playback (proximity / tap) is fire-and-forget from the UI's view.
+ *
+ * With the release flag on, in-walk whispers go through a one-slot queue
+ * (`:tracker`'s walk audio arbiter, the UI's `UiWhisperQueue`) the way
+ * iOS's go through `AudioPriorityQueue`: [fetch] downloads first and hands
+ * the queue the landed whisper, the queue decides to [play] or park it,
+ * and a higher voice [cut]s the audible one. A download still in flight
+ * survives a cut and reaches the queue when it lands, as iOS's
+ * `WhisperPlayer.play` only calls `playWhisper` after its download
+ * (`WhisperPlayer.swift:142-156@7c200bf`, parity spec C §5.1).
  */
 @Singleton
 open class WhisperPlayer @Inject constructor(
     @ApplicationContext private val context: Context,
     private val httpClient: OkHttpClient,
     private val soundsPreferences: SoundsPreferencesRepository,
+    // A default keeps the test constructions source-compatible; Hilt injects the binding.
+    private val soundsOverride: WhisperSoundsOverride = WhisperSoundsOverride.None,
 ) {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val playMutex = Mutex()
@@ -79,6 +107,7 @@ open class WhisperPlayer @Inject constructor(
     @Volatile private var previewPlayer: MediaPlayer? = null
     @Volatile private var playJob: Job? = null
     @Volatile private var previewJob: Job? = null
+    @Volatile private var fetchJob: Job? = null
     private val audioManager: AudioManager? =
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val audioAttrs = AudioAttributes.Builder()
@@ -91,13 +120,42 @@ open class WhisperPlayer @Inject constructor(
     private val _isPlaying = MutableStateFlow(false)
     open val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
+    private val _isAnyChannelPlaying = MutableStateFlow(false)
+
+    /**
+     * True while EITHER channel (main play or preview) holds a live
+     * MediaPlayer. The seek sonar's suppression gate reads this — iOS
+     * `AudioPriorityQueue.shared.isPlayingWhisper` covers both channels
+     * (`SeekSoundPlayer.swift:48@c1745e8`), while [isPlaying] above
+     * deliberately tracks the preview channel only for the placement
+     * sheet's stop button. U9 port spec B14.
+     */
+    open val isAnyChannelPlaying: StateFlow<Boolean> = _isAnyChannelPlaying.asStateFlow()
+
+    private fun refreshAnyChannelPlaying() {
+        _isAnyChannelPlaying.value = playPlayer != null || previewPlayer != null
+    }
+
+    private fun soundsEnabled(): Boolean = soundsOverride.soundsEnabled() ?: soundsPreferences.soundsEnabled.value
+
+    /**
+     * Whether [definition]'s audio is already cached on disk (the same
+     * target `ensureCached` writes). iOS parity
+     * `WhisperPlayer.shared.isAvailable` — the seek reveal whisper only
+     * ever plays locally-downloaded whispers (never triggers a fetch).
+     */
+    open fun isAvailable(definition: WhisperDefinition): Boolean {
+        val target = File(File(context.filesDir, CACHE_DIR_NAME), "${definition.audioFileName}.aac")
+        return target.exists() && target.length() > 0L
+    }
+
     /**
      * Play [definition] at [PLAY_VOLUME] (0.8). Fetches from CDN +
      * caches to disk on first hit; replays from cache thereafter.
      * No-op when `soundsEnabled` is false.
      */
     open fun play(definition: WhisperDefinition) {
-        if (!soundsPreferences.soundsEnabled.value) return
+        if (!soundsEnabled()) return
         playJob?.cancel()
         playJob = scope.launch {
             playMutex.withLock {
@@ -106,8 +164,47 @@ open class WhisperPlayer @Inject constructor(
                 startMediaPlayer(file, PLAY_VOLUME) { player ->
                     playPlayer = player
                 }
+                // A cut or stop that landed while `prepare()` blocked found no
+                // player to stop; it must still win over this start.
+                if (!currentCoroutineContext().isActive) stopPlay()
             }
         }
+    }
+
+    /**
+     * Downloads [definition] if it isn't cached, then calls [onLanded] from
+     * a background thread, where a queue decides whether it plays now. A
+     * newer fetch replaces one still downloading, as a newer [play] does;
+     * [cut] leaves it downloading, and only [stop] drops it. No-op when
+     * `soundsEnabled` is false.
+     */
+    open fun fetch(definition: WhisperDefinition, onLanded: (WhisperDefinition) -> Unit) {
+        if (!soundsEnabled()) return
+        fetchJob?.cancel()
+        fetchJob = scope.launch {
+            ensureCached(definition.audioFileName) ?: return@launch
+            onLanded(definition)
+        }
+    }
+
+    /**
+     * The main channel's half of iOS `interruptForVoiceGuide()` and
+     * `interruptForWayVoice()` (`AudioPriorityQueue.swift:66-84@7c200bf`):
+     * the audible whisper, or one about to start, is gone, never re-parked;
+     * a [fetch] still downloading is left to land.
+     */
+    open fun cut() {
+        playJob?.cancel()
+        stopPlay()
+    }
+
+    /**
+     * The walk is over: the whisper sounding, one about to, and one still
+     * downloading. The preview channel is not the walk's, and plays on.
+     */
+    open fun stopPlaying() {
+        fetchJob?.cancel()
+        cut()
     }
 
     /**
@@ -116,7 +213,7 @@ open class WhisperPlayer @Inject constructor(
      * — only one preview active at a time.
      */
     open fun preview(definition: WhisperDefinition) {
-        if (!soundsPreferences.soundsEnabled.value) return
+        if (!soundsEnabled()) return
         previewJob?.cancel()
         previewJob = scope.launch {
             previewMutex.withLock {
@@ -137,6 +234,7 @@ open class WhisperPlayer @Inject constructor(
      * [WalkViewModel.stopWhisperPreview].
      */
     open fun stop() {
+        fetchJob?.cancel()
         playJob?.cancel()
         previewJob?.cancel()
         stopPlay()
@@ -162,6 +260,7 @@ open class WhisperPlayer @Inject constructor(
                 runCatching { it.release() }
             }
             playPlayer = null
+            refreshAnyChannelPlaying()
             if (wasPlaying) releaseFocusHolder()
         }
     }
@@ -175,6 +274,7 @@ open class WhisperPlayer @Inject constructor(
             }
             previewPlayer = null
             _isPlaying.value = false
+            refreshAnyChannelPlaying()
             if (wasPlaying) releaseFocusHolder()
         }
     }
@@ -295,6 +395,7 @@ open class WhisperPlayer @Inject constructor(
                 if (mp === playPlayer) {
                     playPlayer = null
                 }
+                refreshAnyChannelPlaying()
                 releaseFocusHolder()
             }
             setOnErrorListener { mp, what, extra ->
@@ -305,6 +406,7 @@ open class WhisperPlayer @Inject constructor(
                     _isPlaying.value = false
                 }
                 if (mp === playPlayer) playPlayer = null
+                refreshAnyChannelPlaying()
                 releaseFocusHolder()
                 true
             }
@@ -317,6 +419,7 @@ open class WhisperPlayer @Inject constructor(
             focusAcquired = true
             player.start()
             bindPlayer(player)
+            refreshAnyChannelPlaying()
         } catch (e: Exception) {
             Log.w(TAG, "MediaPlayer start failed: ${e.message}")
             runCatching { player.release() }

@@ -14,22 +14,30 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import org.walktalkmeditate.pilgrim.core.threads.ThreadsPreferencesRepository
+import org.walktalkmeditate.pilgrim.core.threads.TranscriptContextStore
 import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
+import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.dao.ActivityIntervalDao
 import org.walktalkmeditate.pilgrim.data.dao.RouteDataSampleDao
 import org.walktalkmeditate.pilgrim.data.dao.VoiceRecordingDao
 import org.walktalkmeditate.pilgrim.data.dao.WalkEventDao
 import org.walktalkmeditate.pilgrim.data.dao.WalkPhotoDao
 import org.walktalkmeditate.pilgrim.data.dao.WaypointDao
+import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.WalkPhoto
 import org.walktalkmeditate.pilgrim.data.pilgrim.ArchivedWalkRegistry
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimArchivedWalk
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimManifest
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimSchema
 import org.walktalkmeditate.pilgrim.data.pilgrim.PilgrimWalk
+import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsCaching
+import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsMath
 import org.walktalkmeditate.pilgrim.di.PilgrimJson
+import org.walktalkmeditate.pilgrim.walk.honor.HonorFinalizeOutcome
 
 /**
  * Read a `.pilgrim` archive from a content URI and restore its
@@ -54,6 +62,10 @@ class PilgrimPackageImporter @Inject constructor(
     @PilgrimJson private val json: Json,
     @ApplicationContext private val context: Context,
     private val archivedRegistry: ArchivedWalkRegistry,
+    private val transcriptContextStore: TranscriptContextStore,
+    private val threadsPreferences: ThreadsPreferencesRepository,
+    private val walkMetricsCache: WalkMetricsCaching,
+    private val walkRepository: WalkRepository,
 ) {
 
     /**
@@ -93,6 +105,7 @@ class PilgrimPackageImporter @Inject constructor(
      */
     suspend fun import(uri: Uri): ImportSummary = withContext(Dispatchers.IO) {
         val tempDir = File(context.cacheDir, "pilgrim-import-${UUID.randomUUID()}").apply { mkdirs() }
+        val changed = ChangedWalks()
         try {
             unzipTo(uri, tempDir)
             val manifest = readManifest(tempDir)
@@ -102,10 +115,24 @@ class PilgrimPackageImporter @Inject constructor(
             val readResult = readWalks(tempDir)
             val archivedEntries = manifest.archived ?: emptyList()
             val isTended = manifest.isTended
-            val insertResult = insertWalks(readResult.walks, overwriteByUuid = isTended)
+            val insertResult = insertWalks(readResult.walks, overwriteByUuid = isTended, changed)
             val archivedCount = if (archivedEntries.isNotEmpty()) {
-                applyArchivedEntries(archivedEntries)
+                applyArchivedEntries(archivedEntries, changed)
             } else 0
+            // Success-gated, in that order (BEH-66): clear tombstones for
+            // every recording uuid this import minted — regardless of
+            // whether ITS OWN walk individually failed to insert (the
+            // over-clear iOS's filterLocallyArchived also produces,
+            // faithfully reproduced here even though Android's importer
+            // has no equivalent pre-filter step) — then bump the import
+            // generation unconditionally, re-arming U6's backfill sweep
+            // for anything imports just added. The success check is on
+            // reaching THIS point (the outer Result), not on every
+            // individual walk having landed.
+            if (insertResult.importedRecordingUuids.isNotEmpty()) {
+                transcriptContextStore.clearTombstones(insertResult.importedRecordingUuids)
+            }
+            threadsPreferences.bumpImportGeneration()
             ImportSummary(
                 added = insertResult.added,
                 replaced = insertResult.replaced,
@@ -121,6 +148,19 @@ class PilgrimPackageImporter @Inject constructor(
             throw PilgrimPackageError.FileSystemError(e)
         } finally {
             runCatching { tempDir.deleteRecursively() }
+            // Also when the import stops halfway: each walk was its own commit.
+            withContext(NonCancellable) { walkRepository.forgetPaintings(changed.starts, changed.photos) }
+        }
+    }
+
+    /** What replaced and archived walks held before, once their change has committed. */
+    private class ChangedWalks {
+        val starts = mutableListOf<Long>()
+        val photos = mutableListOf<String>()
+
+        fun add(walk: Walk, photos: List<WalkPhoto>) {
+            starts += walk.startTimestamp
+            this.photos += photos.map { it.photoUri }
         }
     }
 
@@ -188,7 +228,10 @@ class PilgrimPackageImporter @Inject constructor(
         }
         val files = walksDir.listFiles { _, name -> name.endsWith(".json") }
             ?: return ReadWalksResult(emptyList(), decodeFailures = 0)
-        return decodeWalkFiles(files.toList(), json)
+        // listFiles order is filesystem-dependent (ext4 hash vs APFS
+        // alphabetical) — sort so which of two duplicate-uuid entries
+        // wins doesn't vary by platform.
+        return decodeWalkFiles(files.sortedBy { it.name }, json)
     }
 
     /**
@@ -196,8 +239,23 @@ class PilgrimPackageImporter @Inject constructor(
      * walks that decoded but could not be inserted (a child-entity invariant
      * violation, a degenerate insert id, etc.); surfaced via
      * [ImportSummary.skipped] so they aren't silently dropped.
+     *
+     * [importedRecordingUuids] is every voice-recording uuid this import
+     * MINTED (Android's `.pilgrim` wire format carries no recording
+     * identity of its own — [PilgrimVoiceRecording] has no uuid field —
+     * so, unlike iOS, these are freshly random values [PilgrimPackageConverter]
+     * generated for this import, never a stable cross-device identity).
+     * Captured for every walk that reached conversion, regardless of
+     * whether its own transaction subsequently succeeded — mirroring
+     * iOS's over-clear (BEH-68): the uuid list is fixed before the
+     * insert attempt, not filtered down to what actually landed.
      */
-    private data class InsertResult(val added: Int, val replaced: Int, val failed: Int)
+    private data class InsertResult(
+        val added: Int,
+        val replaced: Int,
+        val failed: Int,
+        val importedRecordingUuids: List<String>,
+    )
 
     /**
      * Each walk is imported in its OWN top-level Room transaction (see the
@@ -208,14 +266,24 @@ class PilgrimPackageImporter @Inject constructor(
      *    inside the same transaction. Counts as `replaced`. iOS parity
      *    v1.6.0 — the web editor already applied modifications to the per-walk
      *    JSON payload, so on import we honor those edits by replacing in place.
-     *  - Otherwise, skip if uuid already in DB (idempotent re-import).
+     *    What only this phone holds is carried over: where each recording's
+     *    audio is, without which the orphan sweep would delete it, and
+     *    the pinned photos when the file was made without any.
+     *  - A walk archived here stays as it is, whatever an older file still has
+     *    of it (iOS `filterLocallyArchived`).
+     *  - Otherwise, skip if uuid already in DB (idempotent re-import). One
+     *    thing is still taken from an iPhone's file: the seal numbers of a
+     *    walk imported before Android kept them.
      *  - Insert walk row (Room returns the autogen id).
-     *  - Bulk-insert child entities with `walkId = newId`.
+     *  - Bulk-insert child entities with `walkId = newId`. A package's
+     *    "meditation" activities arrive as MEDITATION_START/END events
+     *    ([PilgrimPackageConverter.convertToImport]), so a walk's sittings
+     *    commit or roll back with the walk.
      * A walk whose transaction throws is rolled back in full and counted in
      * `failed`; sibling walks already committed are unaffected.
      */
-    private suspend fun insertWalks(walks: List<PilgrimWalk>, overwriteByUuid: Boolean): InsertResult {
-        if (walks.isEmpty()) return InsertResult(0, 0, 0)
+    private suspend fun insertWalks(walks: List<PilgrimWalk>, overwriteByUuid: Boolean, changed: ChangedWalks): InsertResult {
+        if (walks.isEmpty()) return InsertResult(0, 0, 0, emptyList())
 
         val walkDao = database.walkDao()
         val routeDao = database.routeDataSampleDao()
@@ -229,7 +297,9 @@ class PilgrimPackageImporter @Inject constructor(
         // earlier in THIS archive (so a malformed archive listing the same
         // uuid twice is handled once, not double-replaced).
         val existingUuids = walkDao.getAllUuids().toHashSet()
+        val archivedHere = archivedRegistry.current().keys
         val processedInBatch = HashSet<String>()
+        val importedRecordingUuids = mutableListOf<String>()
 
         var added = 0
         var replaced = 0
@@ -243,9 +313,27 @@ class PilgrimPackageImporter @Inject constructor(
             val alreadyPresent = pilgrimWalk.id in existingUuids
             if (alreadyPresent && !overwriteByUuid) {
                 Log.d(TAG, "Skipping duplicate walk uuid=${pilgrimWalk.id}")
+                if (pilgrimWalk.isFromIphone()) {
+                    PilgrimPackageConverter.sealNumbers(pilgrimWalk)?.let {
+                        walkDao.fillSealNumbers(pilgrimWalk.id, it.distance, it.active, it.meditate, it.talk)
+                    }
+                }
+                continue
+            }
+            if (alreadyPresent && pilgrimWalk.id in archivedHere) {
+                Log.d(TAG, "Skipping walk archived here uuid=${pilgrimWalk.id}")
                 continue
             }
             val isReplacement = alreadyPresent && overwriteByUuid
+            val before = if (isReplacement) walkDao.getByUuid(pilgrimWalk.id) else null
+            val photosBefore = before?.let { photoDao.getForWalk(it.id) }.orEmpty()
+            // The delete below cascades the walk's live Honor rows, so a
+            // finished walk's pending Honor step writes its link and marker
+            // first. A step that fails again keeps its session row: the row
+            // moves to the re-inserted walk, for the next launch to retry.
+            val honorStepPending = isReplacement &&
+                walkDao.getByUuid(pilgrimWalk.id)
+                    ?.let { walkRepository.runHonorFinalize(it.id) } == HonorFinalizeOutcome.PENDING
             val didInsert = try {
                 // Each walk is its OWN top-level transaction. Framework SQLite
                 // does NOT turn nested withTransaction blocks into savepoints —
@@ -261,19 +349,42 @@ class PilgrimPackageImporter @Inject constructor(
                 // the partial state (incl. the delete). Hence `check()`, not a
                 // false return, on the degenerate insert.
                 database.withTransaction {
+                    val pendingHonorSession = if (honorStepPending) {
+                        walkDao.getByUuid(pilgrimWalk.id)?.let { database.honorDao().getSession(it.id) }
+                    } else {
+                        null
+                    }
+                    val audioPaths = before?.let { voiceDao.getForWalk(it.id) }.orEmpty()
+                        .associate { it.startTimestamp to it.fileRelativePath }
                     if (isReplacement) {
                         // Editor applied edits to the JSON payload; delete the
                         // stale Room row(s) so child entities cascade away, then
                         // re-insert the edited version (atomic with the delete).
+                        // Not the one walk-delete path on purpose: the walk
+                        // lives on under the same uuid, so its link file, its
+                        // Honor marker, and any staged Way (all keyed by uuid)
+                        // stay; only its live Honor rows cascade with the row,
+                        // and a pending step's session row comes back below.
                         walkDao.deleteByUuids(listOf(pilgrimWalk.id))
                     }
                     val pending = PilgrimPackageConverter.convertToImport(pilgrimWalk)
+                    // Captured BEFORE the insert attempt below — a local
+                    // var mutation survives even if the transaction throws
+                    // afterward and rolls back (DB rollback undoes writes,
+                    // not JVM-local state), matching iOS's over-clear: the
+                    // uuid list is fixed at conversion time, not filtered
+                    // down to what actually landed.
+                    importedRecordingUuids += pending.voiceRecordings.map { it.uuid }
                     val newWalkId = walkDao.insert(pending.walk)
                     check(newWalkId > 0) {
                         "walkDao.insert returned $newWalkId for uuid=${pilgrimWalk.id}"
                     }
                     insertChildEntities(
-                        pending = pending,
+                        pending = pending.copy(
+                            voiceRecordings = pending.voiceRecordings.map {
+                                it.copy(fileRelativePath = audioPaths[it.startTimestamp].orEmpty())
+                            },
+                        ),
                         newWalkId = newWalkId,
                         routeDao = routeDao,
                         waypointDao = waypointDao,
@@ -282,6 +393,10 @@ class PilgrimPackageImporter @Inject constructor(
                         voiceDao = voiceDao,
                         photoDao = photoDao,
                     )
+                    if (pilgrimWalk.photos == null && photosBefore.isNotEmpty()) {
+                        photoDao.insertAll(photosBefore.map { it.copy(id = 0, walkId = newWalkId) })
+                    }
+                    pendingHonorSession?.let { database.honorDao().insertSession(it.copy(walkId = newWalkId)) }
                     true
                 }
             } catch (e: CancellationException) {
@@ -291,12 +406,13 @@ class PilgrimPackageImporter @Inject constructor(
                 false
             }
             if (didInsert) {
+                before?.let { changed.add(it, photosBefore) }
                 if (isReplacement) replaced += 1 else added += 1
             } else {
                 failed += 1
             }
         }
-        return InsertResult(added, replaced, failed)
+        return InsertResult(added, replaced, failed, importedRecordingUuids)
     }
 
     /**
@@ -304,8 +420,23 @@ class PilgrimPackageImporter @Inject constructor(
      * For each archived entry:
      *  - If a Walk row with this UUID exists, strip its heavy children
      *    (route, photos, recordings, waypoints, events, activity
-     *    intervals) and keep the surface stats. The strip happens
-     *    inside the transaction so partial failure rolls back cleanly.
+     *    intervals) and its live Honor rows through
+     *    [WalkRepository.stripArchivedWalk], keeping the surface stats,
+     *    the link file, and the Honor marker. The strip happens inside
+     *    the transaction so partial failure rolls back cleanly; the
+     *    walk's staged Way, a file, goes only after it commits. A walk
+     *    whose Honor step is still pending keeps both its live rows and
+     *    its staging, for the next launch's retry.
+     *  - The cached `distance_meters` / `meditation_seconds` are the only
+     *    stats a stripped walk keeps. A finished walk with either still
+     *    NULL (a legacy row the backfill hasn't reached, or one
+     *    `MIGRATION_8_9` re-nulled) has the missing ones cached from its
+     *    children first, by [WalkMetricsCaching.computeAndPersist] inside
+     *    this transaction; otherwise the backfill later recomputes them
+     *    from nothing and caches 0 for good. Closes the NULL-cache half of
+     *    #238.
+     *  - The active and talking time come from those children too, so they
+     *    are kept in [Walk.sealNumbers] before the strip.
      *  - If no matching Walk exists, create a stub Walk row with the
      *    archived surface stats so the user still sees a dot on the
      *    journey (matches iOS — the walk happened, it just lives in
@@ -317,32 +448,47 @@ class PilgrimPackageImporter @Inject constructor(
      * stays DB-only and cheap; OrphanRecordingSweeper handles the
      * filesystem side on next launch.
      */
-    private suspend fun applyArchivedEntries(entries: List<PilgrimArchivedWalk>): Int {
+    private suspend fun applyArchivedEntries(entries: List<PilgrimArchivedWalk>, changed: ChangedWalks): Int {
         if (entries.isEmpty()) return 0
         val toMark = mutableListOf<Pair<String, Double>>()
+        val stagingToDiscard = mutableListOf<String>()
+        val stripped = mutableListOf<Pair<Walk, List<WalkPhoto>>>()
+        // The strip drops the live Honor rows and the staged Way, so a
+        // finished walk's pending Honor step writes its link, promotion,
+        // and marker first. Outside the batch: the step writes files. A
+        // step that fails again keeps both, for the next launch to retry.
+        val honorStepPending = HashSet<String>()
+        for (entry in entries) {
+            val walk = database.walkDao().getByUuid(entry.id) ?: continue
+            if (walkRepository.runHonorFinalize(walk.id) == HonorFinalizeOutcome.PENDING) honorStepPending += walk.uuid
+        }
         database.withTransaction {
             val walkDao = database.walkDao()
-            val routeDao = database.routeDataSampleDao()
-            val waypointDao = database.waypointDao()
-            val eventDao = database.walkEventDao()
-            val activityDao = database.activityIntervalDao()
-            val voiceDao = database.voiceRecordingDao()
-            val photoDao = database.walkPhotoDao()
             for (entry in entries) {
                 val existing = walkDao.getByUuid(entry.id)
                 if (existing != null) {
-                    // Strip heavy children. DAOs each expose a per-walkId
-                    // delete; chain them inside the same transaction so
-                    // partial failures roll back together.
-                    runCatching { routeDao.deleteByWalkId(existing.id) }
-                    runCatching { waypointDao.deleteByWalkId(existing.id) }
-                    runCatching { eventDao.deleteByWalkId(existing.id) }
-                    runCatching { activityDao.deleteByWalkId(existing.id) }
-                    runCatching { voiceDao.deleteByWalkId(existing.id) }
-                    runCatching { photoDao.deleteByWalkId(existing.id) }
+                    // Deliberately outside runCatching: if the stats can't be
+                    // cached, the transaction must roll back before the strip
+                    // destroys the children they come from. The cache's DAO
+                    // calls join this open transaction.
+                    walkMetricsCache.computeAndPersist(existing.id)
+                    keepSealNumbers(existing.uuid)
+                    stripped += existing to database.walkPhotoDao().getForWalk(existing.id)
+                    val stepPending = existing.uuid in honorStepPending
+                    walkRepository.stripArchivedWalk(existing.id, keepLiveHonorRows = stepPending)
+                    if (!stepPending) stagingToDiscard += existing.uuid
+                } else {
+                    val stub = PilgrimPackageConverter.archivedWalk(entry)
+                    walkDao.insert(stub)
+                    // Until it is marked below, a painting may take it for a whole walk.
+                    stripped += stub to emptyList()
                 }
                 toMark += entry.id to entry.archivedAt
             }
+        }
+        stripped.forEach { (walk, photos) -> changed.add(walk, photos) }
+        for (uuid in stagingToDiscard) {
+            walkRepository.discardHonorStaging(uuid)
         }
         // Registry mutations after the transaction commits — a mid-
         // transaction abort must not leak archived flags. Per-UUID
@@ -352,6 +498,25 @@ class PilgrimPackageImporter @Inject constructor(
         }
         return toMark.size
     }
+
+    private suspend fun keepSealNumbers(uuid: String) {
+        val walk = database.walkDao().getByUuid(uuid) ?: return
+        val numbers = WalkMetricsMath.sealNumbers(
+            walk = walk,
+            events = database.walkEventDao().getForWalk(walk.id),
+            distanceMeters = walk.distanceMeters ?: 0.0,
+            talkMillis = database.voiceRecordingDao().getForWalk(walk.id).sumOf { it.durationMillis },
+        )
+        database.walkDao().fillSealNumbers(uuid, numbers.distance, numbers.active, numbers.meditate, numbers.talk)
+    }
+
+    /**
+     * An iPhone writes times as fine as its clock reads them; Android keeps
+     * whole milliseconds. A walk recorded here is thus never taken for an
+     * iPhone's, and its seal stays with its rows.
+     */
+    private fun PilgrimWalk.isFromIphone(): Boolean =
+        listOf(startDate, endDate).any { it.nano % NANOS_PER_MILLI != 0 }
 
     private suspend fun insertChildEntities(
         pending: PendingImport,
@@ -400,6 +565,7 @@ class PilgrimPackageImporter @Inject constructor(
     private companion object {
         const val TAG = "PilgrimPackageImporter"
         const val COPY_BUFFER_BYTES = 8 * 1024
+        const val NANOS_PER_MILLI = 1_000_000
     }
 }
 

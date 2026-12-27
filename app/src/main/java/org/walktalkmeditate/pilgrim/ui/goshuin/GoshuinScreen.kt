@@ -2,6 +2,7 @@
 package org.walktalkmeditate.pilgrim.ui.goshuin
 
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -15,13 +16,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -38,12 +43,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,6 +64,7 @@ import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.ui.design.seals.SealColorPalette
 import org.walktalkmeditate.pilgrim.ui.design.seals.SealRenderer
 import org.walktalkmeditate.pilgrim.ui.design.seals.SealSpec
+import org.walktalkmeditate.pilgrim.ui.emaki.EmakiScroll
 import org.walktalkmeditate.pilgrim.ui.etegami.share.EtegamiShareIntentFactory
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
@@ -66,11 +74,13 @@ import org.walktalkmeditate.pilgrim.ui.walk.WalkFormat
 import org.walktalkmeditate.pilgrim.ui.walk.summary.SealShareBitmapWriter
 
 private val CELL_SEAL_SIZE = 140.dp
-private val CELL_FRAME_SIZE = 148.dp
-private val CELL_HALO_SIZE = 156.dp
+private val CELL_DISC_SIZE = 144.dp
+private val CELL_HALO_SIZE = 148.dp
 private val CELL_HALO_STROKE = 2.dp
 private const val CELL_HALO_ALPHA = 0.5f
-private const val SEAL_FRAME_ALPHA = 0.04f
+private const val SEAL_DISC_ALPHA = 0.04f
+private const val ARCHIVED_SEAL_ALPHA = 0.45f
+private const val ARCHIVED_CAPTION_ALPHA = 0.7f
 private const val PLACEHOLDER_UUID = "goshuin-empty-placeholder"
 private const val PLACEHOLDER_ALPHA = 0.10f
 
@@ -115,6 +125,7 @@ fun GoshuinScreen(
         isSharing = isSharing,
         onBack = onBack,
         onSealTap = onSealTap,
+        emaki = { EmakiScroll(onOpenWalk = onSealTap, modifier = Modifier.padding(bottom = PilgrimSpacing.normal)) },
         // iOS `renderShareImage()`: render filtered seals → temp file →
         // share sheet. Android: 1080×1920 bitmap → FileProvider cache
         // → ACTION_SEND chooser. Mirrors WalkSummaryScreen's proven
@@ -123,7 +134,7 @@ fun GoshuinScreen(
             if (!isSharing && selected.isNotEmpty()) {
                 isSharing = true
                 val total = (uiState as? GoshuinUiState.Loaded)
-                    ?.totalIncludingArchived ?: selected.size
+                    ?.totalCount ?: selected.size
                 scope.launch {
                     try {
                         val bmp = withContext(Dispatchers.Default) {
@@ -165,6 +176,7 @@ internal fun GoshuinScreenContent(
     isImperial: Boolean = false,
     isSharing: Boolean = false,
     onShareGoshuin: (List<GoshuinSeal>) -> Unit = {},
+    emaki: @Composable () -> Unit = {},
 ) {
     val totalCount = (uiState as? GoshuinUiState.Loaded)?.totalCount ?: 0
     val patinaAlpha = patinaAlphaFor(totalCount)
@@ -172,6 +184,8 @@ internal fun GoshuinScreenContent(
     // iOS `@State activeFilter: WalkFavicon?` — null = "All".
     // rememberSaveable so a rotation mid-browse keeps the filter.
     var activeFilter by rememberSaveable { mutableStateOf<WalkFavicon?>(null) }
+
+    var page by rememberSaveable { mutableStateOf(GoshuinPage.SEALS) }
 
     Box(
         modifier = Modifier
@@ -187,8 +201,12 @@ internal fun GoshuinScreenContent(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            GoshuinHeader(onBack = onBack)
+            GoshuinHeader(page = page, onPage = { page = it }, onBack = onBack)
             Spacer(Modifier.height(PilgrimSpacing.normal))
+            if (page == GoshuinPage.EMAKI) {
+                emaki()
+                return@Column
+            }
 
             when (uiState) {
                 is GoshuinUiState.Loading -> GoshuinLoading()
@@ -198,7 +216,7 @@ internal fun GoshuinScreenContent(
                     // counts (walks · distance · meditation min)
                     // that include archived walks.
                     GoshuinStatsHeader(
-                        totalWalks = uiState.totalIncludingArchived,
+                        totalWalks = uiState.totalCount,
                         totalDistanceMeters = uiState.totalDistanceMeters,
                         totalMeditationSeconds = uiState.totalMeditationSeconds,
                         units = if (isImperial) {
@@ -388,8 +406,14 @@ private fun StatPill(value: String, label: String) {
     }
 }
 
+internal enum class GoshuinPage(@param:StringRes val title: Int) {
+    SEALS(R.string.goshuin_page_seals),
+    EMAKI(R.string.goshuin_page_emaki),
+}
+
+/** The two pages stand in place of the title, as on iOS (`GoshuinView.swift:73-91@6b112a5`). */
 @Composable
-private fun GoshuinHeader(onBack: () -> Unit) {
+private fun GoshuinHeader(page: GoshuinPage, onPage: (GoshuinPage) -> Unit, onBack: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -405,14 +429,20 @@ private fun GoshuinHeader(onBack: () -> Unit) {
                 tint = pilgrimColors.ink,
             )
         }
-        Text(
-            text = stringResource(R.string.goshuin_title),
-            style = pilgrimType.displayMedium,
-            color = pilgrimColors.ink,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(vertical = PilgrimSpacing.small),
-        )
+        Row(Modifier.align(Alignment.Center).selectableGroup()) {
+            GoshuinPage.entries.forEach { each ->
+                Text(
+                    text = stringResource(each.title),
+                    style = pilgrimType.heading,
+                    color = if (page == each) pilgrimColors.ink else pilgrimColors.fog,
+                    modifier = Modifier
+                        .selectable(selected = page == each, role = Role.Tab) { onPage(each) }
+                        .heightIn(min = 48.dp)
+                        .wrapContentHeight()
+                        .padding(horizontal = PilgrimSpacing.small),
+                )
+            }
+        }
     }
 }
 
@@ -513,7 +543,7 @@ private fun GoshuinSealCell(
     seal: GoshuinSeal,
     onClick: () -> Unit,
 ) {
-    val frameColor = pilgrimColors.ink.copy(alpha = SEAL_FRAME_ALPHA)
+    val discColor = pilgrimColors.ink.copy(alpha = SEAL_DISC_ALPHA)
     val haloColor = pilgrimColors.dawn.copy(alpha = CELL_HALO_ALPHA)
 
     // Seal ink from the favicon-family palette + turning override (iOS
@@ -535,6 +565,7 @@ private fun GoshuinSealCell(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
+                enabled = !seal.isArchived,
                 onClick = onClick,
             )
             .padding(vertical = PilgrimSpacing.small),
@@ -545,7 +576,7 @@ private fun GoshuinSealCell(
             contentAlignment = Alignment.Center,
         ) {
             // Stage 4-D milestone halo — outermost ring, only when this
-            // walk hit a milestone. Sits ~4dp outside the inked frame.
+            // walk hit a milestone. It sits just outside the disc.
             if (seal.milestone != null) {
                 Box(
                     modifier = Modifier
@@ -559,32 +590,35 @@ private fun GoshuinSealCell(
                         },
                 )
             }
-            // Thin ink-outline circle behind the seal: the
-            // "stamp-on-paper" frame.
+            // The soft disc of paper the seal is stamped on
+            // (iOS `GoshuinPageView.swift:46-48@6b112a5`).
             Box(
                 modifier = Modifier
-                    .size(CELL_FRAME_SIZE)
-                    .drawBehind {
-                        drawCircle(
-                            color = frameColor,
-                            radius = size.minDimension / 2f,
-                            style = Stroke(width = 1.dp.toPx()),
-                        )
-                    },
+                    .size(CELL_DISC_SIZE)
+                    .drawBehind { drawCircle(color = discColor) },
             )
             SealRenderer(
                 spec = tintedSpec,
-                modifier = Modifier.size(CELL_SEAL_SIZE),
+                modifier = Modifier
+                    .size(CELL_SEAL_SIZE)
+                    .alpha(if (seal.isArchived) ARCHIVED_SEAL_ALPHA else 1f),
             )
         }
         Spacer(Modifier.height(PilgrimSpacing.small))
         Text(
             // Milestone label takes precedence over the date when the
             // walk crossed a threshold — the label IS the recognition.
-            text = seal.milestone?.let(GoshuinMilestones::label)
-                ?: seal.shortDateLabel,
+            text = if (seal.isArchived) {
+                stringResource(R.string.goshuin_archived)
+            } else {
+                seal.milestone?.let(GoshuinMilestones::label) ?: seal.shortDateLabel
+            },
             style = pilgrimType.caption,
-            color = if (seal.milestone != null) pilgrimColors.dawn else pilgrimColors.fog,
+            color = when {
+                seal.isArchived -> pilgrimColors.fog.copy(alpha = ARCHIVED_CAPTION_ALPHA)
+                seal.milestone != null -> pilgrimColors.dawn
+                else -> pilgrimColors.fog
+            },
         )
     }
 }

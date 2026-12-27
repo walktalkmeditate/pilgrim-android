@@ -15,7 +15,22 @@ interface AltitudeSampleDao {
     @Insert
     suspend fun insertAll(samples: List<AltitudeSample>)
 
-    @Query("SELECT * FROM altitude_samples WHERE walk_id = :walkId ORDER BY timestamp ASC")
+    /**
+     * The walk's heights in time order. An imported walk carries them on
+     * its route points alone, so a walk with no rows here reads those
+     * (iOS reads every walk's heights from its route).
+     */
+    @Query(
+        """
+        SELECT id, uuid, walk_id, timestamp, altitude_meters, vertical_accuracy
+        FROM altitude_samples WHERE walk_id = :walkId
+        UNION ALL
+        SELECT id, uuid, walk_id, timestamp, altitude_meters, vertical_accuracy
+        FROM route_data_samples WHERE walk_id = :walkId AND altitude_meters IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM altitude_samples WHERE walk_id = :walkId)
+        ORDER BY timestamp ASC, id ASC
+        """,
+    )
     suspend fun getForWalk(walkId: Long): List<AltitudeSample>
 
     /**

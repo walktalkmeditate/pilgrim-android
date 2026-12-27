@@ -327,6 +327,17 @@ private fun RecordingsList(
     onRequestDeleteAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // U11 gate: retranscribe nulls the transcript before scheduling, so
+    // the StartToEnd swipe is disabled until the whisper model is Ready
+    // (docs/parity/2026-07-26-port-download-ux-u11.md section 5). The
+    // VM's onRetranscribe guard backs this up against stale UI.
+    // Collected ONCE at the list level — one subscription instead of
+    // one per row.
+    val retranscribeEnabled by viewModel.retranscribeEnabled.collectAsStateWithLifecycle()
+    // Post-swipe optimistic feedback set — collected once at the list
+    // level (one subscription instead of one per row), same as the
+    // retranscribe gate above.
+    val manualTranscribingIds by viewModel.manualTranscribing.collectAsStateWithLifecycle()
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
@@ -347,6 +358,8 @@ private fun RecordingsList(
                         indexInSection = index + 1,
                         state = state,
                         viewModel = viewModel,
+                        retranscribeEnabled = retranscribeEnabled,
+                        isManualTranscribing = recording.id in manualTranscribingIds,
                         onRequestDelete = onRequestDelete,
                     )
                 }
@@ -446,9 +459,12 @@ private fun SwipeableRecordingRow(
     indexInSection: Int,
     state: RecordingsListUiState.Loaded,
     viewModel: RecordingsListViewModel,
+    retranscribeEnabled: Boolean,
+    isManualTranscribing: Boolean,
     onRequestDelete: (Long) -> Unit,
 ) {
     val colors = pilgrimColors
+    val fileAvailable = state.fileExistenceById[recording.id] ?: false
     val swipeState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             when (value) {
@@ -470,8 +486,8 @@ private fun SwipeableRecordingRow(
 
     SwipeToDismissBox(
         state = swipeState,
-        enableDismissFromStartToEnd = true,
-        enableDismissFromEndToStart = true,
+        enableDismissFromStartToEnd = retranscribeEnabled && fileAvailable,
+        enableDismissFromEndToStart = fileAvailable,
         backgroundContent = {
             SwipeBackground(swipeState = swipeState.dismissDirection)
         },
@@ -487,12 +503,13 @@ private fun SwipeableRecordingRow(
                 indexInSection = indexInSection,
                 fileSystem = viewModel.recordingFileSystem,
                 waveformCache = viewModel.recordingWaveformCache,
-                fileAvailable = state.fileExistenceById[recording.id] ?: false,
+                fileAvailable = fileAvailable,
                 sizeBytes = state.fileSizeById[recording.id] ?: 0L,
                 isPlayingThisRow = state.playingRecordingId == recording.id,
                 playbackPositionFraction = state.playbackPositionFraction,
                 playbackSpeed = state.playbackSpeed,
                 isEditing = state.editingRecordingId == recording.id,
+                isManualTranscribing = isManualTranscribing,
                 onPlay = viewModel::onPlay,
                 onPause = viewModel::onPause,
                 onSeek = viewModel::onSeek,

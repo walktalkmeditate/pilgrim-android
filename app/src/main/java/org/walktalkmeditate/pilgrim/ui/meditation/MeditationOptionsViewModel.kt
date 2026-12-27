@@ -5,20 +5,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
-import org.walktalkmeditate.pilgrim.audio.soundscape.SoundscapePlayer
 import org.walktalkmeditate.pilgrim.audio.voiceguide.VoiceGuidePlayer
 import org.walktalkmeditate.pilgrim.data.audio.AudioAssetType
 import org.walktalkmeditate.pilgrim.data.audio.AudioManifestService
 import org.walktalkmeditate.pilgrim.data.soundscape.SoundscapeSelectionRepository
-import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesRepository
+import org.walktalkmeditate.pilgrim.data.sounds.SittingMuteRepository
 import org.walktalkmeditate.pilgrim.data.voice.VoicePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.voiceguide.VoiceGuideCatalogRepository
 import org.walktalkmeditate.pilgrim.data.voiceguide.VoiceGuidePackState
@@ -37,8 +34,7 @@ class MeditationOptionsViewModel @Inject constructor(
     voicePreferences: VoicePreferencesRepository,
     soundscapeSelection: SoundscapeSelectionRepository,
     manifestService: AudioManifestService,
-    private val soundsPreferences: SoundsPreferencesRepository,
-    private val soundscapePlayer: SoundscapePlayer,
+    private val sittingMute: SittingMuteRepository,
     voiceGuidePlayer: VoiceGuidePlayer,
 ) : ViewModel() {
 
@@ -69,8 +65,8 @@ class MeditationOptionsViewModel @Inject constructor(
             ?.displayName
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    private val _muted = MutableStateFlow(false)
-    val muted: StateFlow<Boolean> = _muted.asStateFlow()
+    /** The sitting whose soundscape is muted, by when it began, or null. */
+    val mutedSitting: StateFlow<Long?> = sittingMute.mutedSitting
 
     fun setVoiceGuide(packId: String?) {
         viewModelScope.launch {
@@ -82,15 +78,12 @@ class MeditationOptionsViewModel @Inject constructor(
 
     /**
      * iOS parity `MeditationView.swift:295-305 @ db4196e`: tap on the
-     * soundscape text toggles mute. When muted the player drops to
-     * volume 0; unmute restores the user's persisted volume pref.
+     * soundscape text toggles mute, which also pauses and resumes the
+     * sitting's voice guide.
      * No-op when no soundscape is selected (the label opens the
      * picker on tap in that case — wired at the call site).
      */
-    fun toggleSoundscapeMute() {
-        val nowMuted = !_muted.value
-        _muted.value = nowMuted
-        val targetVolume = if (nowMuted) 0f else soundsPreferences.soundscapeVolume.value
-        soundscapePlayer.setVolume(targetVolume)
+    fun toggleSoundscapeMute(sittingStartedAt: Long) {
+        viewModelScope.launch { sittingMute.toggle(sittingStartedAt) }
     }
 }

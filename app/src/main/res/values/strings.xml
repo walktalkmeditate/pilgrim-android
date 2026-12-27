@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Pilgrim</string>
 
     <string name="walk_notification_channel_name">Walk tracking</string>
@@ -19,6 +19,27 @@
     <string name="walk_notification_action_mark_waypoint">Waypoint</string>
     <string name="walk_notification_action_end_meditation">End</string>
     <string name="walk_notification_lock_screen_title">Walk in progress</string>
+    <!-- U10 seek glance line (iOS seekGlanceBar,
+         PilgrimWidgetLiveActivity.swift:196-242@c1745e8). %1$s = the
+         WalkFormat walked distance, %2$s = the glance line ("~400 m
+         ahead" / "seeking complete"). Distance-ladder numerics
+         ("~%d m", "~%.1f km", "2 km +") are code-side Locale.US
+         formats in WalkNotificationFactory, matching WalkFormat's
+         hardcoded-unit precedent. -->
+    <string name="walk_notification_seek_active">Walking — %1$s · %2$s</string>
+    <string name="walk_notification_seek_complete">seeking complete</string>
+    <string name="walk_notification_seek_close">close</string>
+    <string name="walk_notification_seek_direction_ahead">ahead</string>
+    <string name="walk_notification_seek_direction_left">left</string>
+    <string name="walk_notification_seek_direction_right">right</string>
+    <string name="walk_notification_seek_direction_behind">behind</string>
+    <!-- U17 Honor glance line (iOS PilgrimWidgetLiveActivity.swift:190-199@7c200bf),
+         shown in every walk state. %1$s = the WalkFormat walked distance
+         (active only), then the glance line ("~400 m to go" / "off the way"),
+         whose words are code-side literals: iOS never localizes them. -->
+    <string name="walk_notification_honor_active">Walking — %1$s · %2$s</string>
+    <string name="walk_notification_honor_paused">Walk paused · %1$s</string>
+    <string name="walk_notification_honor_meditating">Meditating · %1$s</string>
 
     <!-- iOS Permissions.* (Base.lproj/Localizable.strings) verbatim. -->
     <string name="onboarding_title">Prepare for the journey</string>
@@ -35,6 +56,8 @@
          dated re-justify per U7 triage 2026-05-16). -->
     <string name="permission_notification_title">A quiet notification</string>
     <string name="permission_notification_rationale">Android needs to see an ongoing notification to keep the walk recording reliably when the screen is off. It shows your time and distance.</string>
+
+    <string name="permission_notification_needs_settings">Notifications are blocked. Open settings and allow them for Pilgrim to continue.</string>
 
     <string name="permission_activity_title">To count your steps</string>
     <string name="permission_activity_rationale">Measure steps as you move</string>
@@ -69,7 +92,10 @@
          tap-anywhere-to-dismiss action. -->
     <string name="seal_reveal_cd">Walk seal</string>
     <string name="seal_reveal_dismiss_action">Dismiss</string>
+    <string name="goshuin_page_seals">Seals</string>
+    <string name="goshuin_page_emaki">Emaki</string>
     <string name="goshuin_filter_all">All</string>
+    <string name="goshuin_archived">Archived</string>
     <string name="goshuin_share_action">Share Goshuin</string>
     <string name="goshuin_share_title">My Goshuin</string>
     <string name="goshuin_share_tagline">Every walk is a small pilgrimage.</string>
@@ -212,7 +238,46 @@
 
     <!-- Stage 13-G details -->
     <string name="summary_details_paused">Paused</string>
-    <string name="transcription_pending">Transcribing\u2026</string>
+
+    <!-- U11 pending-transcription substates (parity spec
+         docs/parity/2026-07-26-port-download-ux-u11.md section 3).
+         Copy rule: never promise language auto-detection (U10 L2). -->
+    <string name="transcription_not_transcribed">Not yet transcribed</string>
+    <string name="transcription_action_transcribe">Transcribe</string>
+    <string name="transcription_action_transcribe_cd">Transcribe this recording</string>
+    <string name="transcription_preparing_model">Preparing transcription model\u2026</string>
+    <string name="transcription_in_progress">Transcribing\u2026</string>
+    <string name="transcription_queued">Queued for transcription\u2026</string>
+    <string name="transcription_waiting_model">Waiting to download transcription model</string>
+    <string name="transcription_waiting_model_wifi">Waiting for Wi-Fi to download transcription model</string>
+    <string name="transcription_waiting_model_downloading">Downloading model \u2014 %1$s of %2$s MB</string>
+    <string name="transcription_waiting_model_verifying">Verifying transcription model\u2026</string>
+    <string name="model_state_failed_checksum">Model download failed</string>
+    <string name="model_state_failed_storage">Not enough space for the transcription model</string>
+    <string name="model_state_failed_storage_hint">Not enough space for the transcription model \u2014 free up space to continue</string>
+
+    <!-- U6: auto-transcription battery-skip banner (parity spec
+         docs/parity/2026-08-25-threads-engine-port.md, UI-24). Copy is
+         pinned verbatim against iOS's literal string. -->
+    <string name="transcription_skipped_battery">Auto-transcription skipped \u2014 battery below 20%</string>
+    <string name="model_action_retry">Retry</string>
+
+    <!-- U11 model download sheet + Settings voice row -->
+    <string name="model_sheet_open_cd">Transcription model download details</string>
+    <string name="model_sheet_title">Transcription Model</string>
+    <string name="model_sheet_size">One-time download \u2022 about %1$s MB</string>
+    <string name="model_sheet_status_waiting">Waiting to download</string>
+    <string name="model_sheet_status_downloading">Downloading \u2014 %1$s of %2$s MB</string>
+    <string name="model_sheet_status_verifying">Verifying download\u2026</string>
+    <string name="model_sheet_status_ready">Model ready</string>
+    <string name="model_sheet_wifi_explanation">The download waits for an unmetered Wi-Fi connection. Turn on Use mobile data to download now.</string>
+    <string name="model_sheet_use_cellular">Use mobile data</string>
+    <string name="model_sheet_use_cellular_caption">Allow the download over your mobile connection</string>
+    <string name="model_sheet_data_saver_note">Data Saver is on. Background downloads over mobile data may pause until you open the app.</string>
+    <string name="model_sheet_failed_checksum_body">The downloaded file did not verify. Retry the download.</string>
+    <string name="model_sheet_failed_storage_body">Not enough free space to finish the download. Free up about %1$s MB and retry.</string>
+    <string name="model_action_retry_download">Retry download</string>
+    <string name="settings_model_downloading_percent">Downloading model %1$d%%</string>
     <string name="recording_play">Play</string>
     <string name="recording_pause">Pause</string>
     <!-- TalkBack label for the Canvas waveform scrubber, exposed as an
@@ -293,6 +358,8 @@
     <string name="settings_voice_guide_packs_row">Guide Packs</string>
     <string name="settings_auto_transcribe_label">Auto-transcribe</string>
     <string name="settings_auto_transcribe_description">Convert recordings to text after each walk</string>
+    <string name="settings_threads_label">Thought Threads</string>
+    <string name="settings_threads_description">Weave recurring themes from your recordings into AI prompts. English recordings for now.</string>
     <string name="settings_recordings_row">Recordings</string>
     <string name="settings_recordings_detail_zero">0 recordings • 0.0 MB</string>
     <string name="settings_recordings_detail_one">1 recording • %1$s MB</string>
@@ -331,6 +398,8 @@
 
     <string name="voice_guide_picker_title">Voice guides</string>
     <string name="voice_guide_picker_empty">No voice guides yet. Check your connection — the catalog will load when you\'re online.</string>
+    <string name="voice_guide_volume_title">Guide Volume</string>
+    <string name="voice_guide_duck_title">Soundscape during guide</string>
     <string name="voice_guide_picker_loading">Loading voice guides&#8230;</string>
     <string name="voice_guide_status_downloaded">Downloaded</string>
     <string name="voice_guide_status_downloading">Downloading %1$d of %2$d</string>
@@ -383,6 +452,7 @@
     <string name="share_journey_returns_on">Returns to the trail on %1$s</string>
     <string name="share_journey_returned">This walk has returned to the trail</string>
     <string name="share_journey_shared_for">Shared for %1$s</string>
+    <string name="share_journey_was_shared">This walk was shared</string>
     <string name="share_journey_share_again">Share again</string>
     <string name="share_journey_copy">Copy</string>
     <string name="share_journey_copied">Copied</string>
@@ -422,7 +492,81 @@
     <string name="share_modal_not_found">This walk couldn\'t be loaded.</string>
     <string name="share_modal_chooser_title">Share walk</string>
 
+    <!-- Phase 19 U7: Interactive share section + status card
+         (docs/parity/2026-08-15-walk-share-interactive-port.md §3). -->
+    <string name="share_interactive_section_label">Walk with me</string>
+    <string name="share_interactive_toggle_title">Interactive</string>
+    <string name="share_interactive_toggle_subtitle">Viewers walk your route on a living map — your recordings play where you made them, photos appear where you took them. Recordings and full-size photos upload over your connection.</string>
+    <string name="share_interactive_no_recordings">No recordings on this walk — the page will carry your route, photos, and moments.</string>
+    <string name="share_interactive_voices_warning">Voices will be audible to anyone with the link.</string>
+    <string name="share_interactive_walk_it_there">Anyone with the link can walk it there.</string>
+    <string name="share_interactive_trim_title">Trim start &amp; end</string>
+    <string name="share_interactive_trim_subtitle_can_trim">Keeps the first and last %1$d m off the shared map — including photos and waymarkers there.</string>
+    <string name="share_interactive_trim_subtitle_too_short">This walk is too short to trim.</string>
+    <string name="share_interactive_row_title">Recording %1$d · %2$s · %3$s</string>
+    <string name="share_interactive_kind_voice">voice</string>
+    <string name="share_interactive_kind_ambience">ambience</string>
+    <string name="share_interactive_reason_audio_removed">audio removed</string>
+    <string name="share_interactive_reason_too_large">too large to carry</string>
+    <!-- Android-original: no iOS reference row-state (see RecordingAvailability.Preparing KDoc). -->
+    <string name="share_interactive_row_preparing">Preparing…</string>
+    <string name="share_interactive_totals_empty">no recordings included</string>
+    <plurals name="share_interactive_totals_recordings">
+        <item quantity="one">%1$d recording · %2$s MB · %3$d min</item>
+        <item quantity="other">%1$d recordings · %2$s MB · %3$d min</item>
+    </plurals>
+    <plurals name="share_interactive_totals_photos">
+        <item quantity="one">%1$d hi-res photo</item>
+        <item quantity="other">%1$d hi-res photos</item>
+    </plurals>
+    <string name="share_interactive_include_a11y_label">Include recording %1$d</string>
+    <string name="share_interactive_include_a11y_value_included">included</string>
+    <string name="share_interactive_include_a11y_value_excluded">excluded</string>
+    <string name="share_interactive_include_a11y_hint">Double tap to toggle</string>
+    <string name="share_interactive_kind_a11y_label">Recording %1$d kind, %2$s</string>
+    <string name="share_interactive_kind_a11y_hint">Double tap to switch</string>
+
+    <string name="share_status_preparing_photos">Preparing photos… %1$d/%2$d</string>
+    <string name="share_status_uploading_media">Carrying your walk… %1$d/%2$d</string>
+    <string name="share_status_uploading_media_subtitle">keep Pilgrim open while your walk uploads</string>
+    <plurals name="share_status_partial_failed_count">
+        <item quantity="one">%1$d file didn\'t make it — they\'ll show as unavailable on the page.</item>
+        <item quantity="other">%1$d files didn\'t make it — they\'ll show as unavailable on the page.</item>
+    </plurals>
+    <string name="share_status_repair_unavailable">These files can no longer be carried — the walk\'s recordings have changed.</string>
+    <string name="share_status_retry_button">Carry the missing files</string>
+    <string name="share_status_try_again">Try Again</string>
+    <plurals name="share_status_photos_dropped">
+        <item quantity="one">%1$d of %2$d photo couldn\'t be prepared — it may not be on this device yet.</item>
+        <item quantity="other">%1$d of %2$d photos couldn\'t be prepared — they may not be on this device yet.</item>
+    </plurals>
+    <string name="share_status_share_without_them">Share without them</string>
+    <string name="share_status_dont_share_yet">Don\'t share yet</string>
+    <string name="share_status_view_page_a11y_label">View shared walk page</string>
+    <string name="share_status_view_page_a11y_hint">Opens the scroll of your shared walk</string>
+    <!-- WalkSharingButtons.swift:222@2ee1185 — the summary block's URL row carries its own hint copy, distinct from ShareStatusSection's. -->
+    <string name="share_block_url_a11y_hint">Opens the walk share details to re-view the scroll</string>
+
     <!-- Stage 3.2 (walk-summary bundle): WalkSharingButtons card -->
+    <!-- Emaki: one ink painting per moon (iOS Scenes/Emaki@6b112a5) -->
+    <string name="emaki_title">Emaki</string>
+    <string name="emaki_done">Done</string>
+    <string name="emaki_back">Back</string>
+    <string name="emaki_opening">Unrolling…</string>
+    <string name="emaki_empty">Your first walk begins the painting</string>
+    <string name="emaki_failed">The scroll would not open</string>
+    <string name="emaki_invitation">Your older moons are painted too. Scroll back</string>
+    <string name="emaki_card_wet">The ink is still wet</string>
+    <string name="emaki_card_today">Today’s walk is in it now</string>
+    <string name="emaki_card_part">This walk’s part of the moon</string>
+    <string name="emaki_card_label">This moon’s painting</string>
+    <string name="emaki_card_open">Open the scroll</string>
+    <string name="emaki_released_walk">A walk you released</string>
+    <string name="emaki_released_entry">%1$s, released</string>
+    <string name="emaki_open_walk">Open this walk</string>
+    <string name="emaki_walks">Walks</string>
+    <string name="emaki_share">Share</string>
+    <string name="emaki_share_failed">The painting could not be shared</string>
     <string name="share_button_goshuin">Goshuin</string>
     <string name="share_button_goshuin_subtitle">Share as image</string>
     <string name="share_button_etegami">Etegami</string>
@@ -467,13 +611,21 @@
     <string name="path_mode_together">TOGETHER</string>
     <string name="path_mode_seek">SEEK</string>
     <string name="path_mode_wander_subtitle">walk · talk · meditate</string>
-    <string name="path_mode_together_subtitle">walk with others nearby</string>
     <string name="path_mode_seek_subtitle">follow the unknown</string>
     <string name="path_mode_unavailable_subtitle">coming soon</string>
     <string name="path_button_wander">Wander</string>
     <string name="path_button_together">Walk Together</string>
     <string name="path_button_seek">Seek</string>
     <string name="path_start_a11y">Begin your journey</string>
+    <!-- Phase 21 U21: the Honor slot with the release flag on (iOS WalkMode.swift:3-31,
+         WalkStartView.swift:315-351@7c200bf). TalkBack reads each mode by its lowercase
+         raw value, as VoiceOver does; iOS ships these English-only. -->
+    <string name="path_mode_honor">HONOR</string>
+    <string name="path_mode_honor_subtitle">walk in their steps</string>
+    <string name="path_button_honor">Honor</string>
+    <string name="path_mode_wander_a11y">wander</string>
+    <string name="path_mode_honor_a11y">honor</string>
+    <string name="path_mode_seek_a11y">seek</string>
 
     <!-- TRANSLATORS: Stage 9.5-A quote corpora for the Path tab.
          Pilgrim's voice is contemplative, slow, and aphoristic — like
@@ -495,6 +647,12 @@
         <item>We walk together,\nthough our paths differ</item>
         <item>In good company,\nthe road seems shorter</item>
         <item>Side by side,\nstep by step</item>
+    </string-array>
+    <!-- iOS Honor.Quote.1-3 (Localizable.strings:164-167@7c200bf). -->
+    <string-array name="path_quotes_honor">
+        <item>Where they walked,\nyou walk</item>
+        <item>Two traveling together</item>
+        <item>Their steps\nare still warm</item>
     </string-array>
     <string-array name="path_quotes_seek">
         <item>What you seek\nis seeking you</item>
@@ -525,6 +683,7 @@
     <string name="walk_options_intention_placeholder">What purpose guides this walk?</string>
     <string name="walk_options_intention_save">Set</string>
     <string name="walk_options_intention_cancel">Cancel</string>
+    <string name="walk_options_intention_recurring">Recurring</string>
     <string name="walk_options_intention_suggested">Suggested</string>
     <string name="walk_options_intention_recent">Recent</string>
     <string name="walk_options_intention_voice">Voice</string>
@@ -571,7 +730,7 @@
     <string name="whisper_category_stillness">Stillness</string>
     <string name="whisper_category_play">Play</string>
     <string name="whisper_expiry_one_day">1 day</string>
-    <string name="whisper_expiry_seven_days">7 days</string>
+    <string name="whisper_expiry_seven_days">1 week</string>
     <string name="whisper_expiry_one_month">1 month</string>
 
     <!-- StonePlacementSheet -->
@@ -600,6 +759,20 @@
     <string name="stone_sheet_existing_title">Add your stone to this cairn</string>
     <string name="stone_sheet_existing_count">%1$d stones</string>
     <string name="stone_sheet_existing_count_one">1 stone</string>
+
+    <!-- iOS parity StonePlacementSheet.swift + CairnDetailView.swift@9a418e4 —
+         glyph accessibility labels. %1$s is a cairn_tier_article_* string. -->
+    <string name="stone_sheet_becomes_a11y">Becomes %1$s cairn</string>
+    <string name="stone_sheet_begins_a11y">Begins a faint cairn</string>
+    <string name="cairn_detail_hero_a11y">%1$s cairn</string>
+    <!-- iOS CairnTier.displayNameWithArticle — "an eternal", never "a eternal". -->
+    <string name="cairn_tier_article_faint">a faint</string>
+    <string name="cairn_tier_article_small">a small</string>
+    <string name="cairn_tier_article_medium">a medium</string>
+    <string name="cairn_tier_article_large">a large</string>
+    <string name="cairn_tier_article_great">a great</string>
+    <string name="cairn_tier_article_sacred">a sacred</string>
+    <string name="cairn_tier_article_eternal">an eternal</string>
 
     <!-- iOS parity CairnDetailView.swift@db4196e — read-only modal -->
     <plurals name="cairn_detail_stones_plural">
@@ -698,6 +871,43 @@
     <string name="walk_greeting_weather_fog">Walking into the mist</string>
     <string name="walk_greeting_weather_wind">The wind at your back</string>
     <string name="walk_greeting_weather_haze">A hazy veil over the world</string>
+
+    <!-- iOS parity SeekGatewayView.swift:145-160@c1745e8 SeekVoice — seek
+         weather greetings; replace the wander greeting on seek walks (U8). -->
+    <string name="seek_greeting_weather_clear">A clear day for seeking</string>
+    <string name="seek_greeting_weather_partly_cloudy">Seeking under shifting skies</string>
+    <string name="seek_greeting_weather_overcast">Soft light on the search</string>
+    <string name="seek_greeting_weather_light_rain">The rain joins your seeking</string>
+    <string name="seek_greeting_weather_heavy_rain">The sky seeks with you</string>
+    <string name="seek_greeting_weather_thunderstorm">Thunder over the unknown</string>
+    <string name="seek_greeting_weather_snow">Snow over the hidden way</string>
+    <string name="seek_greeting_weather_fog">Fog seeking fog</string>
+    <string name="seek_greeting_weather_wind">The wind knows the way</string>
+    <string name="seek_greeting_weather_haze">The unknown behind its veil</string>
+
+    <!-- iOS parity SeekGatewayView.swift:115-141@c1745e8 SeekSky — celestial
+         gateway lines (turning tints + full moon), line break verbatim. -->
+    <string name="seek_tint_line_spring_equinox">The year leans toward light.\nSeek with it.</string>
+    <string name="seek_tint_line_summer_solstice">The sun stands still.\nYou don\'t have to.</string>
+    <string name="seek_tint_line_autumn_equinox">The year leans toward dusk.\nSeek while it turns.</string>
+    <string name="seek_tint_line_winter_solstice">The longest night\nhas the most to hide.</string>
+    <string name="seek_tint_line_full_moon">Tonight the moon\nseeks with you.</string>
+
+    <!-- Seek setup ritual (U8) — iOS parity SeekDurationView.swift +
+         SeekSetupFlowModifier.swift + Localizable.strings seek.* @c1745e8. -->
+    <string name="seek_duration_title">How long do you have?</string>
+    <string name="seek_duration_30min">30 minutes</string>
+    <string name="seek_duration_1hour">1 hour</string>
+    <string name="seek_duration_2hours">2 hours</string>
+    <string name="seek_duration_3hours">3 hours</string>
+    <string name="seek_safety_caption">Never trespass, and let your own judgment walk above the pulse. Any clearing may be released — seek anew.</string>
+    <string name="seek_begin">Begin</string>
+    <string name="seek_setup_cancel">Cancel</string>
+    <string name="seek_accuracy_declined_title">Precise Location Needed</string>
+    <string name="seek_accuracy_declined_body">Seeking needs your precise location to sense the clearings. Wander is always open.</string>
+    <string name="seek_gps_timeout_title">Still Reaching for the Sky</string>
+    <string name="seek_gps_timeout_body">The sky hasn\'t answered yet. Try again under more open sky — Wander is always open.</string>
+    <string name="seek_alert_ok">OK</string>
 
     <!-- iOS parity ActiveWalkView.swift:735-748@db4196e celestial greetings. -->
     <string name="walk_greeting_celestial_sun_enters">"The Sun enters %1$s today — %2$s"</string>
@@ -962,6 +1172,8 @@
     <string name="journal_expand_pill_talk">talk</string>
     <string name="journal_expand_pill_meditate">meditate</string>
     <string name="journal_expand_view_details">View details</string>
+    <string name="journal_expand_released">Released</string>
+    <string name="journal_expand_released_detail">Released — full record removed</string>
     <string name="journal_expand_dismiss_a11y">Close walk details</string>
 
     <!-- About → Data Sources (iOS v1.6.0 parity AboutView.swift Data Sources section).
@@ -970,6 +1182,13 @@
     <string name="about_data_sources_header">DATA SOURCES</string>
     <string name="about_data_sources_body">Weather conditions and temperature recorded with each walk are fetched at the start of the walk from Open-Meteo, a free open-data weather service.</string>
     <string name="about_data_sources_weather_link">Open-Meteo — Attribution &amp; terms</string>
+    <string name="about_data_sources_maps_body">The maps you walk on are drawn by Mapbox from OpenStreetMap, whose roads and paths are surveyed and kept current by people who walk them.</string>
+    <string name="about_data_sources_mapbox_link" translatable="false">© Mapbox</string>
+    <!-- OSM's terms ask for this credit word for word; the copyright is the contributors'. -->
+    <string name="about_data_sources_osm_link" translatable="false">© OpenStreetMap contributors</string>
+    <string name="about_data_sources_routes_body">The pilgrimage routes named alongside the collective\'s distance — their lengths, their seasons, and how many people walk them each year — come from the open-pilgrimages dataset, shared under the Open Database License.</string>
+    <string name="about_data_sources_routes_link">Pilgrimage routes — open-pilgrimages</string>
+    <string name="about_data_sources_odbl_link">Open Database License (ODbL 1.0)</string>
 
     <!-- Welcome screen (iOS v1.6.0 parity Setup/Welcome/WelcomeView.swift) -->
     <string name="welcome_begin_button">Begin</string>
@@ -990,4 +1209,388 @@
         <item>@string/welcome_quote_5</item>
         <item>@string/welcome_quote_6</item>
     </string-array>
+
+    <!-- Seek persistence vocabulary (iOS parity SeekPersistence.swift@c1745e8).
+         Arrival labels are resolved at write time and persisted into the
+         waypoint row, like iOS's NSLocalizedString defaults. The event-name
+         strings iOS keeps behind EventType.description were dropped here —
+         no live surface renders them on either platform at c1745e8 (U9 port
+         spec B12). -->
+    <string name="seek_arrival_label_first">First clearing</string>
+    <string name="seek_arrival_label_second">Second clearing</string>
+    <string name="seek_arrival_label_third">Third clearing</string>
+    <string name="seek_arrival_label_nth">Clearing %1$d</string>
+
+    <!-- Honor persistence vocabulary (iOS parity HonorPersistence.swift:26-45@7c200bf).
+         iOS ships only the English value: its keys are not in Localizable.strings.
+         The label is resolved at arrival and persisted into the waypoint row, as
+         Seek's are. The event names ("Honor", "Way walked") are dropped for the
+         same reason Seek's were: no surface renders EventType.description. -->
+    <string name="honor_arrival_label">Walked their way: %1$s</string>
+    <string name="honor_arrival_label_own">Walked this way again: %1$s</string>
+    <string name="honor_arrival_label_stage">Walked the stage: %1$s</string>
+
+    <!-- Seek section of the in-walk options sheet (iOS parity
+         WalkOptionsSheet.swift:107-137 + LS.swift:141-183@c1745e8, commit
+         85373c1). "Sonar"/"Sonar Volume"/"Seek" are shared with the U13
+         Sound Settings mirror. -->
+    <string name="seek_section_title">Seek</string>
+    <string name="seek_sonar_title">Sonar</string>
+    <string name="seek_sonar_volume_title">Sonar Volume</string>
+    <string name="seek_sonar_settings_caption">A quiet ping that guides seek walks, tightening as a clearing nears.</string>
+    <string name="seek_anew_title">Seek Anew</string>
+    <string name="seek_anew_complete_subtitle">The seeking is complete</string>
+
+    <!-- Seek summary section (U11 — iOS parity SeekSummarySection.swift +
+         LS.swift:182-294@c1745e8). The unknowns-found note counts only
+         reached clearings — never totals, never "X of Y" (R19). The seeded
+         lines are the seed's provenance keepsake; %1$s is the time recording
+         began. Sign fragments join with " · " in photos-voices-marks order,
+         singular forms use the indefinite article ("a photo", not "1 photo"). -->
+    <string name="seek_summary_header">The Seeking</string>
+    <string name="seek_summary_found_one">One unknown found</string>
+    <string name="seek_summary_found_two">Two unknowns found</string>
+    <string name="seek_summary_found_three">Three unknowns found</string>
+    <string name="seek_summary_found_many">%1$d unknowns found</string>
+    <string name="seek_summary_found_under_golden">Found in the golden hour</string>
+    <string name="seek_summary_found_under_midday">Found in broad daylight</string>
+    <string name="seek_summary_found_under_night">Found under the night sky</string>
+    <string name="seek_summary_seeded">The way was shaped by your intention and the moment you set out — %1$s.</string>
+    <string name="seek_summary_seeded_quiet">The way was shaped by the moment you set out — %1$s.</string>
+    <string name="seek_summary_along_the_way">Along the way</string>
+    <string name="seek_summary_sign_photo_one">a photo</string>
+    <string name="seek_summary_sign_photo_many">%1$d photos</string>
+    <string name="seek_summary_sign_voice_one">a voice note</string>
+    <string name="seek_summary_sign_voice_many">%1$d voice notes</string>
+    <string name="seek_summary_sign_mark_one">a mark</string>
+    <string name="seek_summary_sign_mark_many">%1$d marks</string>
+
+    <!-- Phase 21 U21: the doors into Honor and the overview (parity spec F,
+         docs/parity/2026-09-29-honor-own-walk-port.md). iOS ships every one of these
+         as an English Swift literal with no Localizable.strings entry. The two Begin
+         refusals are Android's own copy (owner decision 5, 2026-09-30). -->
+    <string name="honor_close">Close</string>
+    <string name="honor_ok">OK</string>
+    <string name="honor_ways_title">Choose a way</string>
+    <string name="honor_ways_shared_header">Shared with you</string>
+    <string name="honor_ways_shared_empty">no ways yet. Accept a shared walk, or walk one of yours again.</string>
+    <string name="honor_ways_own_header">Your own walks</string>
+    <string name="honor_ways_own_row">Walk one of yours again</string>
+    <string name="honor_picker_title">Walk again</string>
+    <string name="honor_picker_empty">walk somewhere first. Any walk with a route can be walked again.</string>
+    <string name="honor_cant_walk_title">Can\'t walk this one again</string>
+    <string name="honor_picker_unwalkable_body">This walk doesn\'t have enough of a route to follow. Try another.</string>
+    <string name="honor_start_refused_prepare">Pilgrim couldn\'t get this walk ready to follow. Try again.</string>
+    <string name="honor_start_refused_gone">This walk isn\'t here to follow anymore. Try another.</string>
+    <string name="honor_walk_this_again">Walk this again</string>
+    <string name="honor_overview_quiet_way">a quiet way</string>
+    <!-- iOS picks the word by `count == 1`, whatever the phone's plural rules. -->
+    <string name="honor_overview_voice_one">%1$s voice</string>
+    <string name="honor_overview_voices" tools:ignore="PluralsCandidate">%1$s voices</string>
+    <string name="honor_overview_photo_one">%1$s photo</string>
+    <string name="honor_overview_photos" tools:ignore="PluralsCandidate">%1$s photos</string>
+    <!-- The temperature arrives formatted in the walker's unit: "9°C", "48°F". -->
+    <string name="honor_overview_weather">they walked this in %1$s.</string>
+    <string name="honor_overview_weather_temperature">they walked this in %1$s at %2$s.</string>
+    <string name="honor_overview_weather_today">they walked this in %1$s. Today is %2$s.</string>
+    <string name="honor_overview_weather_temperature_today">they walked this in %1$s at %2$s. Today is %3$s.</string>
+    <string name="honor_overview_on_the_way">you\'re on the way</string>
+    <string name="honor_overview_from_start">%1$s from the start</string>
+    <string name="honor_overview_voices_toggle">walk with their voice</string>
+    <string name="honor_overview_begin">Begin</string>
+    <string name="honor_overview_begin_a11y">Begin honoring this way</string>
+
+    <!-- Phase 21 U28: shared walks in (shared-walk spec S1 §6.1, S2 §8, S4 §6–§7).
+         iOS ships every one as an English Swift literal with no Localizable.strings
+         entry. The import lines are HonorImportCopy's, verbatim: the single-character
+         ellipsis, the middle dot, the one capital, and the one full stop. -->
+    <string name="honor_import_fetching">reaching for the walk…</string>
+    <string name="honor_import_gathering">gathering their voices · %1$s%%</string>
+    <string name="honor_import_media_missing">some voices didn\'t arrive</string>
+    <string name="honor_import_not_found">couldn\'t find that walk. Check the link, or it may have returned to the trail.</string>
+    <string name="honor_import_returned_to_trail">This walk has returned to the trail</string>
+    <string name="honor_import_unavailable">couldn\'t reach the walk</string>
+    <string name="honor_import_disk_full">not enough space on this phone to save these voices</string>
+    <!-- Phase 21 U27: a link refused during a walk (shared-walk spec S2 §6.1),
+         lowercase with no full stop, an English Swift literal on iOS. -->
+    <string name="honor_link_finish_walk_first">finish this walk first</string>
+    <!-- Phase 22 U4: stage links (stage-links spec, Copy). English Swift literals on iOS
+         (`MainCoordinatorView.swift:231,299,327@3b78728`): lowercase, the single-character
+         ellipsis, the ASCII apostrophe, no full stop. -->
+    <string name="honor_link_needs_newer_pilgrim">this link needs a newer Pilgrim</string>
+    <string name="honor_link_reaching_for_route">reaching for the route…</string>
+    <string name="honor_link_route_not_in_pilgrim">this route isn\'t in Pilgrim yet</string>
+    <string name="honor_ways_voices_returned">voices returned to the trail</string>
+    <string name="honor_ways_paste_header">From a shared walk</string>
+    <string name="honor_ways_paste_placeholder">paste a walk link</string>
+    <string name="honor_ways_paste_open">Open</string>
+    <string name="honor_ways_paste_footer">A walk someone shared with you, from walk.pilgrimapp.org.</string>
+    <!-- Phase 21 U28: the overview's missing-voices choice (shared-walk spec S4 §8.3). -->
+    <string name="honor_overview_try_again">try again</string>
+    <string name="honor_overview_walk_without">walk without the missing voices</string>
+    <!-- Phase 21 U28: Settings → Ways and its Data card row (shared-walk spec S4 §2–§5).
+         English Swift literals on iOS, the count's word picked by `count == 1`.
+         Megabytes are decimal with one decimal under Locale.US; dates are medium
+         style in the phone's zone. -->
+    <string name="settings_data_ways">Ways</string>
+    <string name="settings_ways_count_one">%1$s way</string>
+    <string name="settings_ways_count" tools:ignore="PluralsCandidate">%1$s ways</string>
+    <string name="settings_ways_megabytes">%1$s MB</string>
+    <string name="settings_ways_detail">%1$s · %2$s</string>
+    <string name="settings_ways_title">Ways</string>
+    <string name="settings_ways_empty">no ways yet</string>
+    <string name="settings_ways_delete">Delete</string>
+    <string name="settings_ways_delete_all">Delete all Ways</string>
+    <string name="settings_ways_delete_all_title">Delete all Ways?</string>
+    <string name="settings_ways_delete_all_message">Their voices and photos leave this phone. Your own walks are untouched.</string>
+    <string name="settings_ways_delete_all_confirm">Delete</string>
+    <string name="settings_ways_delete_all_cancel">Cancel</string>
+    <!-- Phase 21 U40: the list's last row while package stages are on the phone
+         (pilgrimage-stage spec P2 §11, WaysListView.swift:25-28@7c200bf), the
+         word picked by `stageCount == 1`. The name is the installed route.json's. -->
+    <string name="settings_ways_package_footer_one">the %1$s keeps its %2$s stage on its route page</string>
+    <string name="settings_ways_package_footer" tools:ignore="PluralsCandidate">the %1$s keeps its %2$s stages on its route page</string>
+    <!-- Phase 21 U47: Settings → Data → Maps and its Data card row (offline-maps spec D
+         C4 §3 and its Strings table, OfflineMapsView.swift:17-24,58-95 and
+         DataCard.swift:25-29@7c200bf). English Swift literals on iOS. The megabytes are
+         the route row's whole decimal figure and the counts Locale.US digits, both
+         passed formatted. "stages" stays plural at 1, as iOS's "1 of 1 stages" reads
+         (C4-3, matched). -->
+    <string name="settings_data_maps">Maps</string>
+    <string name="settings_maps_none_saved">none saved</string>
+    <string name="settings_maps_detail">%1$s · %2$s</string>
+    <string name="settings_maps_title">Maps</string>
+    <string name="settings_maps_saved_line" tools:ignore="PluralsCandidate">%1$s · %2$s of %3$s stages</string>
+    <string name="settings_maps_empty">no maps saved</string>
+    <string name="settings_maps_delete">Delete maps</string>
+    <string name="settings_maps_delete_title">Delete maps?</string>
+    <string name="settings_maps_delete_message">Removes the saved basemap. The route\'s stages stay on your phone.</string>
+    <string name="settings_maps_delete_confirm">Delete</string>
+    <string name="settings_maps_delete_cancel">Cancel</string>
+    <string name="honor_moment_spoken_kicker">spoken here</string>
+    <string name="honor_moment_ambient_kicker">the sound of this place</string>
+    <string name="honor_moment_photo_kicker">what they saw here</string>
+    <!-- Minutes, as the Honor lines below say them. The singular only at one, whatever the
+         phone's plural rules, since the lines are English. -->
+    <string name="honor_minute_one">1 minute</string>
+    <string name="honor_minutes" tools:ignore="PluralsCandidate">%1$s minutes</string>
+    <string name="honor_moment_rest_kicker">they rested here %1$s</string>
+    <string name="honor_moment_sit_kicker">they sat here for %1$s</string>
+    <string name="honor_moment_sit_estimate_kicker">they sat here about %1$s</string>
+    <string name="honor_moment_along_their_way">%1$s along their way</string>
+    <string name="honor_moment_transcript">“%1$s”</string>
+    <string name="honor_moment_in_their_voice">in their own voice</string>
+    <string name="honor_moment_as_it_sounded">as it sounded</string>
+    <string name="honor_moment_voice_missing">their voice is still on its way here</string>
+    <string name="honor_moment_spoken_footer">When you walk it, this plays where they stood to say it.</string>
+    <string name="honor_moment_ambient_footer">When you walk it, this plays once, softly, as you pass.</string>
+    <string name="honor_moment_play">Play their voice</string>
+    <string name="honor_moment_pause">Pause their voice</string>
+    <string name="honor_moment_speed_a11y">Playback speed, %1$s</string>
+    <string name="honor_moment_position">Playback position</string>
+    <string name="honor_moment_position_value">%1$s percent</string>
+    <string name="honor_moment_photo_caption">tap the photo to see it whole</string>
+    <string name="honor_moment_enlarge_photo">Enlarge photo</string>
+    <string name="honor_moment_close_photo">Close photo</string>
+    <string name="honor_moment_place_marked">A place they marked.</string>
+    <string name="honor_moment_waypoint_sit_offer">When you walk it, the way will offer you %1$s of sitting here.</string>
+    <string name="honor_moment_waypoint_rises">When you walk it, it rises as a card as you reach it.</string>
+    <string name="honor_moment_rest_body">A pause in their walk. The companion will wait here with you.</string>
+    <string name="honor_moment_sit_body">A sitting. When you walk it, the way will offer you the same sitting here.</string>
+
+    <!-- Phase 21 U22: on the walk (parity spec E §7–§14). English Swift literals on
+         iOS, with no Localizable.strings entry. The first two are what TalkBack says a
+         double tap on the card's header does. -->
+    <string name="honor_card_show_place">Show this place on the map</string>
+    <string name="honor_card_back_to_you">Bring the map back to where you are</string>
+    <string name="honor_card_more_waiting">%1$s more waiting</string>
+    <string name="honor_card_dismiss">Dismiss</string>
+    <string name="honor_card_here">here</string>
+    <string name="honor_card_away">%1$s away</string>
+    <string name="honor_card_rest_body">A pause in their walk. The companion waits here with you.</string>
+    <string name="honor_card_sit">Sit?</string>
+    <string name="honor_card_sit_a11y">Sit here for %1$s</string>
+    <string name="honor_card_sit_caption">your soundscape holds while you sit</string>
+    <string name="honor_card_recording_reply">recording your reply here</string>
+    <string name="honor_card_stop_reply">Stop recording your reply</string>
+    <string name="honor_card_waveform_a11y">Their voice; drag to move through it</string>
+    <string name="honor_card_clock">%1$s / %2$s</string>
+    <string name="honor_card_reply_here">reply here</string>
+    <string name="honor_card_reply_here_a11y">Record a reply at this spot</string>
+    <string name="honor_card_record_again">record again</string>
+    <string name="honor_card_record_again_a11y">Record a new reply, replacing your earlier one</string>
+    <string name="honor_card_replace_title">Replace your earlier reply?</string>
+    <string name="honor_card_replace">Replace</string>
+    <string name="honor_card_keep">Keep it</string>
+    <string name="honor_card_your_reply">your reply</string>
+    <string name="honor_card_your_reply_a11y">Play your earlier reply</string>
+    <string name="honor_chip_listening">listening</string>
+    <string name="honor_chip_paused">paused</string>
+    <string name="honor_chip_resume">Resume their voice</string>
+    <string name="honor_chip_skip">Skip this voice</string>
+    <string name="honor_stat_remaining">Remaining</string>
+    <string name="honor_stat_remaining_unknown">--</string>
+    <string name="honor_stats_a11y_label">Walk stats</string>
+    <string name="honor_stats_a11y_remaining">%1$s remaining</string>
+    <string name="honor_stats_a11y_value">%1$s, %2$s, %3$s</string>
+    <string name="honor_stats_a11y_with_intention">%1$s. %2$s</string>
+    <string name="honor_stats_a11y_expand">show full stats and controls</string>
+    <string name="honor_soft_tap_caption">off the way · %1$s</string>
+    <string name="honor_arrival_title">you walked their way</string>
+    <string name="honor_arrival_own_title">you walked this way again</string>
+    <string name="honor_arrival_one_voice">one voice heard</string>
+    <string name="honor_arrival_voices">%1$s voices heard</string>
+    <string name="honor_arrival_one_place">one place passed</string>
+    <string name="honor_arrival_places">%1$s places passed</string>
+    <string name="honor_arrival_whole_way">the whole way, in their steps</string>
+    <string name="honor_arrival_own_whole_way">the whole way, in your own steps</string>
+    <string name="honor_arrival_continue">continue</string>
+    <string name="honor_meditation_they_sat">they sat here %1$s</string>
+    <string name="honor_meditation_place_to_sit">a place to sit %1$s</string>
+
+    <!-- Phase 21 U23: the summary's Honor section (parity spec G §2, iOS
+         HonorSummarySection.swift:98-118 + :36@7c200bf). English Swift literals on
+         iOS with no Localizable.strings entry. The counts join with " · " in code, voices first. -->
+    <string name="honor_summary_kicker">in their steps</string>
+    <string name="honor_summary_own_kicker">in your own steps</string>
+    <string name="honor_summary_way_removed">a way that has been removed</string>
+    <string name="honor_summary_arrived_together">you arrived together</string>
+    <string name="honor_summary_arrived_after">they arrived %1$s after you</string>
+    <string name="honor_summary_arrived_before">they arrived %1$s before you</string>
+    <string name="honor_summary_own_same">it took you as long as before</string>
+    <string name="honor_summary_own_shorter">%1$s shorter than before</string>
+    <string name="honor_summary_own_longer">%1$s longer than before</string>
+    <string name="honor_summary_voice_one">%1$s voice along the way</string>
+    <string name="honor_summary_voices" tools:ignore="PluralsCandidate">%1$s voices along the way</string>
+    <string name="honor_summary_reply_one">%1$s reply</string>
+    <string name="honor_summary_replies" tools:ignore="PluralsCandidate">%1$s replies</string>
+
+    <!-- Phase 21 U40: the summary's stage block (pilgrimage-stage spec P5 §11, iOS
+         HonorSummarySection.swift:48-53,77-87,98-100@7c200bf), English Swift literals
+         on iOS. The progress line's figures are StageFormat's ("14.04 km of 24.2 km").
+         The reply button's face is honor_card_your_reply or "pause"; TalkBack reads
+         its one label in both states (pilgrim-ios #123 item 7, matched). -->
+    <string name="honor_summary_stage_kicker">the stage you walked</string>
+    <string name="honor_summary_stage_progress">%1$s of %2$s of the stage</string>
+    <string name="honor_summary_reply_pause">pause</string>
+    <string name="honor_summary_reply_a11y">Play your reply to this stage</string>
+
+    <!-- Phase 21 U31: PilgrimageCopy's lines (pilgrimage-stage spec P1 §1), English
+         Swift literals on iOS, lowercase with no full stop. -->
+    <string name="pilgrimage_error_not_walkable">this route isn\'t walkable yet</string>
+    <string name="pilgrimage_error_disk_full">not enough space on this phone</string>
+    <string name="pilgrimage_error_incomplete">the download didn\'t finish</string>
+    <string name="pilgrimage_error_walk_in_progress">finish your walk first</string>
+    <string name="pilgrimage_error_catalog_unreachable">the routes are out of reach right now</string>
+    <string name="pilgrimage_error_map_too_large">more map than can be saved at once</string>
+
+    <!-- Phase 21 U33: the ledger's progress line (pilgrimage-stage spec P2 §8 and its
+         Strings table), Swift literals on iOS. Counts are Locale.US digits; the
+         singular only at 1. The walked figure comes formatted. -->
+    <string name="pilgrimage_stage_count_one">%1$s stage</string>
+    <string name="pilgrimage_stage_count" tools:ignore="PluralsCandidate">%1$s stages</string>
+    <string name="pilgrimage_progress_stage_of">stage %1$s of %2$s · %3$s walked</string>
+    <string name="pilgrimage_progress_whole_way">you have walked the whole way · %1$s</string>
+
+    <!-- Phase 21 U34: the package manager's two confirmations (pilgrimage-stage spec P2
+         Strings), Swift literals on iOS. Replace names the installed route.json's name,
+         Remove the catalog entry's; each asks with its own verb. -->
+    <string name="pilgrimage_replace_confirmation">Replace the %1$s? Its stages leave your phone; what you\'ve walked of it is remembered if it comes back. Walks in your journal stay.</string>
+    <string name="pilgrimage_remove_confirmation">Remove the %1$s? Its stages leave your phone; what you\'ve walked of it is remembered if it comes back. Walks in your journal stay.</string>
+
+    <!-- Phase 21 U37: the third door, the catalog and the route page (pilgrimage-stage
+         spec P4 §2–§5, §12). English Swift literals on iOS with no Localizable.strings
+         entry. Counts are Locale.US digits, passed formatted. The badge words are
+         TalkBack labels only, never drawn. "ellipsis" is the overflow glyph's spoken
+         name, the house stand-in for an unlabelled SF symbol (pilgrim-ios #108). -->
+    <string name="honor_ways_pilgrimage_header">A pilgrimage</string>
+    <string name="honor_ways_pilgrimage_row">Walk a pilgrimage</string>
+    <string name="honor_ways_pilgrimage_footer">A route from the open-pilgrimages dataset, walked one stage at a time.</string>
+    <string name="pilgrimage_catalog_title">Pilgrimages</string>
+    <string name="pilgrimage_badge_update_ready">update ready</string>
+    <string name="pilgrimage_badge_on_your_phone">on your phone</string>
+    <string name="pilgrimage_sparse_note">few places marked yet</string>
+    <string name="pilgrimage_facts_gain">%1$s up</string>
+    <string name="pilgrimage_facts_hours" tools:ignore="PluralsCandidate">%1$s hours</string>
+    <string name="pilgrimage_facts_hour_one">1 hour</string>
+    <string name="pilgrimage_facts_under_an_hour">under an hour</string>
+    <string name="pilgrimage_facts_hours_range">%1$s to %2$s hours</string>
+    <string name="pilgrimage_facts_hours_range_one">%1$s to 1 hour</string>
+    <string name="pilgrimage_route_download">Download</string>
+    <string name="pilgrimage_route_update">Update</string>
+    <string name="pilgrimage_route_on_your_phone">On your phone</string>
+    <string name="pilgrimage_route_progress">stage %1$s of %2$s</string>
+    <string name="pilgrimage_route_redraw_notice">the route\'s stages were redrawn; your kilometres are kept.</string>
+    <string name="pilgrimage_route_summary_fallback">%1$s · %2$s</string>
+    <string name="pilgrimage_next_start">start with stage 1</string>
+    <string name="pilgrimage_next_stage">next: stage %1$s</string>
+    <string name="pilgrimage_next_continue">continue from where you stopped</string>
+    <string name="pilgrimage_next_whole_way">you have walked the whole way</string>
+    <string name="pilgrimage_route_stages_header">Stages</string>
+    <string name="pilgrimage_route_stage_title">%1$s. %2$s</string>
+    <string name="pilgrimage_route_reaching">reaching for the stages…</string>
+    <string name="pilgrimage_route_more_a11y">ellipsis</string>
+    <string name="pilgrimage_route_remove">Remove</string>
+    <string name="pilgrimage_replace_title">Replace?</string>
+    <string name="pilgrimage_replace">Replace</string>
+    <!-- iOS's `installed?.route.name ?? "route"`, when the installed route's name can't be read. -->
+    <string name="pilgrimage_replace_fallback_name">route</string>
+    <string name="pilgrimage_remove_title">Remove?</string>
+    <string name="pilgrimage_download_first_title">Download this route first?</string>
+    <string name="pilgrimage_download_first_message">Its stages have to be on your phone before you can walk one.</string>
+    <string name="pilgrimage_not_now">Not now</string>
+    <!-- Phase 21 U46: the route page's maps row (offline-maps spec D C4 §1.3 and its
+         Strings table, PilgrimageMapsRow.swift:3-24,42-91@7c200bf). English Swift
+         literals on iOS with no Localizable.strings entry. Counts are Locale.US digits
+         and megabytes a whole decimal figure, both passed formatted. "Tap to save again"
+         saves nothing new on a current route (D7, matched); "cancel" is lower-case, as
+         iOS's button reads. -->
+    <string name="pilgrimage_maps_save_estimate">Save maps for the way · ~%1$s</string>
+    <string name="pilgrimage_maps_save_partial">Save maps for the way · %1$s of %2$s saved</string>
+    <string name="pilgrimage_maps_saved">maps saved · %1$s</string>
+    <string name="pilgrimage_maps_saved_a11y">maps saved, %1$s. Tap to save again</string>
+    <string name="pilgrimage_maps_saving">maps · stage %1$s of %2$s</string>
+    <string name="pilgrimage_maps_cancel" tools:ignore="ButtonCase">cancel</string>
+    <string name="pilgrimage_maps_megabytes">%1$s MB</string>
+
+    <!-- Phase 21 U38: a stage's overview, its morning card, and "the day" (pilgrimage-stage
+         spec P4 §6–§8, §12; P5 §10). English Swift literals on iOS. Counts are Locale.US
+         digits, passed formatted. The card's button face is "walk" or "close"; TalkBack
+         reads its label instead, with an ASCII apostrophe as iOS spells it. The weather
+         is the lower-cased condition, then the temperature in the walker's unit. -->
+    <string name="honor_overview_stage_of">stage %1$s of %2$s</string>
+    <string name="honor_overview_offline_note">map tiles need a connection; the way itself is on your phone.</string>
+    <string name="honor_overview_begin_stage_a11y">Walk this stage</string>
+    <string name="honor_moment_along_the_stage">%1$s along the stage</string>
+    <string name="honor_moment_place_on_the_way">A place on the way.</string>
+    <string name="pilgrimage_morning_walk">walk</string>
+    <string name="pilgrimage_morning_close">close</string>
+    <string name="pilgrimage_morning_walk_a11y">Begin walking this stage</string>
+    <string name="pilgrimage_morning_close_a11y">Close the day\'s words</string>
+    <string name="pilgrimage_morning_weather">%1$s, %2$s</string>
+    <!-- Phase 21 U47: the morning card's maps line (offline-maps spec D C4 §2.1 and its
+         Strings table, StageMorningCard.swift:21-26@7c200bf). English Swift literals on
+         iOS. The dash is U+2014 with a space either side. "save on wifi" is advice; a
+         save runs on cellular too (D9, a note). -->
+    <string name="pilgrimage_morning_maps_saved">maps saved for today</string>
+    <string name="pilgrimage_morning_maps_unsaved">no offline maps for today — save on wifi</string>
+    <string name="walk_options_the_day">the day</string>
+
+    <!-- Phase 21 U39: on a stage walk (pilgrimage-stage spec P5 §6–§8, §16). English Swift
+         literals on iOS. The water caption's distance is iOS's WayDistance in the walker's
+         unit, passed formatted. One label
+         covers "reply here" and "record again", as iOS ships it. -->
+    <string name="honor_water_caption">water in %1$s</string>
+    <!-- iOS PR #91 (stamp-closing spec, UI, Strings): a Shikoku stage's temple notice, lowercase, with
+         a U+00B7 middle dot. All three arguments arrive formatted (the number, the hour in Locale.US,
+         the distance as WayDistance writes it), so a configuration can't change their digits. -->
+    <string name="honor_stamp_caption">temple %1$s stamps until %2$s · %3$s</string>
+    <string name="honor_arrival_stage_title">you walked the stage</string>
+    <string name="honor_arrival_reply_a11y">Record a reply to this stage</string>
+    <string name="honor_arrival_play_reply_a11y">Play your reply</string>
+
+    <!-- Light reading card on the walk summary -->
+    <string name="light_reading_caption">— a light reading</string>
+    <string name="light_reading_description">A light reading for this walk: %1$s</string>
+    <string name="light_reading_copy">Copy</string>
 </resources>

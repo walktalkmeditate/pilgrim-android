@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,10 +50,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.data.entity.WalkFavicon
+import org.walktalkmeditate.pilgrim.data.entity.WalkPhoto
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.data.walk.RouteSegment
 import org.walktalkmeditate.pilgrim.data.walk.WalkMapAnnotation
 import org.walktalkmeditate.pilgrim.data.weather.WeatherCondition
+import org.walktalkmeditate.pilgrim.ui.emaki.EmakiCard
 import org.walktalkmeditate.pilgrim.ui.etegami.EtegamiBitmapRenderer
 import org.walktalkmeditate.pilgrim.ui.etegami.EtegamiSealBitmapRenderer
 import org.walktalkmeditate.pilgrim.ui.etegami.share.EtegamiFilename
@@ -72,10 +75,12 @@ import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
 import org.walktalkmeditate.pilgrim.ui.design.seals.SealColorPalette
 import org.walktalkmeditate.pilgrim.ui.theme.LocalPilgrimDarkTheme
 import org.walktalkmeditate.pilgrim.ui.walk.reliquary.PhotoReliquarySection
+import org.walktalkmeditate.pilgrim.ui.walk.reliquary.ReliquaryState
 import org.walktalkmeditate.pilgrim.ui.walk.summary.AIPromptsRow
 import org.walktalkmeditate.pilgrim.ui.walk.summary.COUNT_UP_INTERVAL_MS
 import org.walktalkmeditate.pilgrim.ui.walk.summary.COUNT_UP_STEPS
 import org.walktalkmeditate.pilgrim.ui.walk.summary.CelestialLineRow
+import org.walktalkmeditate.pilgrim.ui.walk.summary.CollectiveTrailSection
 import org.walktalkmeditate.pilgrim.ui.walk.summary.CustomPromptEditorDialog
 import org.walktalkmeditate.pilgrim.ui.walk.summary.ElevationProfile
 import org.walktalkmeditate.pilgrim.ui.walk.summary.FaviconSelectorCard
@@ -91,9 +96,18 @@ import org.walktalkmeditate.pilgrim.ui.walk.summary.REVEAL_DURATION_DEFAULT_MS
 import org.walktalkmeditate.pilgrim.ui.walk.summary.REVEAL_DURATION_HERO_MS
 import org.walktalkmeditate.pilgrim.ui.walk.summary.REVEAL_DURATION_QUOTE_MS
 import org.walktalkmeditate.pilgrim.ui.walk.summary.RevealPhase
-import org.walktalkmeditate.pilgrim.ui.walk.summary.RevealPhaseSaver
 import org.walktalkmeditate.pilgrim.ui.walk.summary.rememberRevealAlpha
+import org.walktalkmeditate.pilgrim.ui.walk.summary.rememberRevealPhase
 import org.walktalkmeditate.pilgrim.ui.walk.summary.RouteSegmentColors
+import org.walktalkmeditate.pilgrim.ui.walk.map.HonorWayLine
+import org.walktalkmeditate.pilgrim.ui.walk.summary.HonorSummaryReplyPlayer
+import org.walktalkmeditate.pilgrim.ui.walk.summary.HonorSummarySection
+import org.walktalkmeditate.pilgrim.ui.walk.summary.SeekSummarySection
+import org.walktalkmeditate.pilgrim.domain.honor.OwnWalkWayBuilder
+import org.walktalkmeditate.pilgrim.ui.honor.WalkAgainDoor
+import org.walktalkmeditate.pilgrim.ui.honor.WalkAgainResult
+import org.walktalkmeditate.pilgrim.ui.honor.WalkAgainViewModel
+import org.walktalkmeditate.pilgrim.ui.honor.walkAgainDoorShows
 import org.walktalkmeditate.pilgrim.ui.walk.summary.SmoothStepEasing
 import org.walktalkmeditate.pilgrim.ui.walk.summary.WalkAnnotationColors
 import org.walktalkmeditate.pilgrim.ui.walk.summary.computeBoundsForTimeRange
@@ -107,13 +121,76 @@ import org.walktalkmeditate.pilgrim.ui.walk.summary.WalkStatsRow
 import org.walktalkmeditate.pilgrim.ui.walk.summary.WalkSummaryDetailsCard
 import org.walktalkmeditate.pilgrim.ui.walk.summary.WalkSummaryTopBar
 import org.walktalkmeditate.pilgrim.ui.walk.summary.WalkTimeBreakdownGrid
-import org.walktalkmeditate.pilgrim.ui.walk.summary.ZOOM_HOLD_MS
+
+/**
+ * Photo pins for the Walk Summary map, gated exactly like iOS's
+ * `combinedAnnotations` guard (`WalkSummaryView+Map.swift:29-33@2ee1185`):
+ *
+ * ```swift
+ * guard UserPreferences.walkReliquaryEnabled.value,
+ *       PermissionManager.standard.isPhotosGranted else {
+ *     return cachedAnnotations
+ * }
+ * ```
+ *
+ * [ReliquaryState.Populated] is reachable only when both the toggle
+ * preference AND the photo permission are true — `resolveReliquaryState`'s
+ * precedence is `ToggleOff > PermissionDenied > Loading > Populated` — so
+ * checking it here reuses the same two booleans iOS checks instead of
+ * re-deriving them. [pinnedPhotos] is Room-observed and persists across a
+ * later toggle-off / permission-revoke, so without this gate the map kept
+ * showing previously-pinned photos regardless of the live preference —
+ * unconditional where iOS is conditional. (The production-unreachable
+ * `Loading` state also hides pins here: [WalkSummaryViewModel.reliquaryState]
+ * hard-wires `resolveReliquaryState`'s `isFetching` argument to false, and
+ * any walk with pinned photos already has a non-empty `candidates` list,
+ * which precludes `Loading` regardless.)
+ */
+internal fun photoMapAnnotations(
+    reliquaryState: ReliquaryState,
+    pinnedPhotos: List<WalkPhoto>,
+): List<WalkMapAnnotation> {
+    if (reliquaryState !is ReliquaryState.Populated) return emptyList()
+    return pinnedPhotos.mapNotNull { p ->
+        val lat = p.capturedLat
+        val lng = p.capturedLng
+        if (lat == null || lng == null) {
+            null
+        } else {
+            org.walktalkmeditate.pilgrim.data.walk.WalkMapAnnotation(
+                kind = org.walktalkmeditate.pilgrim.data.walk
+                    .WalkMapAnnotationKind.Photo(
+                        walkPhotoId = p.id,
+                        photoUri = p.photoUri,
+                    ),
+                latitude = lat,
+                longitude = lng,
+            )
+        }
+    }
+}
 
 @Composable
 fun WalkSummaryScreen(
     onDone: () -> Unit,
     onShareJourney: () -> Unit = {},
+    /**
+     * Set by the hosts that open an older walk and can open the Honor
+     * overview afterwards (iOS `onWalkAgain`,
+     * `WalkSummaryView.swift:9-12@a9bfbe9`); a walk just finished and the
+     * Recordings list leave it null. It gets the built-or-not answer for the tap.
+     */
+    onWalkAgain: ((WalkAgainResult) -> Unit)? = null,
+    /** Just walked, so its moon's painting inks itself in (iOS `isNew`). */
+    isNew: Boolean = false,
+    /**
+     * Opens the scroll at a moon. Null hides the card: a summary opened from the
+     * scroll has none, or the two could open each other without end.
+     */
+    onOpenEmaki: ((moon: Int) -> Unit)? = null,
     viewModel: WalkSummaryViewModel = hiltViewModel(),
+    modelDownloadViewModel: ModelDownloadViewModel = hiltViewModel(),
+    walkAgainViewModel: WalkAgainViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
@@ -126,13 +203,42 @@ fun WalkSummaryScreen(
     val selectedFavicon by viewModel.selectedFavicon.collectAsStateWithLifecycle()
     val celestialSnapshot by viewModel.celestialSnapshotDisplay.collectAsStateWithLifecycle()
     val walkSummaryCalloutProse by viewModel.walkSummaryCalloutProseDisplay.collectAsStateWithLifecycle()
+    // U6: collective trail inputs, resolved in the VM (parity spec
+    // docs/parity/2026-07-23-port-collective-trail-u6.md T3).
+    val walkWasContributed by viewModel.walkWasContributed.collectAsStateWithLifecycle()
+    val collectiveContributionLine by viewModel.collectiveContributionLine.collectAsStateWithLifecycle()
+    // Issues #222/#225: the journey footer of WalkSharingButtons reads
+    // the cached share unfiltered and branches three ways itself —
+    // never shared, active, or returned to the trail
+    // (`WalkSharingButtons.swift:148-159@7c200bf`). Expired records
+    // persist, as on iOS, so the returned block keeps rendering.
+    val cachedShare by viewModel.cachedShareFlow.collectAsStateWithLifecycle()
+    // U23: the Honor section and the map's ghost line (parity spec G §2–§3).
+    val liveHonorSummary by viewModel.honorSummary.collectAsStateWithLifecycle()
+    val stageReplyPlaying by viewModel.stageReplyPlaying.collectAsStateWithLifecycle()
     // Stage 13-XZ: AI Prompts surface state. Sheet stays Closed until
     // the user taps the section-17 row; transitions through Loading →
     // Listing → Detail / Editor.
     val promptsSheetState by viewModel.promptsSheetState.collectAsStateWithLifecycle()
     val customPromptStyles by viewModel.customPromptStyles.collectAsStateWithLifecycle()
+    // U11: pending-transcription substate + retranscribe gate + model
+    // download sheet (parity spec
+    // docs/parity/2026-07-26-port-download-ux-u11.md, sections 3-5).
+    val pendingSubstate by modelDownloadViewModel.pendingSubstate.collectAsStateWithLifecycle()
+    val retranscribeEnabled by viewModel.retranscribeEnabled.collectAsStateWithLifecycle()
+    val manualTranscribingIds by viewModel.manualTranscribing.collectAsStateWithLifecycle()
+    // U6: the battery-skip banner + the transcribe-all in-flight signal
+    // (parity spec docs/parity/2026-08-25-threads-engine-port.md).
+    val autoTranscriptionSkipped by viewModel.autoTranscriptionSkipped.collectAsStateWithLifecycle()
+    val isBatchInFlight by viewModel.isTranscribingBatch.collectAsStateWithLifecycle()
+    var showModelDownloadSheet by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { viewModel.runStartupSweep() }
+
+    val currentOnWalkAgain by rememberUpdatedState(onWalkAgain)
+    LaunchedEffect(walkAgainViewModel) {
+        walkAgainViewModel.results.collect { result -> currentOnWalkAgain?.invoke(result) }
+    }
 
     // Stage 7-D: VM events drive snackbar feedback + chooser-intent dispatch.
     // `LocalActivity.current` is non-null in practice — MainActivity hosts
@@ -145,14 +251,10 @@ fun WalkSummaryScreen(
     val msgShareFailed = stringResource(R.string.etegami_share_failed)
     val msgNeedsPermission = stringResource(R.string.etegami_save_needs_permission)
 
-    // Stage 13-B: reveal phase machine. Hidden -> Zoomed -> Revealed.
-    // Re-keys on the loaded walkId so re-entering a different walk replays;
-    // re-entering the SAME walk via back-nav also replays (matches iOS).
-    val loadedWalkId = (state as? WalkSummaryUiState.Loaded)?.summary?.walk?.id
-    var revealPhase by rememberSaveable(
-        loadedWalkId,
-        stateSaver = RevealPhaseSaver,
-    ) { mutableStateOf(RevealPhase.Hidden) }
+    // Stage 13-B: reveal phase machine. Hidden -> Zoomed -> Revealed, once
+    // per visit to a walk.
+    val loadedWalk = (state as? WalkSummaryUiState.Loaded)?.summary
+    val loadedWalkId = loadedWalk?.walk?.id
     var zoomTargetBounds by remember(loadedWalkId) {
         mutableStateOf<MapCameraBounds?>(null)
     }
@@ -163,17 +265,10 @@ fun WalkSummaryScreen(
             1f,
         ) == 0f
     }
-    LaunchedEffect(loadedWalkId) {
-        val s = state
-        if (s !is WalkSummaryUiState.Loaded) return@LaunchedEffect
-        if (s.summary.routePoints.isEmpty() || reduceMotion) {
-            revealPhase = RevealPhase.Revealed
-            return@LaunchedEffect
-        }
-        revealPhase = RevealPhase.Zoomed
-        delay(ZOOM_HOLD_MS)
-        revealPhase = RevealPhase.Revealed
-    }
+    val revealPhase by rememberRevealPhase(
+        walkId = loadedWalkId,
+        showsAtOnce = reduceMotion || loadedWalk?.routePoints.isNullOrEmpty(),
+    )
     val targetDistance =
         (state as? WalkSummaryUiState.Loaded)?.summary?.distanceMeters?.toFloat() ?: 0f
     // iOS WalkSummaryView.swift:378-392 — 31 discrete asyncAfter
@@ -334,6 +429,10 @@ fun WalkSummaryScreen(
                         // (was drifting via pilgrimColors.*).
                         val segmentColors = RouteSegmentColors.Fixed
                         val walkAnnotationColors = WalkAnnotationColors.Fixed
+                        // The summary's own first read draws the Honor section
+                        // with the first frame (iOS computes it in `init`);
+                        // the live flow then follows the Honor step.
+                        val honorSummary = liveHonorSummary ?: s.summary.honorSummary
 
                         // 1. Map — Stage 13-B bumps height to 320dp + adds the
                         // radial-gradient circular mask + plumbs the reveal
@@ -346,26 +445,22 @@ fun WalkSummaryScreen(
                         // (indoor shots, screenshots, stripped metadata)
                         // are omitted from the map but still appear in
                         // the reliquary carousel below.
-                        val combinedAnnotations = remember(s.summary.walkAnnotations, pinnedPhotos) {
-                            val photoAnnotations = pinnedPhotos.mapNotNull { p ->
-                                val lat = p.capturedLat
-                                val lng = p.capturedLng
-                                if (lat == null || lng == null) {
-                                    null
-                                } else {
-                                    org.walktalkmeditate.pilgrim.data.walk.WalkMapAnnotation(
-                                        kind = org.walktalkmeditate.pilgrim.data.walk
-                                            .WalkMapAnnotationKind.Photo(
-                                                walkPhotoId = p.id,
-                                                photoUri = p.photoUri,
-                                            ),
-                                        latitude = lat,
-                                        longitude = lng,
-                                    )
-                                }
-                            }
-                            s.summary.walkAnnotations + photoAnnotations
+                        val combinedAnnotations = remember(
+                            s.summary.walkAnnotations,
+                            pinnedPhotos,
+                            reliquaryState,
+                        ) {
+                            s.summary.walkAnnotations +
+                                photoMapAnnotations(reliquaryState, pinnedPhotos)
                         }
+                        val makesWay = remember(s.summary.walk.uuid, s.summary.routePoints) {
+                            OwnWalkWayBuilder.canMake(s.summary.walk.uuid, s.summary.routePoints)
+                        }
+                        val showsDoor = walkAgainDoorShows(
+                            honorEnabled = walkAgainViewModel.honorEnabled,
+                            hostOffersDoor = onWalkAgain != null,
+                            makesWay = makesWay,
+                        )
                         SummaryMap(
                             points = s.summary.routePoints,
                             routeSegments = s.summary.routeSegments,
@@ -375,6 +470,13 @@ fun WalkSummaryScreen(
                             walkAnnotations = combinedAnnotations,
                             walkAnnotationColors = walkAnnotationColors,
                             zoomTargetBounds = zoomTargetBounds,
+                            honorWay = honorSummary?.ghost,
+                            honorArrivalGlyph = viewModel.honorEnabled,
+                            onWalkAgain = if (showsDoor) {
+                                { walkAgainViewModel.walkAgain(s.summary.walk.id) }
+                            } else {
+                                null
+                            },
                         )
                         Spacer(Modifier.height(PilgrimSpacing.normal))
 
@@ -406,6 +508,36 @@ fun WalkSummaryScreen(
                         if (!intention.isNullOrBlank()) {
                             Spacer(Modifier.height(PilgrimSpacing.normal))
                             WalkIntentionCard(intention = intention)
+                        }
+
+                        // 3b. Seek story (U11 — iOS WalkSummaryView.swift:73-77
+                        // @c1745e8: after the intention card, before the
+                        // elevation profile). No reveal alpha — iOS renders
+                        // it ungated, same tier as the intention card. Null
+                        // for wander walks and zero-arrival seeks, so the
+                        // slot vanishes entirely on the standard summary.
+                        s.summary.seekSummary?.let { seek ->
+                            Spacer(Modifier.height(PilgrimSpacing.normal))
+                            SeekSummarySection(data = seek)
+                        }
+
+                        // 3c. Honor story (U23 — iOS WalkSummaryView.swift:86-100
+                        // @7c200bf: right after the Seek section, before the
+                        // elevation profile, no reveal alpha). A walk carrying
+                        // both events shows both, Seek first.
+                        honorSummary?.let { honor ->
+                            Spacer(Modifier.height(PilgrimSpacing.normal))
+                            HonorSummarySection(
+                                data = honor.data,
+                                units = distanceUnits,
+                                reply = honor.replyFile?.let { file ->
+                                    HonorSummaryReplyPlayer(
+                                        isPlaying = stageReplyPlaying,
+                                        toggle = { viewModel.toggleStageReply(file) },
+                                        stop = viewModel::stopStageReply,
+                                    )
+                                },
+                            )
                         }
 
                         // Stage 13-XZ: per-section reveal stagger replaces the
@@ -490,6 +622,22 @@ fun WalkSummaryScreen(
                                     ),
                                 )
                             }
+
+                            // 7b. Collective trail (U6 — iOS
+                            // WalkSummaryView.swift@9a418e4: beneath the
+                            // personal milestone, above the stats row).
+                            // Bare if-let inside the section: a
+                            // non-contributed walk (or a still-loading
+                            // catalog) emits no node, so spacedBy inserts
+                            // no gap. Reveal lands a beat (550ms) behind
+                            // the milestone's 300ms — the fact, then your
+                            // arc, then the larger one.
+                            CollectiveTrailSection(
+                                contributionLine = collectiveContributionLine,
+                                wasContributed = walkWasContributed,
+                                revealPhase = revealPhase,
+                                reduceMotion = reduceMotion,
+                            )
 
                             // 8. Stats row — distance value animates 0 → final
                             // on reveal. Duration 600ms, delay 200ms.
@@ -586,11 +734,14 @@ fun WalkSummaryScreen(
                                 routeSamples = s.summary.routeSamples,
                                 units = distanceUnits,
                                 onSegmentSelected = { startMs, endMs ->
-                                    zoomTargetBounds = computeBoundsForTimeRange(
+                                    // A segment with no GPS samples keeps the current
+                                    // framing, as iOS's `if let bounds = boundsForTimeRange`
+                                    // does (WalkSummaryView.swift:623-627@7c200bf).
+                                    computeBoundsForTimeRange(
                                         samples = s.summary.routeSamples,
                                         startMs = startMs,
                                         endMs = endMs,
-                                    )
+                                    )?.let { zoomTargetBounds = it }
                                 },
                                 onSegmentDeselected = { zoomTargetBounds = null },
                             )
@@ -619,6 +770,8 @@ fun WalkSummaryScreen(
                                 .collectAsStateWithLifecycle()
                             val waveforms by viewModel.waveforms
                                 .collectAsStateWithLifecycle()
+                            val unavailableRecordingIds by viewModel.unavailableRecordingIds
+                                .collectAsStateWithLifecycle()
                             Spacer(Modifier.height(PilgrimSpacing.normal))
                             VoiceRecordingsSection(
                                 walkStartTimestamp = s.summary.walk.startTimestamp,
@@ -638,10 +791,22 @@ fun WalkSummaryScreen(
                                 onPlay = viewModel::playRecording,
                                 onPause = viewModel::pausePlayback,
                                 onCycleSpeed = viewModel::cyclePlaybackSpeed,
-                                onSeek = viewModel::seekPlayback,
+                                onSeek = viewModel::seekRecording,
                                 onSaveTranscription = viewModel::saveTranscription,
                                 onRetranscribe = viewModel::retranscribeRecording,
                                 onEnsureWaveform = viewModel::ensureWaveform,
+                                unavailableRecordingIds = unavailableRecordingIds,
+                                pendingSubstate = pendingSubstate,
+                                retranscribeEnabled = retranscribeEnabled,
+                                manualTranscribingIds = manualTranscribingIds,
+                                autoTranscriptionSkipped = autoTranscriptionSkipped,
+                                isBatchInFlight = isBatchInFlight,
+                                onManualTranscribe = viewModel::transcribePendingRecordings,
+                                onOpenModelDownloadSheet = {
+                                    showModelDownloadSheet = true
+                                },
+                                onRetryModelDownload =
+                                modelDownloadViewModel::retryDownload,
                             )
                         }
 
@@ -662,6 +827,17 @@ fun WalkSummaryScreen(
                         if (s.summary.totalPausedMillis > 0L) {
                             Spacer(Modifier.height(PilgrimSpacing.normal))
                             WalkSummaryDetailsCard(pausedMillis = s.summary.totalPausedMillis)
+                        }
+
+                        // This moon's painting (`WalkSummaryView.swift:136-140@6b112a5`).
+                        if (onOpenEmaki != null && revealPhase == RevealPhase.Revealed) {
+                            EmakiCard(
+                                walkId = s.summary.walk.id,
+                                walk = s.summary.walk.uuid,
+                                isNew = isNew,
+                                onOpen = onOpenEmaki,
+                                modifier = Modifier.padding(top = PilgrimSpacing.normal),
+                            )
                         }
 
                         // 19. Light Reading card (iOS body line 86 parity).
@@ -802,6 +978,8 @@ fun WalkSummaryScreen(
                                 onShareJourney()
                                 viewModel.markCurrentWalkShared()
                             },
+                            cachedShare = cachedShare,
+                            onCachedShareEngaged = viewModel::markCurrentWalkShared,
                         )
                     }
                 }
@@ -876,6 +1054,13 @@ fun WalkSummaryScreen(
             else -> Unit
         }
 
+        if (showModelDownloadSheet) {
+            ModelDownloadSheet(
+                onDismiss = { showModelDownloadSheet = false },
+                viewModel = modelDownloadViewModel,
+            )
+        }
+
         // Stage 7-D: snackbar anchored to the bottom of the screen so
         // Save/Share feedback doesn't collide with the SealReveal
         // overlay (which lives above the summary column).
@@ -912,6 +1097,9 @@ private fun SummaryMap(
     walkAnnotations: List<WalkMapAnnotation>,
     walkAnnotationColors: WalkAnnotationColors,
     zoomTargetBounds: MapCameraBounds?,
+    honorWay: HonorWayLine?,
+    honorArrivalGlyph: Boolean,
+    onWalkAgain: (() -> Unit)?,
 ) {
     // Mapbox MapView renders into a SurfaceView by default — a separate
     // hardware window that punches through Compose graphics layers and
@@ -953,6 +1141,11 @@ private fun SummaryMap(
                     // TextureView so the Canvas radial-gradient mask
                     // actually covers map pixels at the corners.
                     textureBackend = true,
+                    // The Way's ghost line alone, inside the same mask: no
+                    // companion and no Way pins after the walk (parity spec
+                    // correction 23). The camera still fits the walk only.
+                    honorWay = honorWay,
+                    honorArrivalGlyph = honorArrivalGlyph,
                 )
             }
             // Radial-gradient frame overlay. Inner 30% fully transparent
@@ -973,6 +1166,9 @@ private fun SummaryMap(
                 )
                 drawRect(brush = brush)
             }
+        }
+        if (onWalkAgain != null) {
+            WalkAgainDoor(onClick = onWalkAgain, modifier = Modifier.align(Alignment.TopEnd))
         }
     }
 }
@@ -1034,7 +1230,16 @@ fun WalkSummaryWeatherLine(
     }
 }
 
-private fun formatTemperature(celsius: Double, imperial: Boolean): String {
-    val rounded = if (imperial) celsius * 9.0 / 5.0 + 32.0 else celsius
-    return String.format(Locale.US, "%.0f°%s", rounded, if (imperial) "F" else "C")
+/**
+ * iOS `WeatherSnapshot.formatTemperature(_:imperial:)` (`WeatherService.swift:61-66@7c200bf`):
+ * `%.0f°C`, or `%.0f°F` for an imperial walker. C's `%.0f` rounds the
+ * binary value half to even (9.5 and 10.5 both print "10"); Java's rounds
+ * a tie half up, so the value is rounded first with [Math.rint], which is
+ * the same rule. Adding zero drops the sign of a negative zero, which
+ * would print "-0". The summary's
+ * line, the prompt's weather and a stage's morning card share it.
+ */
+internal fun formatTemperature(celsius: Double, imperial: Boolean): String {
+    val degrees = if (imperial) celsius * 9.0 / 5.0 + 32.0 else celsius
+    return String.format(Locale.US, "%.0f°%s", Math.rint(degrees) + 0.0, if (imperial) "F" else "C")
 }

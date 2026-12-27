@@ -131,6 +131,12 @@ class DataStoreSoundsPreferencesRepositoryTest {
     }
 
     @Test
+    fun `the guide's volume and the soundscape's level under it default to iOS's`() = runTest(dispatcher) {
+        val repo = DataStoreSoundsPreferencesRepository(dataStore, scope)
+        assertEquals(0.8f to 0.15f, repo.voiceGuideVolume.first() to repo.voiceGuideDuckLevel.first())
+    }
+
+    @Test
     fun `walkStartBellId default is null`() = runTest(dispatcher) {
         val repo = DataStoreSoundsPreferencesRepository(dataStore, scope)
         assertEquals(null, repo.walkStartBellId.first())
@@ -178,6 +184,17 @@ class DataStoreSoundsPreferencesRepositoryTest {
 
         val repo2 = DataStoreSoundsPreferencesRepository(dataStore, scope)
         assertEquals(0.25f, repo2.bellVolume.first { it == 0.25f })
+    }
+
+    @Test
+    fun `the guide's volume and the soundscape's level under it round-trip through DataStore`() = runTest(dispatcher) {
+        val repo1 = DataStoreSoundsPreferencesRepository(dataStore, scope)
+        repo1.setVoiceGuideVolume(0.55f)
+        repo1.setVoiceGuideDuckLevel(0.3f)
+
+        val repo2 = DataStoreSoundsPreferencesRepository(dataStore, scope)
+        assertEquals(0.55f, repo2.voiceGuideVolume.first { it == 0.55f })
+        assertEquals(0.3f, repo2.voiceGuideDuckLevel.first { it == 0.3f })
     }
 
     @Test

@@ -12,7 +12,7 @@
 
 **Devices.** Two phones (or iOS Simulator + Android emulator), same screen size class if possible. Pre-install: iOS `pilgrim-ios` @ `v1.6.0` (`fcd22553`); Android `pilgrim-android` `main` debug build.
 
-**Identical data — the `.pilgrim` seed (mandatory for seed-gated rows).** Both apps must import the SAME fixture: `docs/parity/fixtures/parity-seed.pilgrim` (16 full walks + 53 archived + 1 modification = "69 walks imported").
+**Identical data — the `.pilgrim` seed (mandatory for seed-gated rows).** Both apps must import the SAME fixture: `docs/parity/fixtures/parity-seed.pilgrim`. It is not in the repo; build one with `docs/parity/fixtures/README-seed.md`. The seed this checklist was written with had 16 full walks + 53 archived + 1 modification = "69 walks imported", so expect your own seed's counts instead.
 
 Android recipe (verified clean — no pre-existing contamination):
 1. `adb shell pm clear org.walktalkmeditate.pilgrim.debug`
@@ -107,7 +107,7 @@ Both: finish a walk → reveal → summary. For map rows use a walk with a route
 | summary.loaded | open a finished walk | WalkSummaryView.swift | all stats laid out | L/D/C | ☐ |
 | summary.map | walk w/ route + pins | WalkSummaryView+Map.swift | annotations: start/end/med/voice/photo/waypoint/whisper/cairn (Mapbox≠MapKit — judge *structure*, not pixels) | L/D/C | ☐ |
 | summary.map.no-token | (Android no-token build) | WalkSummaryView+Map.swift | "Map unavailable" fallback — intentional stub | L/D/C | ☐ |
-| summary.lightreading | finished walk | Views/WalkLightReadingCard.swift | koan/moon/celestial card | L/D/C | ☐ |
+| summary.lightreading | finished walk | Views/WalkLightReadingCard.swift | one sentence about the walk's sky, after a share | L/D/C | ☐ |
 | summary.timeline | walk w/ activities | ActivityTimelineBar.swift | timeline bar + tap-to-zoom | L/D/C | ☐ |
 | summary.activitylist | walk w/ activities | ActivityListView.swift | activity list | L/D/C | ☐ |
 | summary.insights | walk w/ activities | ActivityInsightsView.swift | insights | L/D/C | ☐ |

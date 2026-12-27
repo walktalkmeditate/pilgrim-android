@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.walk
 
+import android.content.Context
 import android.util.Log
+import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Collections
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.audio.TranscriptionScheduler
+import org.walktalkmeditate.pilgrim.core.threads.AutoTranscriptionSkipState
+import org.walktalkmeditate.pilgrim.core.threads.BatteryGate
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveWalkSnapshot
 import org.walktalkmeditate.pilgrim.data.voice.VoicePreferencesRepository
+import org.walktalkmeditate.pilgrim.data.walk.WalkDistanceCalculator
 import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsCaching
 import org.walktalkmeditate.pilgrim.domain.WalkState
+import org.walktalkmeditate.pilgrim.domain.replayWalkEventTotals
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.HemisphereRepository
 import org.walktalkmeditate.pilgrim.widget.WidgetRefreshScheduler
 
@@ -32,7 +39,8 @@ import org.walktalkmeditate.pilgrim.widget.WidgetRefreshScheduler
  * the foreground-service notification (via `WalkTrackingService`). Without
  * this observer, the notification path would silently lose collective
  * contributions and stale the widget for users who don't promptly
- * return to the app.
+ * return to the app. It lives in the UI process, which may be down at that
+ * moment; [WalkFinishedReceiver] brings the walk back to [finalizeIfMissed].
  *
  * **Voice auto-stop ownership** — Stage 9.5-C moved voice auto-stop into
  * the new [WalkLifecycleObserver], which fires on every in-progress →
@@ -60,6 +68,7 @@ import org.walktalkmeditate.pilgrim.widget.WidgetRefreshScheduler
 class WalkFinalizationObserver @Inject constructor(
     @WalkFinalizationObservedState walkState: StateFlow<@JvmSuppressWildcards WalkState>,
     @WalkFinalizationScope private val scope: CoroutineScope,
+    @ApplicationContext private val context: Context,
     private val repository: WalkRepository,
     private val transcriptionScheduler: TranscriptionScheduler,
     private val hemisphereRepository: HemisphereRepository,
@@ -67,6 +76,7 @@ class WalkFinalizationObserver @Inject constructor(
     private val widgetRefreshScheduler: WidgetRefreshScheduler,
     private val voicePreferences: VoicePreferencesRepository,
     private val walkMetricsCache: WalkMetricsCaching,
+    private val autoTranscriptionSkipState: AutoTranscriptionSkipState,
 ) {
     // Set is unbounded by design — one Long per finished walk for the
     // process lifetime. 8 bytes × 100k walks = 800 KB worst case;
@@ -92,12 +102,27 @@ class WalkFinalizationObserver @Inject constructor(
                 // wedge the observer for the next transition (e.g.,
                 // user starts a new walk while the previous finalize
                 // is still in flight).
-                scope.launch { runFinalize(walkId, state) }
+                scope.launch { runFinalize(walkId, state.walk.distanceMeters, state.walk.totalMeditatedMillis) }
             }
         }
     }
 
-    private suspend fun runFinalize(walkId: Long, state: WalkState.Finished) {
+    /**
+     * Runs the bundle for a finished walk this process never saw end, from
+     * what Room holds. Does nothing if the observer already ran it.
+     */
+    fun finalizeIfMissed(walkId: Long): Job = scope.launch {
+        val endedAt = repository.getWalk(walkId)?.endTimestamp ?: return@launch
+        if (!finalizedWalkIds.add(walkId)) return@launch
+        Log.i(TAG, "walk=$walkId ended while this process was not watching")
+        runFinalize(
+            walkId = walkId,
+            distanceMeters = WalkDistanceCalculator.computeDistanceMeters(repository.locationSamplesFor(walkId)),
+            meditatedMillis = replayWalkEventTotals(repository.eventsFor(walkId), closeAt = endedAt).totalMeditatedMillis,
+        )
+    }
+
+    private suspend fun runFinalize(walkId: Long, distanceMeters: Double, meditatedMillis: Long) {
         // Voice auto-stop on Finished now lives in WalkLifecycleObserver,
         // which subscribes to the SAME state flow on the SAME app-lifetime
         // scope and fires on Active|Paused|Meditating → Idle|Finished. By
@@ -124,24 +149,66 @@ class WalkFinalizationObserver @Inject constructor(
         // process-restart-mid-walk + immediate Finish-from-notification
         // could read the default `false` before DataStore loaded the
         // user's actual preference.
-        if (voicePreferences.awaitAutoTranscribe()) {
+        //
+        // Guarded like every other step in this bundle: the read is a
+        // DataStore `.first()` with no upstream `.catch`, so an
+        // unreadable preferences file threw straight through the rest
+        // of the chain — costing the walk its collective contribution,
+        // its widget refresh AND its metrics cache, then escaping to
+        // the scope's uncaught handler. Degrade to "don't transcribe"
+        // and let the remaining side-effects run.
+        val autoTranscribe = try {
+            voicePreferences.awaitAutoTranscribe()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (t: Throwable) {
+            Log.w(TAG, "autoTranscribe preference read failed; skipping transcription", t)
+            false
+        }
+        // U6/BEH-82: order is autoTranscribe pref, THEN non-empty
+        // recordings, THEN the battery gate — a walk with the pref off,
+        // or with no voice recordings, was never going to schedule
+        // regardless of battery, so the gate (and the skip-state it can
+        // set) must stay untouched for those cases; only a walk that
+        // would otherwise genuinely schedule can be "skipped".
+        if (autoTranscribe) {
             try {
-                transcriptionScheduler.scheduleForWalk(walkId)
+                val recordings = repository.voiceRecordingsFor(walkId)
+                if (recordings.isNotEmpty()) {
+                    if (BatteryGate.allowsBackgroundWork(context)) {
+                        transcriptionScheduler.scheduleForWalk(walkId)
+                    } else {
+                        autoTranscriptionSkipState.setSkipped()
+                    }
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (t: Throwable) {
                 Log.w(TAG, "scheduleForWalk($walkId) failed", t)
             }
         }
-        try {
+        val contribution = try {
+            // U4: the contribution ledger claims walks by their Room
+            // uuid. A failed lookup degrades to null — the delta still
+            // queues, but no summary claim is recorded (under-claim in
+            // the safe direction, iOS `walkUUID: UUID?` parity).
+            val walkUuid = try {
+                repository.getWalk(walkId)?.uuid
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                Log.w(TAG, "walk uuid lookup failed for walk $walkId; contributing without a claim", t)
+                null
+            }
             val talkMin = (
                 repository.voiceRecordingsFor(walkId)
                     .sumOf { it.durationMillis } / 60_000L
                 ).toInt()
             collectiveRepository.recordWalk(
                 CollectiveWalkSnapshot(
-                    distanceKm = state.walk.distanceMeters / 1_000.0,
-                    meditationMin = (state.walk.totalMeditatedMillis / 60_000L).toInt(),
+                    walkUuid = walkUuid,
+                    distanceKm = distanceMeters / 1_000.0,
+                    meditationMin = (meditatedMillis / 60_000L).toInt(),
                     talkMin = talkMin,
                 ),
             )
@@ -149,6 +216,7 @@ class WalkFinalizationObserver @Inject constructor(
             throw cancel
         } catch (t: Throwable) {
             Log.w(TAG, "collective recordWalk failed", t)
+            null
         }
         try {
             widgetRefreshScheduler.scheduleRefresh()
@@ -172,6 +240,8 @@ class WalkFinalizationObserver @Inject constructor(
         } catch (t: Throwable) {
             Log.w(TAG, "metric cache compute failed for walk $walkId", t)
         }
+        // [WalkFinishedReceiver] keeps the process alive only until this returns.
+        contribution?.join()
     }
 
     private companion object {

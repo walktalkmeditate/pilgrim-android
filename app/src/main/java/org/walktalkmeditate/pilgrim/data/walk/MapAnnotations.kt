@@ -2,14 +2,17 @@
 package org.walktalkmeditate.pilgrim.data.walk
 
 import androidx.compose.runtime.Immutable
+import org.walktalkmeditate.pilgrim.data.cairn.CairnTier
+import java.time.Instant
 import kotlin.math.abs
 import org.walktalkmeditate.pilgrim.data.cairn.CachedCairn
 import org.walktalkmeditate.pilgrim.data.entity.ActivityInterval
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
-import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.entity.Waypoint
 import org.walktalkmeditate.pilgrim.data.whisper.CachedWhisper
 import org.walktalkmeditate.pilgrim.domain.ActivityType
+import org.walktalkmeditate.pilgrim.domain.seek.SeekPersistence
+import org.walktalkmeditate.pilgrim.domain.seek.SeekSkyLight
 
 /**
  * Pin marker on the post-walk map. iOS-faithful port of
@@ -27,7 +30,16 @@ sealed class WalkMapAnnotationKind {
     @Immutable data object StartPoint : WalkMapAnnotationKind()
     @Immutable data object EndPoint : WalkMapAnnotationKind()
     @Immutable data class Meditation(val durationMillis: Long) : WalkMapAnnotationKind()
-    @Immutable data class VoiceRecording(val durationMillis: Long) : WalkMapAnnotationKind()
+
+    // No VoiceRecording kind: user product decision 2026-08-18 removed
+    // voice-recording pins from the Walk Summary map entirely (Round-2
+    // QA). iOS DOES place one per recording — `WalkSummaryView.swift:
+    // 728-732` appends `.voiceRecording` into `computeAnnotations`'
+    // result, which `WalkSummaryView+Map.swift:49-65`'s `mapSection`
+    // feeds straight into `PilgrimMapView`'s `pinAnnotations`, rendered
+    // by `PilgrimMapView.swift:365-371@2ee1185` as a rust
+    // CircleAnnotation — so this is a deliberate divergence from
+    // parity, not a pre-existing gap. See [computeWalkMapAnnotations].
 
     /**
      * iOS parity `PilgrimAnnotation.Kind.photo(localIdentifier:)`
@@ -55,6 +67,19 @@ sealed class WalkMapAnnotationKind {
     ) : WalkMapAnnotationKind()
 
     /**
+     * iOS parity `PilgrimAnnotation.Kind.seekArrival(label:lightHex:)`
+     * (`PilgrimAnnotation.swift:13-17@c1745e8`). A seek arrival on the
+     * summary map: a dawn halo in the hour's light it was found under
+     * (fixed hex — the record keeps the sky palette), not a pin. Live
+     * walks keep the waypoint path — their halo comes from the fog layer
+     * (U6). Label carries identity only; the halo is the whole marker.
+     */
+    @Immutable data class SeekArrival(
+        val label: String,
+        val lightHex: String,
+    ) : WalkMapAnnotationKind()
+
+    /**
      * iOS parity `PilgrimAnnotation.Kind.whisper(categoryColor:isNearby:)`.
      * Server-side pinned whisper at a chosen point along the walk. Rendered
      * as a glyph at `categoryColor` with a soft halo when `isNearby == true`.
@@ -67,15 +92,31 @@ sealed class WalkMapAnnotationKind {
 
     /**
      * iOS parity `PilgrimAnnotation.Kind.cairn(stoneCount:tier:)`. Pile of
-     * stones placed during meditation; tier is the visual tier index
-     * (1..3) and stoneCount drives the silhouette layering.
+     * stones placed during meditation; tier is the 1-based visual tier
+     * index (1..7, `CachedCairn.tier.ordinal + 1`) and stoneCount drives
+     * the silhouette layering.
      */
     @Immutable data class Cairn(
         val cairnId: String,
         val stoneCount: Int,
         val tier: Int,
-    ) : WalkMapAnnotationKind()
+    ) : WalkMapAnnotationKind() {
+        /**
+         * Decode the 1-based [tier] back to the enum beside its encode,
+         * clamped so malformed data degrades to an in-range tier
+         * instead of crashing the map.
+         */
+        val resolvedTier: CairnTier
+            get() = CairnTier.entries[(tier - 1).coerceIn(0, CairnTier.entries.lastIndex)]
+    }
 }
+
+/**
+ * ARGB packed for a whisper whose category doesn't resolve; the map's
+ * wisp-tint table must include this exact value or unresolved pins
+ * silently render icon-less.
+ */
+const val UNRESOLVED_WHISPER_ARGB = 0xFF8B7355L
 
 @Immutable
 data class WalkMapAnnotation(
@@ -85,14 +126,18 @@ data class WalkMapAnnotation(
 )
 
 /**
- * Build the Walk Summary map's pin set. Verbatim port of iOS
- * `WalkSummaryView.computeAnnotations` (`WalkSummaryView.swift:863-891`):
+ * Build the Walk Summary map's pin set. Port of iOS
+ * `WalkSummaryView.computeAnnotations` (`WalkSummaryView.swift:863-891`)
+ * minus voice-recording pins:
  *   - Start pin at first GPS sample.
  *   - End pin at last GPS sample (only when route has > 1 sample).
  *   - Meditation pin at the GPS sample closest in time to each
  *     meditation interval's start.
- *   - Voice recording pin at the GPS sample closest in time to each
- *     recording's start.
+ *
+ * User product decision 2026-08-18: no pin per voice recording. iOS
+ * places one (see [WalkMapAnnotationKind]'s doc comment for the exact
+ * citations) — this function takes no `voiceRecordings` parameter so
+ * that divergence can't silently regress back in at a call site.
  *
  * Returns empty when the route is empty (cannot place start/end without
  * GPS). Pure function — caller is responsible for ordering samples by
@@ -101,7 +146,6 @@ data class WalkMapAnnotation(
 fun computeWalkMapAnnotations(
     routeSamples: List<RouteDataSample>,
     meditationIntervals: List<ActivityInterval>,
-    voiceRecordings: List<VoiceRecording>,
     waypoints: List<Waypoint> = emptyList(),
     nearbyWhispers: List<CachedWhisper> = emptyList(),
     nearbyCairns: List<CachedCairn> = emptyList(),
@@ -128,27 +172,39 @@ fun computeWalkMapAnnotations(
         )
     }
 
-    for (r in voiceRecordings) {
-        val closest = routeSamples.minByOrNull { abs(it.timestamp - r.startTimestamp) }
-            ?: continue
-        out += WalkMapAnnotation(
-            kind = WalkMapAnnotationKind.VoiceRecording(r.durationMillis),
-            latitude = closest.latitude,
-            longitude = closest.longitude,
-        )
-    }
-
     // iOS v1.5 parity — user-dropped waypoints live at their own
-    // captured lat/lon (no GPS-sample alignment needed).
+    // captured lat/lon (no GPS-sample alignment needed). Seek arrivals
+    // (reserved-icon waypoints) render as an hour-lit halo beneath the
+    // clearing's tree glyph, not as pins (iOS
+    // `WalkSummaryView.computeAnnotations`,
+    // `WalkSummaryView.swift:693-710@c1745e8`; glyph @b4decad); the hex
+    // is the dawn family regardless of appearance — the record keeps
+    // the sky palette.
     for (w in waypoints) {
-        out += WalkMapAnnotation(
-            kind = WalkMapAnnotationKind.Waypoint(
-                label = w.label ?: "Waypoint",
-                iconKey = w.icon,
-            ),
-            latitude = w.latitude,
-            longitude = w.longitude,
-        )
+        if (SeekPersistence.isArrivalWaypoint(w.icon)) {
+            val daypart = SeekSkyLight.daypartAt(
+                latitude = w.latitude,
+                longitude = w.longitude,
+                instant = Instant.ofEpochMilli(w.timestamp),
+            )
+            out += WalkMapAnnotation(
+                kind = WalkMapAnnotationKind.SeekArrival(
+                    label = w.label.orEmpty(),
+                    lightHex = SeekSkyLight.hex(daypart, starlight = false),
+                ),
+                latitude = w.latitude,
+                longitude = w.longitude,
+            )
+        } else {
+            out += WalkMapAnnotation(
+                kind = WalkMapAnnotationKind.Waypoint(
+                    label = w.label ?: "Waypoint",
+                    iconKey = w.icon,
+                ),
+                latitude = w.latitude,
+                longitude = w.longitude,
+            )
+        }
     }
 
     // Whispers + cairns come from the server geo-cache (CachedWhisper /
@@ -163,7 +219,7 @@ fun computeWalkMapAnnotations(
             val g = (c.green * 255f).toInt() and 0xFF
             val b = (c.blue * 255f).toInt() and 0xFF
             ((a.toLong() shl 24) or (r.toLong() shl 16) or (g.toLong() shl 8) or b.toLong())
-        } ?: 0xFF8B7355L
+        } ?: UNRESOLVED_WHISPER_ARGB
         out += WalkMapAnnotation(
             kind = WalkMapAnnotationKind.Whisper(
                 whisperId = w.whisperId,

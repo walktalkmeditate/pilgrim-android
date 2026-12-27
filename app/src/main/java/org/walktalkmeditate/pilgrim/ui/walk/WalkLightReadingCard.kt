@@ -1,37 +1,46 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.ui.walk
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.WbTwilight
+import androidx.compose.material.icons.outlined.Circle
+import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.core.celestial.LightReading
 import org.walktalkmeditate.pilgrim.data.sounds.LocalSoundsEnabled
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
@@ -39,17 +48,10 @@ import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
 
 /**
- * Post-walk "Light Reading" card — the contemplative payoff on Walk
- * Summary. Shows moon-phase emoji, the koan, optional attribution,
- * and a compact celestial-context section (moon phase + illumination,
- * planetary hour with a muted dot, sun times when available), with a
- * "— a light reading" footer.
- *
- * Long-press copies the koan text to the clipboard. The haptic pulse
- * is the confirmation — no toast, no snackbar.
- *
- * Stateless. Takes a fully-computed [LightReading]; see
- * [WalkSummaryViewModel]'s `buildState()` for the factory call.
+ * The sentence about a walk's sky, shown once the walk has been shared
+ * (iOS `WalkLightReadingCard.swift@6b112a5`): a symbol, the sentence and
+ * a small caption, nothing else. A long press copies the sentence, and
+ * the haptic is the only sign of it.
  */
 @Composable
 fun WalkLightReadingCard(
@@ -59,127 +61,48 @@ fun WalkLightReadingCard(
     val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
     val soundsEnabled = LocalSoundsEnabled.current
-
-    val copyKoan = {
-        clipboard.setText(AnnotatedString(reading.koan.text))
+    val copy = {
+        clipboard.setText(AnnotatedString(reading.sentence))
         if (soundsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
     }
+    val description = stringResource(R.string.light_reading_description, reading.sentence)
+    val copyLabel = stringResource(R.string.light_reading_copy)
 
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .pointerInput(reading.koan.text) {
-                detectTapGestures(onLongPress = { copyKoan() })
-            }
-            // TalkBack exposure for the long-press action. Without
-            // this, the clipboard feature is unreachable for
-            // screen-reader users — `detectTapGestures` doesn't
-            // surface to the accessibility tree on its own.
-            .semantics {
-                customActions = listOf(
-                    CustomAccessibilityAction(label = "Copy koan") {
-                        copyKoan()
-                        true
-                    },
-                )
+            .pointerInput(reading.sentence) { detectTapGestures(onLongPress = { copy() }) }
+            // A long press is out of a screen reader's reach, so TalkBack
+            // is offered the copying as an action.
+            .clearAndSetSemantics {
+                contentDescription = description
+                customActions = listOf(CustomAccessibilityAction(copyLabel) { copy(); true })
             },
-        colors = CardDefaults.cardColors(
-            containerColor = pilgrimColors.parchmentSecondary,
-        ),
+        colors = CardDefaults.cardColors(containerColor = pilgrimColors.parchmentSecondary),
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(
-                    horizontal = PilgrimSpacing.normal,
-                    vertical = PilgrimSpacing.big,
-                ),
+                .padding(horizontal = PilgrimSpacing.normal, vertical = PilgrimSpacing.big),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(PilgrimSpacing.normal),
         ) {
-            // Moon phase emoji — the visual anchor. 48sp so it reads
-            // as a glyph rather than an icon.
-            Text(
-                text = LightReadingPresenter.phaseEmoji(reading.moon.name),
-                fontSize = 48.sp,
+            Icon(
+                imageVector = reading.symbol.icon(),
+                contentDescription = null,
+                tint = pilgrimColors.stone,
+                modifier = Modifier.size(SYMBOL_SIZE),
             )
-
-            // Koan — the emotional payload. Serif body, centered,
-            // minimally decorated.
             Text(
-                text = reading.koan.text,
+                text = reading.sentence,
                 style = pilgrimType.body,
                 color = pilgrimColors.ink,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.padding(horizontal = PilgrimSpacing.normal),
             )
-
-            // Attribution (conditional). Italic sans, dim.
-            val attribution = reading.koan.attribution
-            if (attribution != null) {
-                Text(
-                    text = "— $attribution",
-                    style = pilgrimType.caption,
-                    color = pilgrimColors.fog,
-                    fontStyle = FontStyle.Italic,
-                    textAlign = TextAlign.Center,
-                )
-            }
-
-            Spacer(Modifier.height(PilgrimSpacing.small))
-
-            // Moon phase + illumination line — compact, stone color.
             Text(
-                text = LightReadingPresenter.moonLine(reading.moon),
-                style = pilgrimType.caption,
-                color = pilgrimColors.stone,
-                textAlign = TextAlign.Center,
-            )
-
-            // Planetary hour line with small dot.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(
-                            color = LightReadingPresenter.planetDotColor(
-                                reading.planetaryHour.planet,
-                            ),
-                            shape = CircleShape,
-                        ),
-                )
-                Text(
-                    text = LightReadingPresenter.planetaryHourLine(
-                        reading.planetaryHour,
-                    ),
-                    style = pilgrimType.caption,
-                    color = pilgrimColors.stone,
-                )
-            }
-
-            // Sun line (conditional — omitted for no-GPS walks and
-            // polar regions). Uses the zone the reading was computed
-            // with (stored on LightReading) so display and planetary-
-            // hour calc never diverge.
-            val sunLine = LightReadingPresenter.sunLine(reading.sun, reading.zoneId)
-            if (sunLine != null) {
-                Text(
-                    text = sunLine,
-                    style = pilgrimType.caption,
-                    color = pilgrimColors.stone,
-                    textAlign = TextAlign.Center,
-                )
-            }
-
-            Spacer(Modifier.height(PilgrimSpacing.small))
-
-            // Footer — matches iOS's brand caption.
-            Text(
-                text = "— a light reading",
+                text = stringResource(R.string.light_reading_caption),
                 style = pilgrimType.caption,
                 color = pilgrimColors.fog.copy(alpha = 0.6f),
                 fontStyle = FontStyle.Italic,
@@ -188,3 +111,19 @@ fun WalkLightReadingCard(
         }
     }
 }
+
+/** The nearest Material symbol to each iOS one. */
+private fun LightReading.Symbol.icon(): ImageVector = when (this) {
+    LightReading.Symbol.Eclipse, LightReading.Symbol.Moon -> Icons.Filled.DarkMode
+    LightReading.Symbol.MoonAndStars -> Icons.Filled.NightsStay
+    LightReading.Symbol.NewMoon, LightReading.Symbol.CrossQuarter -> Icons.Outlined.Circle
+    LightReading.Symbol.Equinox -> Icons.Filled.Contrast
+    LightReading.Symbol.Meteors -> Icons.Filled.AutoAwesome
+    LightReading.Symbol.Star -> Icons.Filled.Star
+    LightReading.Symbol.Sunrise, LightReading.Symbol.Sunset -> Icons.Filled.WbTwilight
+    LightReading.Symbol.Twilight -> Icons.Outlined.WbTwilight
+    LightReading.Symbol.LowSun -> Icons.Outlined.WbSunny
+    LightReading.Symbol.Sun -> Icons.Filled.LightMode
+}
+
+private val SYMBOL_SIZE = 28.dp

@@ -18,6 +18,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +46,9 @@ import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.practice.FakePracticePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveCacheStore
+import org.walktalkmeditate.pilgrim.data.collective.routes.CollectiveRouteCatalogService
+import org.walktalkmeditate.pilgrim.data.collective.routes.bootstrapRouteCatalogService
+import org.walktalkmeditate.pilgrim.data.collective.routes.inMemoryContributionLedger
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveCounterDelta
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveCounterService
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
@@ -93,9 +97,12 @@ class SettingsViewModelTest {
     private lateinit var db: PilgrimDatabase
     private lateinit var walkRepository: CountingWalkRepository
     private lateinit var voicePreferences: FakeVoicePreferencesRepository
+    private lateinit var threadsPreferences: org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository
+    private lateinit var threadsBackfillScheduler: org.walktalkmeditate.pilgrim.core.threads.FakeThreadsBackfillScheduler
     private lateinit var voiceFs: VoiceRecordingFileSystem
     private lateinit var milestoneSurface: FakeMilestoneSurface
     private lateinit var bellPlayer: RecordingBellPlayer
+    private lateinit var routeCatalogService: CollectiveRouteCatalogService
     private lateinit var vm: SettingsViewModel
 
     @Before
@@ -110,7 +117,8 @@ class SettingsViewModelTest {
         cacheStore = CollectiveCacheStore(dataStore, json)
         fakeService = FakeCounterService(context, json)
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        repo = CollectiveRepository(cacheStore, fakeService, scope, NoopMilestoneChecker)
+        repo = CollectiveRepository(cacheStore, fakeService, scope, NoopMilestoneChecker,
+            inMemoryContributionLedger())
         db = Room.inMemoryDatabaseBuilder(context, PilgrimDatabase::class.java)
             .allowMainThreadQueries()
             .build()
@@ -126,9 +134,12 @@ class SettingsViewModelTest {
             walkPhotoDao = db.walkPhotoDao(),
         )
         voicePreferences = FakeVoicePreferencesRepository()
+        threadsPreferences = org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository()
+        threadsBackfillScheduler = org.walktalkmeditate.pilgrim.core.threads.FakeThreadsBackfillScheduler()
         voiceFs = VoiceRecordingFileSystem(context)
         milestoneSurface = FakeMilestoneSurface()
         bellPlayer = RecordingBellPlayer()
+        routeCatalogService = bootstrapRouteCatalogService(context, scope)
         vm = SettingsViewModel(
             collectiveRepository = repo,
             appearancePreferences = FakeAppearancePreferencesRepository(),
@@ -136,10 +147,14 @@ class SettingsViewModelTest {
             practicePreferences = FakePracticePreferencesRepository(),
             unitsPreferences = org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
             voicePreferences = voicePreferences,
+            threadsPreferences = threadsPreferences,
+            threadsBackfillScheduler = threadsBackfillScheduler,
             walkRepository = walkRepository,
             voiceRecordingFileSystem = voiceFs,
             milestoneSurface = milestoneSurface,
-            bellPlayer = bellPlayer,        )
+            bellPlayer = bellPlayer,
+            routeCatalogService = routeCatalogService,
+        )
     }
 
     @After
@@ -151,8 +166,13 @@ class SettingsViewModelTest {
         // active flow and the resulting "connection pool has been
         // closed" exception leaks past tearDown to surface as
         // UncaughtExceptionsBeforeTest in a LATER test in the same
-        // JVM fork — typically PracticeCardTest (Stage 7-A pattern).
-        vm.viewModelScope.coroutineContext[Job]?.cancel()
+        // JVM fork — typically PracticeCardTest (Stage 7-A pattern), and
+        // lately AboutViewModelTest. Cancel is not enough: a query already
+        // running on Dispatchers.IO finishes after it, so join the scope
+        // before closing the database.
+        runBlocking {
+            withTimeout(10_000L) { vm.viewModelScope.coroutineContext[Job]?.cancelAndJoin() }
+        }
         db.close()
         scope.cancel()
         dataStoreScope.cancel()
@@ -178,6 +198,16 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `routeCatalog StateFlow proxies the catalog service`() = runBlocking {
+        routeCatalogService.initialLoad.await()
+        // The bundled bootstrap is the pre-network tier, so after the
+        // initial load the passthrough publishes a non-empty catalog
+        // verbatim (U5 parity spec D1: direct hot passthrough).
+        assertEquals(routeCatalogService.catalog.value, vm.routeCatalog.value)
+        assertTrue(vm.routeCatalog.value.entries.isNotEmpty())
+    }
+
+    @Test
     fun `voiceCardState reflects voiceGuideEnabled changes`() = runBlocking {
         // Initial state: voice guide disabled (FakeVoicePreferencesRepository default).
         assertEquals(false, vm.voiceCardState.first().voiceGuideEnabled)
@@ -196,6 +226,16 @@ class SettingsViewModelTest {
             vm.voiceCardState.first { it.autoTranscribe }
         }
         assertTrue(updated.autoTranscribe)
+    }
+
+    @Test
+    fun `voiceCardState reflects threadsEnabled changes`() = runBlocking {
+        assertTrue(vm.voiceCardState.first().threadsEnabled)
+        threadsPreferences.setThreadsAfterWalks(false)
+        val updated = withTimeout(2_000) {
+            vm.voiceCardState.first { !it.threadsEnabled }
+        }
+        assertFalse(updated.threadsEnabled)
     }
 
     @Test
@@ -242,6 +282,18 @@ class SettingsViewModelTest {
         assertFalse(voicePreferences.autoTranscribe.first())
         vm.setAutoTranscribe(true)
         assertTrue(voicePreferences.autoTranscribe.first { it })
+    }
+
+    @Test
+    fun `setThreadsEnabled routes through ThreadsBackfillScheduler not the preferences repository directly`() = runBlocking {
+        vm.setThreadsEnabled(false)
+        // The fake scheduler recorded the call...
+        assertEquals(listOf(false), threadsBackfillScheduler.setEnabledCalls)
+        // ...and the VM never separately wrote the preferences fake
+        // itself: the fakes are independent doubles, so a direct
+        // (incorrect) `threadsPreferences.setThreadsAfterWalks` call in
+        // the VM body would show up here as an unexpected flip.
+        assertTrue(threadsPreferences.threadsAfterWalks.first())
     }
 
     @Test
@@ -325,10 +377,14 @@ class SettingsViewModelTest {
             practicePreferences = FakePracticePreferencesRepository(),
             unitsPreferences = org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
             voicePreferences = voicePreferences,
+            threadsPreferences = org.walktalkmeditate.pilgrim.core.threads.FakeThreadsPreferencesRepository(),
+            threadsBackfillScheduler = org.walktalkmeditate.pilgrim.core.threads.FakeThreadsBackfillScheduler(),
             walkRepository = walkRepository,
             voiceRecordingFileSystem = voiceFs,
             milestoneSurface = FakeMilestoneSurface(),
-            bellPlayer = mutedBell,        )
+            bellPlayer = mutedBell,
+            routeCatalogService = routeCatalogService,
+        )
         mutedVm.onMilestoneShown(CollectiveMilestone.forNumber(108))
         assertEquals(emptyList<Float>(), mutedBell.scaleCalls)
     }

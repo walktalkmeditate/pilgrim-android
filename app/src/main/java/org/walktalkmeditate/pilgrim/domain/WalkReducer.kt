@@ -20,7 +20,7 @@ object WalkReducer {
 
     private fun reduceIdle(action: WalkAction): Pair<WalkState, WalkEffect> =
         when (action) {
-            is WalkAction.Start -> startFresh(action) to WalkEffect.None
+            is WalkAction.Start -> startFresh(action) to startEffect(action)
             else -> WalkState.Idle to WalkEffect.None
         }
 
@@ -35,12 +35,43 @@ object WalkReducer {
         action: WalkAction,
     ): Pair<WalkState, WalkEffect> =
         when (action) {
-            is WalkAction.Start -> startFresh(action) to WalkEffect.None
+            is WalkAction.Start -> startFresh(action) to startEffect(action)
             else -> state to WalkEffect.None
         }
 
     private fun startFresh(action: WalkAction.Start): WalkState.Active =
-        WalkState.Active(WalkAccumulator(walkId = action.walkId, startedAt = action.at))
+        WalkState.Active(
+            WalkAccumulator(
+                walkId = action.walkId,
+                startedAt = action.at,
+                mode = action.mode,
+            ),
+        )
+
+    /**
+     * iOS parity `ActiveWalkViewModel+Seek.swift:174-177@c1745e8`
+     * (`writeSeekMarkerEventIfNeeded`) — a seek walk writes exactly ONE
+     * SEEK_MODE event at recording start, never for wander. On Android
+     * "recording start" IS the Start transition (there is no separate
+     * waiting → recording ladder), so the marker rides the reducer's
+     * effect channel; restore paths never re-emit it because restore
+     * writes state directly without dispatching Start. The event's
+     * timestamp is the summary's "seeded at" provenance source (U4).
+     *
+     * An honor walk writes its one HONOR_MODE marker the same way, stamped
+     * with the start instant (iOS `writeHonorMarkerEventIfNeeded`,
+     * `ActiveWalkViewModel+Honor.swift:42-45@7c200bf`, right after the
+     * status flip stamps the start date). The controller only reduces an
+     * Honor start when the release flag is on and a Way came with it.
+     */
+    private fun startEffect(action: WalkAction.Start): WalkEffect {
+        val marker = when (action.mode) {
+            WalkMode.Seek -> WalkEventType.SEEK_MODE
+            WalkMode.Honor -> WalkEventType.HONOR_MODE
+            WalkMode.Wander -> return WalkEffect.None
+        }
+        return WalkEffect.PersistEvent(walkId = action.walkId, eventType = marker, timestamp = action.at)
+    }
 
     private fun reduceActive(
         state: WalkState.Active,

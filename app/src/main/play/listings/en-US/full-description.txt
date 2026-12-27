@@ -1,32 +1,52 @@
 Every walk holds something waiting to be noticed.
 
-Pilgrim is a walking companion for those who walk with intention — whether across a continent or around the block. No leaderboards. No calorie goals. No social feeds. Just you, the path, and whatever arises.
+A walking companion for those who walk with intention, whether across a continent or around the block. No leaderboards. No calorie goals. No social feeds. Just you, the path, and whatever arises.
 
 WALK
 
-GPS tracking with live pace, steps, altitude, and waypoint marking. A three-way time breakdown shows how each walk splits between walking, talking, and meditating — because those are different states of attention.
+GPS tracking with pace, steps, altitude, and waypoints. Each walk shows how it was shared between walking, talking, and meditating, because those are different states of attention. Lock the screen and keep going.
+
+SEEK
+
+For days you want to be led. Choose a duration, set an intention, and Pilgrim hides clearings in fog on your map: places you didn't choose, shaped by your question and the hour you set out. A quiet pulse guides you. Reach the fog and be still, and the way continues.
+
+HONOR
+
+Follow a path someone else laid down: a walk a friend shared, one of your own walked again, or a stage of the Camino, the Kumano Kodō, or Shikoku's eighty-eight temples. Voices left along a shared walk arrive where they were spoken. Save the maps before you go and the way holds with no signal at all.
+
+LEAVE A WHISPER, PLACE A STONE
+
+Leave a spoken whisper where you stand: choose its mood, and whether it lingers a day, a week, or a month. Walk near someone else's and it plays softly. Or start a cairn, and watch it grow as other pilgrims add their stones.
 
 RECORD
 
-Tap to capture a voice note at any moment. Each recording is timestamped and pinned to your location. After the walk, everything is transcribed on your device using whisper.cpp — no audio ever leaves your phone.
+Tap to capture a voice note at any moment, pinned to where you were. After the walk, it is written down on your phone using whisper.cpp. Your recordings stay there unless you share them.
 
 REFLECT
 
-Six styles of writing prompts — contemplative, reflective, creative, gratitude, philosophical, journaling — generated from your own words and walk context. Copy them into your favorite AI (ChatGPT, Claude, or any other) and turn a walk into writing.
+Six styles of writing prompts (contemplative, reflective, creative, gratitude, philosophical, journaling), made on your phone from your own words and the walk around them. Copy one into any AI or notebook and turn a walk into writing.
 
 MEDITATE
 
-A dedicated meditation mode with an animated breathing circle and customizable rhythms. Downloadable voice guide packs offer spoken prompts during stillness. Meditation time is tracked separately and shown alongside walk time.
+A breathing circle with rhythms you can change. Voice guides offer spoken prompts during stillness, and soundscapes keep it company.
 
-PILGRIM COLLECTS GOSHUIN
+A SEAL FOR EVERY WALK
 
-In Japan, pilgrims collect vermilion ink stamps at temples along a route. Pilgrim generates a digital seal for each walk, derived from its unique data — distance, duration, weather, elevation. Your collection grows with your practice.
+In Japan, pilgrims collect goshuin, ink stamps given at temples. Pilgrim draws a seal for each walk from its own distance, time, weather, and shape. No two are alike.
 
-YOUR WALK IS YOURS ALONE
+EVERY MOON A PAINTING
 
-Everything stays on your device. Transcription is on-device. There are no accounts, no analytics, no behavioral profiling. When you delete the app, your data goes with it — unless you exported it first.
+Each moon you walk becomes one ink painting, the Emaki, made on your phone from your own walks. Their shapes become mountains and water; the hour and the weather set the sky. Turn back through every moon, touch a ridge to find its walk, or share one as a picture.
 
-Weather awareness via Open-Meteo. Moon phases, zodiac signs, and planetary hours woven into the walk context. Seasonal color shifts calibrated to your hemisphere. Export as .pilgrim packages. Share walks as ephemeral web pages or hand-painted etegami postcards.
+PHOTOS FROM THE WAY
+
+If you allow it, photos you took on a walk gather in its summary. Pin one and it stays on the map where you stood. Pinned photos stay on your phone unless you share or export the walk.
+
+YOUR WALK IS YOURS
+
+Your walks are kept on your phone. No accounts, no analytics, no profiling. Delete the app and your data goes with it, unless you exported it first. Export everything as a .pilgrim file whenever you like, or share a walk as a web page that fades, or as a hand-painted etegami postcard.
+
+Moon phases, seasonal colors for your hemisphere, and weather from Open-Meteo travel with each walk.
 
 Open source. Free forever. No subscriptions.
 

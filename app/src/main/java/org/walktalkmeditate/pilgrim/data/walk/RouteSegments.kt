@@ -48,13 +48,37 @@ fun computeRouteSegments(
     if (samples.size < 2) return emptyList()
 
     val meditationIntervals = intervals.filter { it.activityType == ActivityType.MEDITATING }
-    val classified = samples.map { classify(it.timestamp, meditationIntervals, recordings) }
+    val points = samples.map { sample ->
+        LocationPoint(
+            timestamp = sample.timestamp,
+            latitude = sample.latitude,
+            longitude = sample.longitude,
+        )
+    }
+    return groupIntoSegments(
+        points = points,
+        classified = samples.map { classify(it.timestamp, meditationIntervals, recordings) },
+    )
+}
+
+/**
+ * Group consecutive runs of identical activity into [RouteSegment]s.
+ * [classified] is parallel to [points]. Shared by the summary segmenter
+ * above and the live one in `LiveRouteSegments.kt` so both produce the
+ * same shape — the live renderer relies on a settled segment coming back
+ * structurally identical fix after fix.
+ */
+internal fun groupIntoSegments(
+    points: List<LocationPoint>,
+    classified: List<RouteActivity>,
+): List<RouteSegment> {
+    if (points.isEmpty()) return emptyList()
 
     val segments = mutableListOf<RouteSegment>()
     var currentActivity = classified[0]
     var currentIndices = mutableListOf(0)
 
-    for (i in 1 until samples.size) {
+    for (i in 1 until points.size) {
         val activity = classified[i]
         if (activity == currentActivity) {
             currentIndices.add(i)
@@ -63,15 +87,52 @@ fun computeRouteSegments(
             // polylines connect rather than leaving a visible gap at
             // the activity transition.
             currentIndices.add(i)
-            segments.add(buildSegment(currentActivity, currentIndices, samples))
+            segments.add(buildSegment(currentActivity, currentIndices, points))
             currentActivity = activity
             currentIndices = mutableListOf(i)
         }
     }
-    segments.add(buildSegment(currentActivity, currentIndices, samples))
+    segments.add(buildSegment(currentActivity, currentIndices, points))
 
     return segments
 }
+
+/**
+ * Reorders [segments] (as returned by [computeRouteSegments], in
+ * chronological order) for polyline PAINT order: every Walking segment
+ * first, then every Talking segment, then every Meditating segment.
+ * `sortedBy` is stable, so segments sharing a priority keep their
+ * relative (chronological) order.
+ *
+ * Callers still need [computeRouteSegments]'s chronological order for
+ * everything else (the activity timeline bar, segment-tap-zoom) — this
+ * function exists only for the renderer, which creates one polyline
+ * annotation per segment and paints later-created annotations on top.
+ *
+ * A route that doubles back on itself (an out-and-back, a loop, a
+ * meandering path) can have a chronologically-LATER Walking stretch
+ * retrace the exact GPS coordinates of an EARLIER Talking or Meditating
+ * stretch. Painting strictly in chronological order then lets that
+ * later Walking polyline visually bury the earlier rust/dawn tint at
+ * the overlap, even though [classify] tagged every sample correctly.
+ * Round-2 QA (2026-08-18), device walk id=3: a 43s talk survived
+ * classification (confirmed by a dedicated fixture test) but rendered
+ * as plain "moss" because the walker re-crossed those coordinates ~29
+ * minutes later on the way back. Applying [classify]'s existing overlap
+ * priority (Meditating > Talking > Walking) to paint order — instead of
+ * only to same-timestamp classification — guarantees the
+ * higher-priority tint always wins the overlap, regardless of which
+ * segment is chronologically later.
+ */
+fun routeSegmentsInPaintOrder(segments: List<RouteSegment>): List<RouteSegment> =
+    segments.sortedBy { it.activity.paintPriority }
+
+private val RouteActivity.paintPriority: Int
+    get() = when (this) {
+        RouteActivity.Walking -> 0
+        RouteActivity.Talking -> 1
+        RouteActivity.Meditating -> 2
+    }
 
 private fun classify(
     timestampMs: Long,
@@ -90,14 +151,8 @@ private fun classify(
 private fun buildSegment(
     activity: RouteActivity,
     indices: List<Int>,
-    samples: List<RouteDataSample>,
+    points: List<LocationPoint>,
 ): RouteSegment = RouteSegment(
     activity = activity,
-    points = indices.map { i ->
-        LocationPoint(
-            timestamp = samples[i].timestamp,
-            latitude = samples[i].latitude,
-            longitude = samples[i].longitude,
-        )
-    },
+    points = indices.map { points[it] },
 )

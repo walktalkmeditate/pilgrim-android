@@ -24,17 +24,21 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import org.walktalkmeditate.pilgrim.core.flags.ReleaseFlags
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
+import org.walktalkmeditate.pilgrim.data.units.UnitsPreferencesRepository
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.WalkAccumulator
 import org.walktalkmeditate.pilgrim.domain.WalkEventType
+import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.domain.WalkState
 import org.walktalkmeditate.pilgrim.domain.replayWalkEventTotals
 import org.walktalkmeditate.pilgrim.domain.walkDistanceMeters
+import org.walktalkmeditate.pilgrim.domain.walkModeFromEvents
 
 /**
  * UI-process [WalkController]: derives [state] reactively from Room
@@ -86,6 +90,8 @@ class UiWalkController @Inject constructor(
     private val actionPublisher: WalkActionPublisher,
     private val watchdog: WalkTrackingWatchdog,
     @WalkFinalizationScope private val scope: CoroutineScope,
+    private val releaseFlags: ReleaseFlags,
+    private val unitsPreferences: UnitsPreferencesRepository,
 ) : WalkController {
 
     /**
@@ -245,6 +251,7 @@ class UiWalkController @Inject constructor(
             distanceMeters = distance,
             totalPausedMillis = totals.totalPausedMillis,
             totalMeditatedMillis = totals.totalMeditatedMillis,
+            mode = walkModeFromEvents(events, honorEnabled = releaseFlags.honor),
         )
         return WalkState.Finished(
             accumulator,
@@ -353,6 +360,14 @@ class UiWalkController @Inject constructor(
             distanceMeters = distance,
             totalPausedMillis = totals.totalPausedMillis,
             totalMeditatedMillis = totals.totalMeditatedMillis,
+            // Cross-process mode carriage: the tracker persisted the
+            // SEEK_MODE or HONOR_MODE marker at start; the UI process re-derives the
+            // mode from that event row. The first combine emission can
+            // briefly predate the event row (mode reads Wander for a
+            // frame) — acceptable because no mode consumer renders
+            // within that window (the weather greeting arrives seconds
+            // later at the earliest).
+            mode = walkModeFromEvents(events, honorEnabled = releaseFlags.honor),
         )
         return when {
             totals.pendingPauseAt != null ->
@@ -375,32 +390,47 @@ class UiWalkController @Inject constructor(
 
     // --- Mutations: fire intent to tracker, optionally await Room ---
 
-    override suspend fun startWalk(intention: String?): Walk {
-        actionPublisher.start(intention)
-        // Wait for the tracker to insert the walk row. 5 s timeout
-        // covers worst-case tracker spin-up. Any later timeout
-        // bubbles as TimeoutCancellationException, which
-        // WalkViewModel.startWalk's try/catch maps to a no-op
-        // (matches the existing IllegalStateException path).
-        val walk = try {
-            withTimeout(START_AWAIT_TIMEOUT_MS) {
-                repository.observeActiveWalk().filterNotNull().first()
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            // The tracker did not produce a row in time. Treat as
-            // IllegalStateException so callers can roll back UI state
-            // identically to the same-process controller's start
-            // rejection path.
-            throw IllegalStateException("tracker did not start walk within ${START_AWAIT_TIMEOUT_MS} ms", t)
+    override suspend fun startWalk(intention: String?, mode: WalkMode): Walk =
+        startWalk(WalkStartRequest(intention = intention, mode = mode))
+
+    /**
+     * An honor start rides ACTION_START with the Begin-minted uuid, the
+     * Way id, the frozen settings, and the glance's units read now, at
+     * Start (spec D §11). The await then resolves to the walk under that
+     * uuid, never another unfinished walk.
+     */
+    /** How long a start waits for the tracker's row; a loaded test JVM needs more than a phone does. */
+    @androidx.annotation.VisibleForTesting
+    internal var startAwaitTimeoutMillis: Long = START_AWAIT_TIMEOUT_MS
+
+    override suspend fun startWalk(request: WalkStartRequest): Walk {
+        check(releaseFlags.honor || (request.walkUuid == null && request.honor == null && request.seek == null)) {
+            "an Honor start or a seek hand-off with the release flag off"
         }
+        actionPublisher.start(request, honorGlanceUnits = request.honor?.let { unitsPreferences.distanceUnits.value })
         // Belt-and-suspenders: AlarmManager watchdog periodically
         // verifies the FGS is still alive in :tracker. If REDELIVER_
         // INTENT revival fails (hardened ROM, repeated o-kill), the
         // watchdog re-issues startForegroundService to wake tracker.
+        // Armed before the wait: a walk that lands after it needs one
+        // too, and with no walk the first check ends it.
         watchdog.schedule()
+        // Wait for the tracker to insert the walk row. 5 s covers
+        // worst-case tracker spin-up. OrNull, because withTimeout's own
+        // exception is a CancellationException: it would silently cancel
+        // the caller instead of telling it the start is only slow.
+        val walk = try {
+            withTimeoutOrNull(startAwaitTimeoutMillis) {
+                repository.observeActiveWalk().filterNotNull()
+                    .first { request.walkUuid == null || it.uuid == request.walkUuid }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            throw WalkStartTimeoutException("could not see whether the tracker started the walk", t)
+        }
         return walk
+            ?: throw WalkStartTimeoutException("tracker did not start walk within $startAwaitTimeoutMillis ms")
     }
 
     override suspend fun pauseWalk() {
@@ -453,6 +483,12 @@ class UiWalkController @Inject constructor(
      * irrelevant in UI (UI's state derives from Room). Returns the
      * most-recently recovered walkId so MainActivity can show the
      * "recovered" banner.
+     *
+     * A recovered honor walk then takes its Honor step (a link only to a
+     * Way already listed, no arrival numbers; spec correction 4) on the
+     * finalization scope, so the launch's blocking recovery never waits
+     * on its file writes. A step that fails is left for the launch's
+     * [org.walktalkmeditate.pilgrim.walk.honor.HonorFinalizer.runAtLaunch].
      */
     override suspend fun recoverStaleWalks(): Long? {
         val all = repository.allWalks()
@@ -464,6 +500,7 @@ class UiWalkController @Inject constructor(
             val lastSample = repository.lastLocationSampleFor(walk.id)
             val endTs = lastSample?.timestamp ?: (walk.startTimestamp + 1L)
             val finalized = repository.finishWalkAtomic(walkId = walk.id, endTimestamp = endTs)
+            if (finalized && releaseFlags.honor) scope.launch { repository.runHonorFinalize(walk.id) }
             if (finalized && walk.startTimestamp > mostRecentStart) {
                 mostRecentStart = walk.startTimestamp
                 mostRecentlyRecovered = walk.id
@@ -484,3 +521,9 @@ class UiWalkController @Inject constructor(
         private const val START_AWAIT_TIMEOUT_MS = 5_000L
     }
 }
+
+/**
+ * The tracker didn't produce the walk's row in time. The start may still
+ * land: the walk then reaches the UI through Room, as any other does.
+ */
+class WalkStartTimeoutException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)

@@ -10,18 +10,23 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.audio.PlaybackState
 import org.walktalkmeditate.pilgrim.audio.TranscriptionScheduler
 import org.walktalkmeditate.pilgrim.audio.VoicePlaybackController
+import org.walktalkmeditate.pilgrim.audio.model.WhisperModelStore
+import org.walktalkmeditate.pilgrim.audio.model.modelUsableIn
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.entity.Walk
@@ -117,9 +122,21 @@ class RecordingsListViewModel @Inject constructor(
      */
     private val fileSystem: VoiceRecordingFileSystem,
     private val waveformCache: WaveformCache,
+    whisperModelStore: WhisperModelStore,
+    private val threadsAnalyzer: org.walktalkmeditate.pilgrim.core.threads.TranscriptContextAnalyzer,
     @Suppress("UNUSED_PARAMETER")
     @ApplicationContext context: Context,
 ) : ViewModel() {
+
+    /**
+     * U11 gate (parity spec `docs/parity/2026-07-26-port-download-ux-u11.md`
+     * section 5): the StartToEnd retranscribe swipe destroys the
+     * transcript before scheduling, so it stays disabled until a
+     * usable model is on disk — verified base OR the transitional
+     * tiny, open through the base download window. Derivation +
+     * Eagerly rationale live on [modelUsableIn].
+     */
+    val retranscribeEnabled: StateFlow<Boolean> = whisperModelStore.modelUsableIn(viewModelScope)
 
     /** Read-only view of the bound [VoiceRecordingFileSystem]. */
     val recordingFileSystem: VoiceRecordingFileSystem get() = fileSystem
@@ -143,6 +160,37 @@ class RecordingsListViewModel @Inject constructor(
 
     private val recordingsFlow = walkRepository.observeAllVoiceRecordings()
     private val walksFlow = walkRepository.observeAllWalks()
+
+    /**
+     * Optimistic post-press feedback for the retranscribe swipe
+     * (v1.3.0 device-QA finding: nothing on screen changed between the
+     * swipe and the transcript popping back in). Ids land in
+     * [onRetranscribe] after the null write; [RecordingRow] renders
+     * "Transcribing…" for rows in the set whose transcription is still
+     * null. VM-local only — no WorkManager plumbing; the clearer below
+     * removes ids as their transcripts land.
+     */
+    private val _manualTranscribing = MutableStateFlow<Set<Long>>(emptySet())
+    val manualTranscribing: StateFlow<Set<Long>> = _manualTranscribing.asStateFlow()
+
+    @Suppress("unused")
+    private val manualTranscribingClearer: Job = viewModelScope.launch {
+        try {
+            recordingsFlow.collect { recs ->
+                val landed = recs.filter { it.transcription != null }.map { it.id }
+                if (landed.isNotEmpty()) {
+                    _manualTranscribing.update { it - landed.toSet() }
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            // A Room observer throw would otherwise kill the clearer
+            // for the VM's lifetime, freezing rows on "Transcribing…"
+            // after their transcripts land.
+            android.util.Log.e(TAG, "manualTranscribingClearer collect failed", t)
+        }
+    }
 
     /**
      * Slow-moving per-recording snapshot — file existence + file size on
@@ -308,11 +356,40 @@ class RecordingsListViewModel @Inject constructor(
         playbackController.setPlaybackSpeed(nextPlaybackSpeed(current))
     }
 
+    /**
+     * BEH-59 carry: after a successful write, [threadsAnalyzer] either
+     * eagerly (re)analyzes the hand-edited text (toggle on) or removes any
+     * stale stored context (toggle off) — see
+     * [org.walktalkmeditate.pilgrim.core.threads.TranscriptContextAnalyzer.analyzeOrForget].
+     * Appended AFTER the existing state updates (never reordered ahead of
+     * them) so the edit-mode exit stays synchronously observable; the
+     * analysis itself is explicitly hopped to [Dispatchers.IO] since
+     * `viewModelScope.launch` defaults to Main and analysis does real
+     * CPU/file work (house rule — Stage 2-E lesson).
+     */
     fun onTranscriptionEdit(recordingId: Long, newText: String) {
         viewModelScope.launch {
             val recording = walkRepository.getVoiceRecording(recordingId) ?: return@launch
             walkRepository.updateVoiceRecording(recording.copy(transcription = newText))
             editingRecordingId.value = null
+            analyzeOrForgetSafely(recording.uuid, newText)
+        }
+    }
+
+    /**
+     * Analysis is strictly best-effort once the transcription write has
+     * landed: an unwrapped throw here would escape `viewModelScope.launch`
+     * and crash the process (mirrors
+     * [org.walktalkmeditate.pilgrim.audio.TranscriptionRunner]'s
+     * `analyzeThreadsSafely`).
+     */
+    private suspend fun analyzeOrForgetSafely(uuid: String, transcription: String?) {
+        try {
+            withContext(Dispatchers.IO) { threadsAnalyzer.analyzeOrForget(uuid, transcription) }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "threads analyzeOrForget failed for recording $uuid", t)
         }
     }
 
@@ -407,14 +484,32 @@ class RecordingsListViewModel @Inject constructor(
      * the recording's walk. The scheduler iterates pending rows
      * within the walk, so a per-recording API is unnecessary —
      * unaffected siblings are simply re-checked and skipped.
+     *
+     * Fails closed pre-Ready, and for a recording whose audio is gone,
+     * whose transcript is the only copy: the swipe is disabled in the UI,
+     * and this guard catches a stale-UI dispatch before the destructive
+     * null write (U11 spec section 5).
+     *
+     * BEH-59 carry: the null write has nothing worth analyzing yet, so
+     * [threadsAnalyzer] always removes any stale stored context here
+     * (regardless of the toggle) — appended AFTER the existing state
+     * updates and scheduler call so their ordering/timing is unchanged;
+     * see [onTranscriptionEdit]'s KDoc for the off-main rationale.
      */
     fun onRetranscribe(recordingId: Long) {
+        if (!retranscribeEnabled.value) return
         viewModelScope.launch {
             val recording = walkRepository.getVoiceRecording(recordingId) ?: return@launch
+            val hasAudio = withContext(Dispatchers.IO) { fileSystem.fileExists(recording.fileRelativePath) }
+            if (!hasAudio) return@launch
             walkRepository.updateVoiceRecording(
                 recording.copy(transcription = null, wordsPerMinute = null),
             )
+            // Marked AFTER the null write so the clearer can't drop the
+            // id against a stale still-transcribed emission.
+            _manualTranscribing.update { it + recordingId }
             transcriptionScheduler.scheduleForWalk(recording.walkId)
+            analyzeOrForgetSafely(recording.uuid, null)
         }
     }
 
