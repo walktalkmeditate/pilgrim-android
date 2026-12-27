@@ -184,18 +184,18 @@ class HonorSummaryModelTest {
     }
 
     @Test
-    fun `a recovered first honoring reads as a removed way`() = runBlocking {
+    fun `a recovered first honoring reads as its way, before its step and after`() = runBlocking {
         val first = honorWalk()
         finishedSession(first, kind = HonorFinishKind.RECOVERED)
         h.store.stage(first.uuid, way)
 
         val pending = stateFor(first)!!
-        assertEquals("a way that has been removed", pending.title())
+        assertEquals("Morning loop", pending.title())
 
         h.finalizer.finalize(first.id)
         val linked = stateFor(first)!!
-        assertEquals("recovery links only a Way already listed (pilgrim-ios #107)", "a way that has been removed", linked.title())
-        assertNull(linked.ghost)
+        assertEquals("Morning loop", linked.title())
+        assertNotNull(linked.ghost)
     }
 
     @Test
@@ -359,7 +359,7 @@ class HonorSummaryModelTest {
 
         val label = HonorPersistence.arrivalWaypointLabel(resources, title)
         assertEquals("Walked their way: $title", label)
-        assertEquals("stored uncut, matched as shipped (pilgrim-ios #117)", 181, label.length)
+        assertEquals("stored whole; only a share cuts it", 181, label.length)
 
         val long = way.copy(title = title)
         h.store.save(long)

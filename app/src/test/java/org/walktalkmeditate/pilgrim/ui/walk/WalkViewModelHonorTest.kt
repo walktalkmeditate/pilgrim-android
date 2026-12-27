@@ -37,6 +37,7 @@ import org.robolectric.annotation.Config
 import org.walktalkmeditate.pilgrim.audio.AudioFocusCoordinator
 import org.walktalkmeditate.pilgrim.audio.FakeAudioCapture
 import org.walktalkmeditate.pilgrim.audio.VoiceRecorder
+import org.walktalkmeditate.pilgrim.audio.VoiceRecorderError
 import org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags
 import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
 import org.walktalkmeditate.pilgrim.data.WalkRepository
@@ -81,6 +82,9 @@ class WalkViewModelHonorTest {
     private lateinit var clock: SteppedClock
     private lateinit var controller: WalkController
     private lateinit var voiceRecorder: VoiceRecorder
+
+    /** What the microphone hears; cleared, a take ends with nothing in it. */
+    private val bursts = mutableListOf(ShortArray(1_600) { 500 })
     private lateinit var viewModel: WalkViewModel
 
     @Before
@@ -106,7 +110,7 @@ class WalkViewModelHonorTest {
         clock = SteppedClock(initial = 1_000L)
         controller = WalkControllerImpl(repository, clock, fakeStepCounter(), FixedReleaseFlags(honor = true))
         val audioFocus = AudioFocusCoordinator(context.getSystemService(AudioManager::class.java))
-        voiceRecorder = VoiceRecorder(context, FakeAudioCapture(bursts = listOf(ShortArray(1_600) { 500 })), audioFocus, clock)
+        voiceRecorder = VoiceRecorder(context, FakeAudioCapture(bursts = bursts), audioFocus, clock)
         viewModel = WalkViewModel(
             context, controller, repository, clock, voiceRecorder, FakeLocationSource(),
             org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository(),
@@ -183,7 +187,7 @@ class WalkViewModelHonorTest {
     }
 
     @Test
-    fun `on the first honoring of an own walk the walker's reply is lost (pilgrim-ios #98, matched)`() =
+    fun `on the first honoring of an own walk the walker's reply is kept`() =
         runTest(dispatcher) {
             val walkId = controller.startWalk(intention = null).id
 
@@ -192,8 +196,72 @@ class WalkViewModelHonorTest {
             viewModel.toggleRecording()
             viewModel.voiceRecorderState.first { it is VoiceRecorderUiState.Idle }
 
-            assertEquals(1 to emptyMap<Int, String>(), repository.voiceRecordingsFor(walkId).size to store.replies(OWN_WAY_ID))
+            assertEquals(mapOf(2 to repository.voiceRecordingsFor(walkId).single().fileRelativePath), store.replies(OWN_WAY_ID))
         }
+
+    /** Otherwise the walk's next plain take would be filed as the reply. */
+    @Test
+    fun `a reply take interrupted before any sound leaves nothing armed`() = runTest(dispatcher) {
+        val walkId = controller.startWalk(intention = null).id
+        replies.arm(walkId = walkId, wayId = OWN_WAY_ID, momentId = "voice-2")
+
+        viewModel.handleRecordingInterruption(Result.failure(VoiceRecorderError.EmptyRecording))
+
+        assertNull(replies.pending.value)
+    }
+
+    @Test
+    fun `a reply take whose row cannot be saved leaves nothing armed`() = runTest(dispatcher) {
+        val walkId = controller.startWalk(intention = null).id
+        replies.arm(walkId = walkId, wayId = OWN_WAY_ID, momentId = "voice-2")
+
+        viewModel.handleRecordingInterruption(Result.success(recording(walkId = 9_999L, path = "recordings/w/lost.wav")))
+
+        assertNull(replies.pending.value)
+    }
+
+    /** Path's view model stays alive under the walk screen's and hears the same interruption. */
+    @Test
+    fun `an interrupted take another view model already saved keeps its reply armed`() = runTest(dispatcher) {
+        val walkId = controller.startWalk(intention = null).id
+        replies.arm(walkId = walkId, wayId = OWN_WAY_ID, momentId = "voice-2")
+        val take = recording(walkId, "recordings/w/interrupted.wav")
+        repository.recordVoice(take)
+
+        viewModel.handleRecordingInterruption(Result.success(take))
+
+        assertEquals("voice-2", replies.pending.value?.momentId)
+    }
+
+    @Test
+    fun `a reply take stopped with nothing in it leaves nothing armed`() = runTest(dispatcher) {
+        bursts.clear()
+        val walkId = controller.startWalk(intention = null).id
+        viewModel.replyHere(walkId = walkId, wayId = OWN_WAY_ID, momentId = "voice-2")
+        viewModel.voiceRecorderState.first { it is VoiceRecorderUiState.Recording }
+
+        viewModel.toggleRecording()
+        viewModel.voiceRecorderState.first { it is VoiceRecorderUiState.Idle }
+
+        assertNull(replies.pending.value)
+    }
+
+    /** The first tap's take is still being saved, and its reply is filed only after that. */
+    @Test
+    fun `a second tap on stop leaves the reply armed for the first tap's take`() = runTest(dispatcher) {
+        val walkId = controller.startWalk(intention = null).id
+        viewModel.toggleRecording()
+        awaitRecording()
+        replies.arm(walkId = walkId, wayId = OWN_WAY_ID, momentId = "voice-2")
+        // Stands in for the first tap, whose row hasn't landed. Off this
+        // thread, which the capture loop needs while the stop waits for it.
+        withContext(Dispatchers.IO) { voiceRecorder.stop() }
+
+        viewModel.toggleRecording()
+        viewModel.voiceRecorderState.first { it is VoiceRecorderUiState.Idle }
+
+        assertEquals("voice-2", replies.pending.value?.momentId)
+    }
 
     @Test
     fun `on a share's first honoring the walker's reply is kept`() = runTest(dispatcher) {

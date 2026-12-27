@@ -184,10 +184,20 @@ class BeginHonorWalk internal constructor(
     private suspend fun stage(walkUuid: String, way: Way): Boolean = withContext(ioDispatcher) {
         try {
             wayStore.stage(walkUuid, way)
+            fileRepliesByRecording(way)
             true
         } catch (e: IOException) {
             Log.w(TAG, "staging for an honor walk failed (${e::class.simpleName})")
             false
+        }
+    }
+
+    /** Earlier replies are never a reason to refuse a walk: a failure leaves them as they were. */
+    private fun fileRepliesByRecording(way: Way) {
+        try {
+            wayStore.fileRepliesByRecording(way.id)
+        } catch (e: IOException) {
+            Log.w(TAG, "earlier replies not filed by recording (${e::class.simpleName})")
         }
     }
 

@@ -125,6 +125,12 @@ class WalkTrackingService : Service() {
     private var notificationJob: Job? = null
     private var stepFlushJob: Job? = null
 
+    /** Starts delivered while [locationJob] runs, used only if the one it began with has no walk. Main thread only. */
+    private val startsBehind = ArrayDeque<TrackerStartExtras>()
+
+    /** The latest start of any kind: stopping by it leaves the service up for one still on its way. */
+    private var lastStartId = 0
+
     /**
      * Latch: true once the controller has emitted any in-progress state
      * (Active|Paused|Meditating) since the service started observing.
@@ -154,8 +160,9 @@ class WalkTrackingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (val action = intent?.action) {
-            ACTION_START -> startTracking(intent)
+            ACTION_START -> startTracking(intent, redelivered = flags and START_FLAG_REDELIVERY != 0)
             ACTION_PAUSE,
             ACTION_RESUME,
             ACTION_START_MEDITATION,
@@ -255,18 +262,22 @@ class WalkTrackingService : Service() {
         super.onDestroy()
     }
 
-    private fun startTracking(startIntent: Intent?) {
-        // Re-entrant START intents are a no-op: if the pipeline is already
-        // live, cancelling and relaunching would race the old subscription's
-        // awaitClose cleanup against the new one's subscribe and produce
-        // duplicate route samples in the window between.
-        if (locationJob?.isActive == true) return
-
+    private fun startTracking(startIntent: Intent?, redelivered: Boolean) {
         // Absent (legacy intent, notification revival) or unknown mode
         // values collapse to Wander. Restored walks ignore the extras
         // entirely — their mode is re-derived from the persisted marker.
         val honorEnabled = releaseFlags.get().honor
-        val extras = startExtrasFrom(startIntent, honorEnabled)
+        val extras = startExtrasFrom(startIntent, honorEnabled, redelivered)
+        // Re-entrant START intents never relaunch a live pipeline:
+        // cancelling and relaunching would race the old subscription's
+        // awaitClose cleanup against the new one's subscribe and produce
+        // duplicate route samples in the window between. They count only
+        // if the start being resolved turns out to have no walk.
+        if (locationJob?.isActive == true) {
+            startsBehind += extras
+            return
+        }
+        startsBehind.clear()
         // The gates hold before the session, and the arbiter it builds, read
         // them: what this process knew of the UI's gates is stale once a
         // pipeline (re)starts, until the UI answers the session's bumped
@@ -278,7 +289,6 @@ class WalkTrackingService : Service() {
         if (SeekPlacement.of(honorEnabled) == SeekPlacement.TRACKER) {
             seekSession = seekSessionProvider.get()
         }
-        honorGlanceUnits = extras.honorGlanceUnits
 
         // API 34+ rejects startForeground(type=location) with SecurityException
         // if FINE location isn't granted at that moment; API 33+ silently
@@ -334,10 +344,12 @@ class WalkTrackingService : Service() {
             // start carrying a Begin-minted uuid is resolved against
             // Room before anything is inserted (WalkTrackingStarter).
             val starter = WalkTrackingStarter(controller, repository, honorSession, seekSession, ::lastKnownFix)
-            if (!starter.resolve(extras)) {
-                stopSelf()
+            val tracked = starter.resolveInTurn(extras) { startsBehind.removeFirstOrNull() }
+            if (tracked == null) {
+                stopSelf(lastStartId)
                 return@launch
             }
+            honorGlanceUnits = tracked.honorGlanceUnits
             // After the restore and the start decision, as the whisper
             // auto-player is wired: the session replaces any session a
             // cached process still holds.
@@ -356,6 +368,9 @@ class WalkTrackingService : Service() {
             }
         }
 
+        // Still running when a start with no walk left the service up for the next one.
+        notificationJob?.cancel()
+        stepFlushJob?.cancel()
         notificationJob = scope.launch {
             // Observe controller state AND units preference: a Settings
             // toggle from Metric→Imperial mid-walk must re-render the
@@ -438,7 +453,7 @@ class WalkTrackingService : Service() {
             // Stop it so we don't leave a started-but-unpromoted service
             // lingering, matching the null-intent bail path above.
             Log.w(TAG, "ignoring $action — no active walk pipeline")
-            stopSelf()
+            stopSelf(lastStartId)
             return
         }
         when (action) {
@@ -475,7 +490,7 @@ class WalkTrackingService : Service() {
                 // intent must not leave a started-but-unpromoted service
                 // lingering.
                 Log.w(TAG, "ignoring seek glance — no active walk pipeline")
-                stopSelf()
+                stopSelf(lastStartId)
             }
             SeekGlanceAction.StoreAndRender -> {
                 latestSeekGlance = seekGlanceFromExtras(
@@ -505,7 +520,7 @@ class WalkTrackingService : Service() {
         when (action) {
             HonorCommandAction.StopNoPipeline -> {
                 Log.w(TAG, "ignoring an Honor command — no active walk pipeline")
-                stopSelf()
+                stopSelf(lastStartId)
             }
             HonorCommandAction.Ignore -> Log.i(TAG, "Honor command ignored (redelivered=$redelivered)")
             HonorCommandAction.Apply -> {
@@ -540,7 +555,7 @@ class WalkTrackingService : Service() {
         when (action) {
             UiAudioGateAction.StopNoPipeline -> {
                 Log.w(TAG, "ignoring a UI audio gate — no active walk pipeline")
-                stopSelf()
+                stopSelf(lastStartId)
             }
             UiAudioGateAction.Ignore -> Log.i(TAG, "UI audio gate ignored (redelivered=$redelivered)")
             UiAudioGateAction.Apply -> {
@@ -569,7 +584,7 @@ class WalkTrackingService : Service() {
         when (decision) {
             SeekIntentAction.StopNoPipeline -> {
                 Log.w(TAG, "ignoring a seek intent — no active walk pipeline")
-                stopSelf()
+                stopSelf(lastStartId)
             }
             SeekIntentAction.Ignore -> Log.i(TAG, "seek intent ignored (redelivered=$redelivered)")
             SeekIntentAction.Apply -> applySeekIntent(action, intent)
@@ -918,15 +933,15 @@ class WalkTrackingService : Service() {
      */
     internal enum class SeekGlanceAction { StopNoPipeline, StoreAndRender }
 
-    /** The walk-uuid replay guard on [StartAction.StartFresh] (plan U17's `:tracker` rules). */
+    /** The replay guard on [StartAction.StartFresh] (plan U17's `:tracker` rules). */
     internal enum class FreshStartAction {
-        /** No uuid, or one Room has never seen: insert the walk. */
+        /** A start the walker has just made, for a walk Room has never seen: insert it. */
         Insert,
 
         /** A redelivered start whose walk is still unfinished: adopt it, as any restored walk. */
         AdoptExisting,
 
-        /** A redelivered start whose walk, or its Honor marker, shows it finished. */
+        /** A redelivered start with no unfinished walk, or one whose Honor marker shows it finished. */
         StopFinished,
     }
 
@@ -1339,22 +1354,23 @@ class WalkTrackingService : Service() {
         // ─── U17 Honor (plan docs/plans/2026-09-29-001-feat-honor-groundwork-own-shared-walks-plan.md U17) ───
 
         /**
-         * The uuid replay guard for [StartAction.StartFresh]. The OS's
+         * The replay guard for [StartAction.StartFresh]. The OS's
          * redelivery is the main revival after an OEM kill, and it replays
          * the original fresh start: Room, not the stale extras, says what
          * that start still means. [walkWithUuid] is the walk under the
          * start's uuid; [hasHonorMarker] whether that uuid survives only in
          * its Honor marker (a finished walk the walker has since deleted).
+         * A [redelivered] start never inserts: a wander names no uuid, and a
+         * deleted walk leaves nothing to look up (issue #257).
          */
         internal fun decideFreshStart(
-            walkUuid: String?,
             walkWithUuid: Walk?,
             hasHonorMarker: Boolean,
+            redelivered: Boolean,
         ): FreshStartAction = when {
-            walkUuid == null -> FreshStartAction.Insert
             walkWithUuid != null && walkWithUuid.endTimestamp == null -> FreshStartAction.AdoptExisting
             walkWithUuid != null -> FreshStartAction.StopFinished
-            hasHonorMarker -> FreshStartAction.StopFinished
+            hasHonorMarker || redelivered -> FreshStartAction.StopFinished
             else -> FreshStartAction.Insert
         }
 
@@ -1505,7 +1521,11 @@ class WalkTrackingService : Service() {
          * start is an ordinary one and the controller starts it as a wander,
          * and a seek start is the UI-process seek it has always been.
          */
-        internal fun startExtrasFrom(intent: Intent?, honorEnabled: Boolean): TrackerStartExtras {
+        internal fun startExtrasFrom(
+            intent: Intent?,
+            honorEnabled: Boolean,
+            redelivered: Boolean = false,
+        ): TrackerStartExtras {
             val wayId = intent?.getStringExtra(EXTRA_HONOR_WAY_ID)?.takeIf { honorEnabled }
             val honor = wayId?.let {
                 HonorStart(
@@ -1529,6 +1549,7 @@ class WalkTrackingService : Service() {
                 honorGlanceUnits = intent?.getStringExtra(EXTRA_HONOR_GLANCE_UNITS)
                     ?.takeIf { honor != null }
                     ?.let { name -> UnitSystem.entries.firstOrNull { it.name == name } },
+                isRedelivered = redelivered,
             )
         }
 

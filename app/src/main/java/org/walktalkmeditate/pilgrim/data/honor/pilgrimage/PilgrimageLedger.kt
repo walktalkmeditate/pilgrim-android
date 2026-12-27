@@ -18,6 +18,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.data.honor.WayStore
+import org.walktalkmeditate.pilgrim.data.honor.readForRewrite
 import org.walktalkmeditate.pilgrim.domain.honor.WayDateSerializer
 import org.walktalkmeditate.pilgrim.domain.honor.WayJson
 import org.walktalkmeditate.pilgrim.domain.honor.WayStage
@@ -262,8 +263,8 @@ class PilgrimageLedgerStore @Inject constructor(private val wayStore: WayStore) 
 
     /**
      * Null when there is no ledger, the route id is refused, or the file
-     * doesn't read or decode, as iOS's `try?` reads it. The next record then
-     * starts afresh over it (pilgrim-ios #120 item 5, matched as shipped).
+     * doesn't read or decode, as iOS's `try?` reads it. A record never
+     * writes over such a file ([update]).
      */
     fun load(routeId: String): PilgrimageLedger? = wayStore.ledgerFile(routeId)?.let(::read)
 
@@ -321,12 +322,13 @@ class PilgrimageLedgerStore @Inject constructor(private val wayStore: WayStore) 
 
     /**
      * Every write's read-modify-write, under both locks, released in
-     * reverse. [change] gets the ledger as it stands (null when absent or
-     * unreadable) and returns what to write, or null for nothing. It must
+     * reverse. [change] gets the ledger as it stands (null when absent, or
+     * damaged and set aside: [readForRewrite]) and returns what to write, or
+     * null for nothing. It must
      * not call back into the store: the file lock is the whole process's,
      * so a nested write would throw instead of waiting.
      *
-     * @throws IOException when the folder, the lock or the write fails.
+     * @throws IOException when the folder, the lock, the read or the write fails.
      */
     internal fun update(routeId: String, change: (PilgrimageLedger?) -> PilgrimageLedger?) {
         val file = wayStore.ledgerFile(routeId) ?: return
@@ -335,7 +337,8 @@ class PilgrimageLedgerStore @Inject constructor(private val wayStore: WayStore) 
             Files.createDirectories(lockFile.parentFile!!.toPath())
             FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
                 channel.lock().use {
-                    val changed = change(read(file)) ?: return
+                    val current = readForRewrite(file) { WayJson.decode(PilgrimageLedger.serializer(), it) }
+                    val changed = change(current) ?: return
                     val text = WayJson.encode(PilgrimageLedger.serializer(), changed)
                     wayStore.writePilgrimageFile(file, text.toByteArray(Charsets.UTF_8))
                 }

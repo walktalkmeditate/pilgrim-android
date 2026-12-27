@@ -226,7 +226,13 @@ class HonorFinalizer internal constructor(
         }
     }
 
+    /**
+     * An own walk's Way is listed when its walk finalizes, so a crash on a
+     * first honoring leaves it only in staging, and on a later one leaves
+     * the listed build older than the one walked (pilgrim-ios #107).
+     */
     private fun finalizeRecovered(walkUuid: String, session: HonorSessionEntity, endedAt: Long) {
+        if (session.sourceKind == HonorSourceKind.OWN_WALK) wayStore.promoteStaged(walkUuid)
         if (wayStore.load(session.wayId) != null) {
             link(walkUuid, session.wayId, arrival = null)
             recordStage(session, endedAt)

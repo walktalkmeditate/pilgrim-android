@@ -417,7 +417,7 @@ class WalkLifecycleObserverTest {
     }
 
     @Test
-    fun `a first honoring's reply still recording at walk end is lost, though its Way is listed by then`() =
+    fun `a first honoring's reply still recording at walk end is kept`() =
         runBlocking {
             val walkId = repository.startWalk(startTimestamp = 0L, intention = null).id
             startLiveRecordingFor(walkId)
@@ -429,7 +429,10 @@ class WalkLifecycleObserverTest {
             transitionTo(WalkState.Finished(WalkAccumulator(walkId = walkId, startedAt = 0L), endedAt = 100_000L))
             awaitReplyTaken()
 
-            assertEquals(1 to emptyMap<Int, String>(), repository.voiceRecordingsFor(walkId).size to store.replies(OWN_WAY_ID))
+            assertEquals(
+                mapOf(2 to repository.voiceRecordingsFor(walkId).single().fileRelativePath),
+                store.replies(OWN_WAY_ID),
+            )
         }
 
     // ─── A card's "Sit?" offer (parity spec E §12) ───────────────────────────

@@ -17,16 +17,8 @@ data class PendingReply(
     val walkId: Long,
     val wayId: String,
     val momentId: String,
-    /**
-     * Whether the Way had its own listed folder when "reply here" was
-     * tapped. A reply files only into that folder, never into staging, so a
-     * first honoring of an own walk loses its replies, the one still
-     * recording at walk end included, though the finalize step lists the Way
-     * moments before that last one lands (pilgrim-ios #98, matched). A share
-     * is listed from acceptance, and a stage with its package, so their
-     * first honorings keep them.
-     */
-    val listed: Boolean,
+    /** The recording behind an own walk's voice, which its reply is filed under; null for any other moment. */
+    val recordingPath: String? = null,
 )
 
 /**
@@ -42,14 +34,10 @@ data class PendingReply(
  */
 @Singleton
 class HonorReplies internal constructor(
-    private val isListed: (wayId: String) -> Boolean,
-    private val setReply: (wayId: String, originN: Int, relativePath: String) -> Unit,
+    private val setReply: (wayId: String, originN: Int, relativePath: String, originPath: String?) -> Unit,
 ) {
     @Inject
-    constructor(wayStore: WayStore) : this(
-        isListed = { wayStore.load(it) != null },
-        setReply = wayStore::setReply,
-    )
+    constructor(wayStore: WayStore) : this(setReply = wayStore::setReply)
 
     private val _pending = MutableStateFlow<PendingReply?>(null)
     val pending: StateFlow<PendingReply?> = _pending.asStateFlow()
@@ -60,8 +48,8 @@ class HonorReplies internal constructor(
     val filed: StateFlow<Long> = _filed.asStateFlow()
 
     /** iOS `replyHere(to:)`'s first step. An ordinary take already recording becomes the reply (pilgrim-ios #99, matched). */
-    fun arm(walkId: Long, wayId: String, momentId: String) {
-        _pending.value = PendingReply(walkId, wayId, momentId, listed = isListed(wayId))
+    fun arm(walkId: Long, wayId: String, momentId: String, recordingPath: String? = null) {
+        _pending.value = PendingReply(walkId, wayId, momentId, recordingPath)
     }
 
     /** The recorder never started, so no completed recording will come to take the origin. */
@@ -69,7 +57,11 @@ class HonorReplies internal constructor(
         _pending.value?.takeIf { it.walkId == walkId }?.let { _pending.compareAndSet(it, null) }
     }
 
-    /** A discarded walk files no reply (iOS `cancel()`); it was the only walk that could hold one. */
+    /**
+     * A discarded walk files no reply (iOS `cancel()`), and a take that kept
+     * nothing answers nothing, or the walk's next plain take would be filed
+     * as the answer (pilgrim-ios #99). One walk at a time can hold one.
+     */
     fun clear() {
         _pending.value = null
     }
@@ -77,19 +69,16 @@ class HonorReplies internal constructor(
     /**
      * iOS `recordReplyIfPending`: files [recording] under the origin voice's
      * own `n`, or a stage's closing line's reserved −1 (pilgrimage-stage spec
-     * P3 §13), clearing the origin first. A write into a missing folder fails
-     * silently, as iOS's `try?` does. A take that never saved files nothing
-     * and leaves the origin armed for the walk's next recording (pilgrim-ios
-     * #99, matched): no caller reaches here without a saved row.
+     * P3 §13), clearing the origin first. A failed write is silent, as iOS's
+     * `try?` is. No caller reaches here without a saved row.
      */
     fun fileIfPending(recording: VoiceRecording) {
         val origin = _pending.value ?: return
         if (origin.walkId != recording.walkId) return
         val n = voiceOriginIndex(origin.momentId) ?: return
         if (!_pending.compareAndSet(origin, null)) return
-        if (!origin.listed) return
         try {
-            setReply(origin.wayId, n, recording.fileRelativePath)
+            setReply(origin.wayId, n, recording.fileRelativePath, origin.recordingPath)
             _filed.update { it + 1 }
         } catch (_: IOException) {
             // iOS `try?`: the reply's recording stays an ordinary walk recording.
@@ -100,7 +89,7 @@ class HonorReplies internal constructor(
 
     companion object {
         /** Arms nothing it can file: for callers built outside Hilt with no Honor in play. */
-        fun inert() = HonorReplies(isListed = { false }, setReply = { _, _, _ -> })
+        fun inert() = HonorReplies(setReply = { _, _, _, _ -> })
     }
 }
 
