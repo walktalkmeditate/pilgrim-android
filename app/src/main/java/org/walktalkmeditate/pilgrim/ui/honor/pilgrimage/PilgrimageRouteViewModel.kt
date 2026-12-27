@@ -709,34 +709,54 @@ class PilgrimageRouteViewModel internal constructor(
         savedState[KEY_FOCUS_APPLIED] = true
     }
 
-    /** The in-memory catalog when the service holds one (the catalog of the tap); a new process reads it in [resolve]. */
+    /** The in-memory catalog when the service holds one (the catalog of the tap); anything it can't say is [resolve]'s. */
     private fun openingState(): PilgrimageRouteUiState {
         val id = routeId ?: return PilgrimageRouteUiState.Gone
-        val held = catalogs.catalog.value ?: return PilgrimageRouteUiState.Resolving
-        return readyOrGone(held, id)
+        return listed(catalogs.catalog.value, id) ?: PilgrimageRouteUiState.Resolving
     }
 
+    /**
+     * From a catalog that needs no fetch when one lists the route. Else a
+     * route on the phone opens whatever the catalog says of it, and waits
+     * for no signal: from the last catalog saved, or as its own package
+     * describes it (pilgrim-ios #121). Any other route needs a catalog that
+     * lists it.
+     */
     private suspend fun resolve() {
         val id = routeId ?: return
-        val catalog = try {
-            catalogs.load()
-        } catch (e: PilgrimageException) {
-            null
-        }
-        _state.value = catalog?.let { readyOrGone(it, id) } ?: PilgrimageRouteUiState.Gone
+        val held = catalogs.catalog.value
+        _state.value = listed(held ?: catalogs.saved(anyAge = false), id)
+            ?: installed(id)?.let {
+                listed(held ?: catalogs.saved(anyAge = true), id) ?: ready(PilgrimageCatalogModel.entry(it), it.release)
+            }
+            ?: listed(held ?: loadedCatalog(), id)
+            ?: PilgrimageRouteUiState.Gone
     }
 
+    private suspend fun installed(id: String): PilgrimagePackageManager.Installed? {
+        var installed: PilgrimagePackageManager.Installed? = null
+        failureOf(PilgrimageError.CATALOG_UNREACHABLE) { installed = packages.installed() }
+        return installed?.takeIf { it.routeId == id }
+    }
+
+    private suspend fun loadedCatalog(): PilgrimageCatalog? = try {
+        catalogs.load()
+    } catch (e: PilgrimageException) {
+        null
+    }
+
+    private fun listed(catalog: PilgrimageCatalog?, id: String): PilgrimageRouteUiState? =
+        catalog?.routes?.firstOrNull { it.id == id }?.let { ready(it, catalog.release) }
+
     /** A ready page is held by its opening reload, which the init block runs and releases. */
-    private fun readyOrGone(catalog: PilgrimageCatalog, id: String): PilgrimageRouteUiState {
-        val entry = catalog.routes.firstOrNull { it.id == id } ?: return PilgrimageRouteUiState.Gone
-        val page = PilgrimageRoutePage(
+    private fun ready(entry: PilgrimageCatalogEntry, release: String) = PilgrimageRouteUiState.Ready(
+        PilgrimageRoutePage(
             entry = entry,
-            release = catalog.release,
+            release = release,
             showRedrawNotice = savedState.get<Boolean>(KEY_REDRAW_NOTICE) == true,
             holds = 1,
-        )
-        return PilgrimageRouteUiState.Ready(page)
-    }
+        ),
+    )
 
     private fun updatePage(change: (PilgrimageRoutePage) -> PilgrimageRoutePage) {
         _state.update { state -> (state as? PilgrimageRouteUiState.Ready)?.let { PilgrimageRouteUiState.Ready(change(it.page)) } ?: state }

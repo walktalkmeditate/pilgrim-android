@@ -75,19 +75,18 @@ class CameraFitDecisionTest {
     }
 
     @Test
-    fun `a raw inset change that clamps to the same padding still refits`() {
-        // pilgrim-ios #94, matched as shipped: iOS compares the raw inset.
+    fun `an inset change that clamps to the same padding leaves the map where the walker put it`() {
+        // pilgrim-ios #94: a card growing past the clamp changes nothing the fit can use.
         assertEquals(
-            fitWithBottom(200.0),
-            decide(insetDp = 350.0, heightDp = 400.0, lastApplied = AppliedCameraFit(route, 300.0)),
+            CameraFitDecision.SkipUnchanged,
+            decide(insetDp = 350.0, heightDp = 400.0, lastApplied = AppliedCameraFit(route, 160.0)),
         )
     }
 
     @Test
-    fun `a sub-point inset change refits because there is no tolerance`() {
-        // Unlike the follow path's 0.5 guard.
+    fun `a sub-point inset change is no change, as on the follow path`() {
         assertEquals(
-            fitWithBottom(240.25),
+            CameraFitDecision.SkipUnchanged,
             decide(insetDp = 200.25, lastApplied = AppliedCameraFit(route, 200.0)),
         )
     }

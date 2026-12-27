@@ -82,6 +82,10 @@ class MapboxTileRegionLoader internal constructor(
 
     private val cache = TileStoreCache(startRead = ::read)
 
+    /** Removals the store hasn't answered yet, and whether a release waits for them. */
+    private var pendingRemovals = 0
+    private var releaseWaits = false
+
     init {
         require(scope.coroutineContext[CoroutineExceptionHandler] != null) {
             "the tiles scope needs an exception handler, or a failed hop crashes the UI process"
@@ -146,11 +150,51 @@ class MapboxTileRegionLoader internal constructor(
         cache.refreshRegions(completion)
     }
 
-    /** Fire-and-forget, as the SDK's removal is: a load of the same id still pending fails as cancelled. */
+    /** Fire-and-forget to the caller: a load of the same id still pending fails as cancelled. */
     @MainThread
     override fun removeRegion(id: String) {
-        mapboxCall { open().store.removeTileRegion(id) } ?: return
+        removing { answered -> open().store.removeTileRegion(id) { answered() } } ?: return
         cache.regionRemoved(id)
+    }
+
+    /**
+     * The store moves a removed region's tiles to its ambient cache, which
+     * has no limit, so clearing that is what frees them. It waits for the
+     * removals, or it would clear the cache before they reach it.
+     */
+    @MainThread
+    override fun releaseRemoved() {
+        checkMainThread()
+        releaseWaits = true
+        releaseOnceRemoved()
+    }
+
+    @MainThread
+    override fun removeStylePacks() {
+        for (pack in StylePackRequest.entries) {
+            removing { answered -> open().offline.removeStylePack(styleUri(pack)) { answered() } } ?: return
+        }
+        cache.packsRemoved()
+    }
+
+    /** A removal's SDK call, counted until the store answers it; null when the call threw. */
+    private fun removing(call: (answered: () -> Unit) -> Unit): Unit? {
+        val started = mapboxCall {
+            call {
+                onMain {
+                    pendingRemovals -= 1
+                    releaseOnceRemoved()
+                }
+            }
+        }
+        if (started != null) pendingRemovals += 1
+        return started
+    }
+
+    private fun releaseOnceRemoved() {
+        if (!releaseWaits || pendingRemovals > 0) return
+        releaseWaits = false
+        mapboxCall { open().store.clearAmbientCache { } }
     }
 
     @MainThread

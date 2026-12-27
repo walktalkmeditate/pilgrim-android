@@ -193,6 +193,7 @@ class PilgrimageRouteFocusTest {
 
         val vm = world.routeViewModel(saved = linkState(routeId = NORTE_ID, focus = 0))
 
+        waitUntil("the phone is read") { vm.state.value != PilgrimageRouteUiState.Resolving }
         assertEquals(PilgrimageRouteUiState.Gone, vm.state.value)
         assertNull(vm.alert.value)
     }

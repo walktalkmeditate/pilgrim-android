@@ -124,7 +124,7 @@ class PilgrimageCatalogService internal constructor(
     suspend fun load(force: Boolean = false): PilgrimageCatalog = withContext(ioDispatcher) {
         loadLock.withLock {
             val cached = readCache()
-            if (!force && cached != null && clock.now() - cached.fetchedAt < CACHE_LIFETIME_MILLIS) {
+            if (!force && cached != null && isFresh(cached)) {
                 return@withLock published(cached.catalog)
             }
             // iOS's `catch`: any refusal falls back to the cache, or to the one error.
@@ -143,6 +143,13 @@ class PilgrimageCatalogService internal constructor(
             }
         }
     }
+
+    /** The catalog saved here, under a day old unless [anyAge], asking no one; [catalog] stays as it was. */
+    suspend fun saved(anyAge: Boolean): PilgrimageCatalog? = withContext(ioDispatcher) {
+        readCache()?.takeIf { anyAge || isFresh(it) }?.catalog
+    }
+
+    private fun isFresh(cached: Cached): Boolean = clock.now() - cached.fetchedAt < CACHE_LIFETIME_MILLIS
 
     /**
      * iOS `routePreview(entry:release:)` (`PilgrimageCatalogService.swift:179-192@7c200bf`,

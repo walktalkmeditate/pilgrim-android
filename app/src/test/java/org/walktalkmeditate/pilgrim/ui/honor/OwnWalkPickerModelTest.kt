@@ -34,6 +34,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
 import org.walktalkmeditate.pilgrim.data.entity.Walk
+import org.walktalkmeditate.pilgrim.data.pilgrim.FakeArchivedWalkRegistry
 import org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem
@@ -94,7 +95,16 @@ class OwnWalkPickerModelTest {
             walk(5, startTimestamp = 5_000L, distanceMeters = 900.0, finished = false),
         )
 
-        assertEquals(listOf(3L, 1L), OwnWalkPickerModel.eligible(walks).map { it.id })
+        assertEquals(listOf(3L, 1L), OwnWalkPickerModel.eligible(walks, archived = emptySet()).map { it.id })
+    }
+
+    // pilgrim-ios #110: an archived walk keeps its distance but not its route.
+    @Test
+    fun `an archived walk is not offered to walk again`() {
+        val kept = walk(1, startTimestamp = 1_000L, distanceMeters = 500.0)
+        val archived = walk(2, startTimestamp = 2_000L, distanceMeters = 800.0)
+
+        assertEquals(listOf(1L), OwnWalkPickerModel.eligible(listOf(kept, archived), archived = setOf(archived.uuid)).map { it.id })
     }
 
     @Test
@@ -102,8 +112,8 @@ class OwnWalkPickerModelTest {
         val named = walk(1, startTimestamp = 1_700_000_000_000L, distanceMeters = 1_100.0, intention = "  for her  ")
         val unnamed = walk(2, startTimestamp = 1_700_000_000_000L, distanceMeters = 1_100.0, intention = "   ")
 
-        val metric = OwnWalkPickerModel.rows(listOf(named, unnamed), UnitSystem.Metric, utc, Locale.US)
-        val imperial = OwnWalkPickerModel.rows(listOf(named), UnitSystem.Imperial, utc, Locale.US)
+        val metric = OwnWalkPickerModel.rows(listOf(named, unnamed), emptySet(), UnitSystem.Metric, utc, Locale.US)
+        val imperial = OwnWalkPickerModel.rows(listOf(named), emptySet(), UnitSystem.Imperial, utc, Locale.US)
 
         assertEquals("for her", metric[0].title)
         assertEquals("Nov 14, 2023", metric[1].title)
@@ -136,10 +146,21 @@ class OwnWalkPickerModelTest {
         assertFalse(vm.showsUnwalkable.value)
     }
 
-    // pilgrim-ios #110, matched: an archived walk keeps its distance but not
-    // its route, so the picker lists it and every tap ends in the alert.
     @Test
-    fun `an archived walk is listed, and a tap on it raises the alert and keeps the picker up`() = runTest(dispatcher) {
+    fun `archiving a walk takes it off the list`() = runTest(dispatcher) {
+        h.db.walkDao().insert(walk(7, startTimestamp = 1_000L, distanceMeters = 2_400.0))
+        archivedWalks.markArchived("00000000-0000-4000-8000-000000000007", archivedAtEpoch = 1.0)
+        val vm = picker()
+
+        val loaded = wallClock {
+            vm.state.first { it is OwnWalkPickerUiState.Loaded } as OwnWalkPickerUiState.Loaded
+        }
+
+        assertEquals(emptyList<Long>(), loaded.rows.map { it.walkId })
+    }
+
+    @Test
+    fun `a tap on a walk with no route raises the alert and keeps the picker up`() = runTest(dispatcher) {
         h.db.walkDao().insert(walk(7, startTimestamp = 1_000L, distanceMeters = 2_400.0))
         val vm = picker()
         val loaded = wallClock {
@@ -185,10 +206,13 @@ class OwnWalkPickerModelTest {
         return id
     }
 
+    private val archivedWalks = FakeArchivedWalkRegistry()
+
     private fun picker(): OwnWalkPickerViewModel =
         OwnWalkPickerViewModel(
             repository = h.repository,
             unitsPreferences = FakeUnitsPreferencesRepository(),
+            archivedWalks = archivedWalks,
             ownWalkWays = OwnWalkWays(
                 h.repository,
                 VoiceRecordingFileSystem(context),

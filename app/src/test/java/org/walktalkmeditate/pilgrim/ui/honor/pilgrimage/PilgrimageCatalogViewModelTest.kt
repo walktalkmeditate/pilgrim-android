@@ -195,29 +195,90 @@ class PilgrimageCatalogViewModelTest {
 
     /** P4 §3.2, correction 6: three faces, and an index with no routes is unreachable too. */
     @Test
-    fun `the spinner shows only while nothing is held, the list whenever a route is, and the unreachable copy otherwise`() {
-        val listed = PilgrimageCatalog("v1.7.0", listOf(entry))
-        val empty = PilgrimageCatalog("v1.7.0", emptyList())
+    fun `the list shows whenever a route is held, the spinner while a load runs with none, and the unreachable copy otherwise`() {
+        val listed = groups(PilgrimageCatalog("v1.7.0", listOf(entry)))
+        val empty = groups(PilgrimageCatalog("v1.7.0", emptyList()))
 
-        assertEquals(PilgrimageCatalogFace.Spinner, PilgrimageCatalogModel.face(isLoading = true, catalog = null, failure = null))
+        assertEquals(PilgrimageCatalogFace.Spinner, PilgrimageCatalogModel.face(groups(null), isLoading = true, failure = null))
         assertEquals(
             "a reload over a held list keeps the list",
             PilgrimageCatalogFace.Listing(listed, failure = null),
-            PilgrimageCatalogModel.face(isLoading = true, catalog = listed, failure = null),
+            PilgrimageCatalogModel.face(listed, isLoading = true, failure = null),
         )
         assertEquals(
             PilgrimageCatalogFace.Unreachable(PilgrimageError.CATALOG_UNREACHABLE),
-            PilgrimageCatalogModel.face(isLoading = false, catalog = null, failure = PilgrimageError.CATALOG_UNREACHABLE),
+            PilgrimageCatalogModel.face(groups(null), isLoading = false, failure = PilgrimageError.CATALOG_UNREACHABLE),
         )
         assertEquals(
             PilgrimageCatalogFace.Unreachable(PilgrimageError.CATALOG_UNREACHABLE),
-            PilgrimageCatalogModel.face(isLoading = false, catalog = empty, failure = null),
+            PilgrimageCatalogModel.face(empty, isLoading = false, failure = null),
         )
         assertEquals(
             "the rust line rides only above a list",
             PilgrimageCatalogFace.Listing(listed, PilgrimageError.CATALOG_UNREACHABLE),
-            PilgrimageCatalogModel.face(isLoading = false, catalog = listed, failure = PilgrimageError.CATALOG_UNREACHABLE),
+            PilgrimageCatalogModel.face(listed, isLoading = false, failure = PilgrimageError.CATALOG_UNREACHABLE),
         )
+    }
+
+    // ---- The route on this phone (pilgrim-ios #121) ----
+
+    @Test
+    fun `an installed route is listed with no catalog at all`() {
+        val groups = groups(catalog = null, installed = installed(release = "v1.0.0"))
+
+        assertEquals(listOf("on your phone"), groups.map { it.name })
+        assertEquals(listOf("camino-frances"), groups.single().entries.map { it.id })
+        assertEquals(33, groups.single().entries.single().stageCount)
+    }
+
+    /** Its own release goes with it: against the catalog's it would offer an Update the catalog has no files for. */
+    @Test
+    fun `an installed route the catalog drops keeps its door, at its own release`() {
+        val norte = entry.copy(id = "camino-norte")
+        val catalog = PilgrimageCatalog("v2.0.0", listOf(norte))
+        val installed = installed(release = "v1.0.0")
+
+        val entries = groups(catalog, installed).flatMap { it.entries }
+
+        assertEquals(listOf("camino-frances", "camino-norte"), entries.map { it.id })
+        assertEquals("v1.0.0", PilgrimageCatalogModel.release(entries.first(), catalog, installed))
+        assertEquals("v2.0.0", PilgrimageCatalogModel.release(norte, catalog, installed))
+    }
+
+    @Test
+    fun `an installed route the catalog lists appears once`() {
+        val catalog = PilgrimageCatalog("v2.0.0", listOf(entry))
+
+        assertEquals(catalog.groups, groups(catalog, installed(release = "v1.0.0")))
+        assertEquals("v2.0.0", PilgrimageCatalogModel.release(entry, catalog, installed(release = "v1.0.0")))
+    }
+
+    @Test
+    fun `offline with no cache, the route on the phone is listed with its progress, under the rust line`() {
+        world.install()
+        world.harness.ledgers.save(walked("camino-frances"))
+        world.unstubIndex()
+
+        val vm = loaded(world.catalogViewModel())
+
+        val face = faceOf(vm) as PilgrimageCatalogFace.Listing
+        assertEquals(listOf("camino-frances"), face.groups.flatMap { it.entries }.map { it.id })
+        assertEquals(PilgrimageError.CATALOG_UNREACHABLE, face.failure)
+        assertEquals(setOf("camino-frances"), vm.state.value.ledgers.keys)
+    }
+
+    @Test
+    fun `the route on the phone is listed while the catalog is still being fetched`() {
+        world.install()
+        val fetch = world.harness.stubs.hold(PilgrimageScreensWorld.INDEX_PATH)
+
+        val vm = world.catalogViewModel()
+        fetch.awaitArrival()
+
+        assertTrue(vm.state.value.isLoading)
+        assertEquals(listOf("camino-frances"), (faceOf(vm) as PilgrimageCatalogFace.Listing).groups.flatMap { it.entries }.map { it.id })
+        fetch.release()
+        loaded(vm)
     }
 
     /** P4 §3.3: Swift's `prefix(1)` is one grapheme, which `take(1)` would split. */
@@ -238,7 +299,7 @@ class PilgrimageCatalogViewModelTest {
         val vm = loaded(world.catalogViewModel())
 
         assertNull(vm.catalog.value)
-        val face = PilgrimageCatalogModel.face(vm.state.value.isLoading, vm.catalog.value, vm.state.value.failure)
+        val face = faceOf(vm)
         assertEquals(PilgrimageCatalogFace.Unreachable(PilgrimageError.CATALOG_UNREACHABLE), face)
         assertEquals("the routes are out of reach right now", resources.getString(lineOf(face)))
     }
@@ -254,8 +315,8 @@ class PilgrimageCatalogViewModelTest {
         vm.load(force = true)
         loaded(vm)
 
-        val face = PilgrimageCatalogModel.face(vm.state.value.isLoading, vm.catalog.value, vm.state.value.failure)
-        assertEquals(PilgrimageCatalogFace.Listing(vm.catalog.value!!, PilgrimageError.CATALOG_UNREACHABLE), face)
+        val face = faceOf(vm)
+        assertEquals(PilgrimageCatalogFace.Listing(vm.catalog.value!!.groups, PilgrimageError.CATALOG_UNREACHABLE), face)
     }
 
     @Test
@@ -340,7 +401,7 @@ class PilgrimageCatalogViewModelTest {
         assertEquals("still the spinner", PilgrimageCatalogFace.Spinner, faceOf(vm))
         secondAnswer.countDown()
         loaded(vm)
-        assertEquals(PilgrimageCatalogFace.Listing(vm.catalog.value!!, failure = null), faceOf(vm))
+        assertEquals(PilgrimageCatalogFace.Listing(vm.catalog.value!!.groups, failure = null), faceOf(vm))
     }
 
     /** P4 §3.4: only "try again" reaches past a fresh cache. */
@@ -367,7 +428,10 @@ class PilgrimageCatalogViewModelTest {
     }
 
     private fun faceOf(vm: PilgrimageCatalogViewModel): PilgrimageCatalogFace =
-        PilgrimageCatalogModel.face(vm.state.value.isLoading, vm.catalog.value, vm.state.value.failure)
+        vm.state.value.let { PilgrimageCatalogModel.face(groups(vm.catalog.value, it.installed), it.isLoading, it.failure) }
+
+    private fun groups(catalog: PilgrimageCatalog?, installed: PilgrimagePackageManager.Installed? = null) =
+        PilgrimageCatalogModel.groups(resources, catalog, installed)
 
     private fun lineOf(face: PilgrimageCatalogFace): Int =
         PilgrimageCopy.line((face as PilgrimageCatalogFace.Unreachable).error)

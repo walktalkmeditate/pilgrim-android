@@ -414,10 +414,38 @@ class PilgrimageRouteViewModelTest {
         assertFalse(PilgrimageRouteModel.isBusy(vm.phase.value, vm.tilesPhase.value, page.isHeld))
     }
 
+    /** pilgrim-ios #121: its page is the only way to walk its next stage, and to remove it. */
+    @Test
+    fun `the route on the phone opens with the catalog out of reach, at its own release`() {
+        world.install()
+        world.unstubIndex()
+
+        val page = settled(world.routeViewModel())
+
+        assertEquals(ROUTE_ID, page.entry.id)
+        assertEquals(RELEASE, page.release)
+        assertFalse(page.hasUpdate)
+        assertTrue(page.isInstalled)
+    }
+
+    @Test
+    fun `the route on the phone opens though the catalog in hand has dropped it`() {
+        world.install()
+        world.stubIndex(PilgrimageScreensWorld.index(routes = listOf(NORTE_ID to "Norte")))
+        world.holdCatalog()
+
+        val page = settled(world.routeViewModel())
+
+        assertEquals(ROUTE_ID, page.entry.id)
+        assertFalse(page.hasUpdate)
+    }
+
     @Test
     fun `a route the catalog no longer lists closes the page, held, restored, or out of reach`() {
         world.holdCatalog()
-        assertEquals(PilgrimageRouteUiState.Gone, world.routeViewModel(routeId = NORTE_ID).state.value)
+        val held = world.routeViewModel(routeId = NORTE_ID)
+        waitUntil("the phone is read") { held.state.value != PilgrimageRouteUiState.Resolving }
+        assertEquals(PilgrimageRouteUiState.Gone, held.state.value)
 
         world.newProcessCatalogService()
         val restored = world.routeViewModel(routeId = NORTE_ID)

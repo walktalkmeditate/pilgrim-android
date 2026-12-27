@@ -52,12 +52,9 @@ internal val SmoothStepEasing = Easing { fraction ->
 internal const val ZOOM_HOLD_MS = 800L
 
 /**
- * Camera ease duration for every Walk Summary bounds fit: the Zoomed →
- * Revealed ease, and the timeline-bar segment taps and deselects after it.
- * iOS writes `cameraDuration` only in the reveal sequence
- * (`WalkSummaryView.swift:428,432@7c200bf`) and never resets it, so its
- * segment fits ease over the same 2.5 s. Matched as shipped; asked
- * upstream as pilgrim-ios #95.
+ * Camera ease duration for the Zoomed → Revealed ease alone. The
+ * timeline bar's segment taps and deselects after it ease as any other fit
+ * does (pilgrim-ios #95).
  */
 internal const val REVEAL_CAMERA_EASE_MS = 2_500L
 

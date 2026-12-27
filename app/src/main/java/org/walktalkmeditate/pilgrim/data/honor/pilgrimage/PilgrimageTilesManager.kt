@@ -397,25 +397,33 @@ class PilgrimageTilesManager internal constructor(
 
     // ---- Lifecycle --------------------------------------------------------------
 
-    /** Cancels any save, then every region with the route's prefix goes. The style packs are shared and stay (D5, matched). */
+    /** Cancels any save, then every region with the route's prefix goes, and the disk they held. */
     override fun remove(routeId: String) {
         post {
             cancel()
             val prefix = PilgrimageTilesCorridor.regionPrefix(routeId)
-            for (region in loader.regions()) {
-                if (region.id.startsWith(prefix)) loader.removeRegion(region.id)
-            }
+            removeRegions { it.startsWith(prefix) }
         }
+    }
+
+    /**
+     * The disk is given back only when something went: the same cache holds
+     * maps the walker has looked at online. The style packs are shared by
+     * every region, so they go with the last (pilgrim-ios #124).
+     */
+    private fun removeRegions(isUnwanted: (id: String) -> Boolean) {
+        val unwanted = loader.regions().map { it.id }.filter(isUnwanted)
+        if (unwanted.isEmpty()) return
+        unwanted.forEach(loader::removeRegion)
+        if (loader.regions().none { it.id.startsWith(WayStore.STAGE_ID_PREFIX) }) loader.removeStylePacks()
+        loader.releaseRemoved()
     }
 
     /** Update's retired indices, the range the package manager retires. Nothing is downloaded on the walker's behalf. */
     override fun removeRegions(routeId: String, atOrAbove: Int) {
         post {
             val prefix = PilgrimageTilesCorridor.regionPrefix(routeId)
-            for (region in loader.regions()) {
-                val index = PilgrimageTilesCorridor.stageIndex(region.id, prefix) ?: continue
-                if (index >= atOrAbove.toLong()) loader.removeRegion(region.id)
-            }
+            removeRegions { id -> PilgrimageTilesCorridor.stageIndex(id, prefix)?.let { it >= atOrAbove.toLong() } ?: false }
         }
     }
 
@@ -436,15 +444,13 @@ class PilgrimageTilesManager internal constructor(
     }
 
     private fun sweep(installed: InstalledRoute?) {
-        for (region in loader.regions()) {
-            if (!region.id.startsWith(WayStore.STAGE_ID_PREFIX)) continue
-            if (installed != null) {
-                // Null for another route's region, so one test covers a
-                // foreign prefix and an unreadable index.
-                val index = PilgrimageTilesCorridor.stageIndex(region.id, PilgrimageTilesCorridor.regionPrefix(installed.routeId))
-                if (index != null && index < installed.stageCount.toLong()) continue
-            }
-            loader.removeRegion(region.id)
+        removeRegions { id ->
+            // Null for another route's region, so one test covers a
+            // foreign prefix and an unreadable index.
+            val isInstalled = installed != null &&
+                PilgrimageTilesCorridor.stageIndex(id, PilgrimageTilesCorridor.regionPrefix(installed.routeId))
+                    ?.let { it < installed.stageCount.toLong() } ?: false
+            id.startsWith(WayStore.STAGE_ID_PREFIX) && !isInstalled
         }
     }
 
