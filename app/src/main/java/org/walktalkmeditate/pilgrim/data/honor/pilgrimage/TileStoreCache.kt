@@ -118,6 +118,13 @@ internal class TileStoreCache(private val startRead: (token: Int) -> Unit) {
         onChange?.invoke(TileStoreChange.REGIONS)
     }
 
+    /** As for a region: a read in flight would bring the packs back. */
+    fun packsRemoved() {
+        refreshGeneration += 1
+        cachedPacks = emptySet()
+        onChange?.invoke(TileStoreChange.PACKS)
+    }
+
     /**
      * The store's regions under [token], null when the read failed. A
      * current answer drains every waiter, after the write; it signals only

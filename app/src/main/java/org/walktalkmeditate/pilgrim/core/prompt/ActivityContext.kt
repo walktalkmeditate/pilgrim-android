@@ -39,6 +39,8 @@ data class HonorStoryContext(
     val arrived: Boolean,
     val routeName: String? = null,
     val stageLabel: String? = null,
+    /** The Way was the walker's own earlier walk. */
+    val isOwnWalk: Boolean = false,
 )
 
 data class WalkPractice(

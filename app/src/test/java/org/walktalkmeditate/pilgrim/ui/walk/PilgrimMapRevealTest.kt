@@ -68,14 +68,24 @@ class PilgrimMapRevealTest {
     }
 
     @Test
-    fun summaryFits_includingSegmentTaps_easeOverTheRevealDuration() {
-        // pilgrim-ios #95: iOS never resets `cameraDuration` after the reveal.
+    fun theReveal_easesOverItsOwnDuration() {
         assertEquals(REVEAL_CAMERA_EASE_MS, cameraFitEaseMs(RevealPhase.Revealed))
     }
 
     @Test
+    fun segmentTapsAfterTheReveal_easeAsAnyOtherFit() {
+        // pilgrim-ios #95: the long ease belongs to the reveal alone.
+        assertEquals(400L, cameraFitEaseMs(RevealPhase.Revealed, hasFit = true))
+    }
+
+    @Test
     fun summaryThatCameBackOpen_standsAtItsRouteAtOnce() {
-        assertEquals(0L, cameraFitEaseMs(RevealPhase.Revealed, standsAlready = true))
+        assertEquals(0L, cameraFitEaseMs(RevealPhase.Revealed, cameBackOpen = true))
+    }
+
+    @Test
+    fun segmentTapsOnASummaryThatCameBackOpen_ease() {
+        assertEquals(400L, cameraFitEaseMs(RevealPhase.Revealed, hasFit = true, cameBackOpen = true))
     }
 
     @Test

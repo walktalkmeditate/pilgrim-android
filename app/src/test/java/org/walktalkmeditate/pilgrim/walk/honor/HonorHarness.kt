@@ -28,6 +28,7 @@ import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimageLedgerStore
 import org.walktalkmeditate.pilgrim.domain.Clock
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.WalkMode
+import org.walktalkmeditate.pilgrim.domain.honor.HonorPersistence
 import org.walktalkmeditate.pilgrim.domain.honor.VoiceKind
 import org.walktalkmeditate.pilgrim.domain.honor.Way
 import org.walktalkmeditate.pilgrim.domain.honor.WayCoordinate
@@ -100,7 +101,7 @@ internal class HonorHarness(private val folder: File) {
         media = HonorMediaFiles({ filesRoot }, store),
         releaseFlags = FixedReleaseFlags(honor = honorEnabled),
         clock = clock,
-        arrivalLabel = { title -> "Walked their way: $title" },
+        arrivalLabel = { way -> HonorPersistence.arrivalWaypointLabel(ApplicationProvider.getApplicationContext<Context>().resources, way.title, way.kind) },
         sessionDispatcher = sessionDispatcher,
         tickMillis = 0,
     )

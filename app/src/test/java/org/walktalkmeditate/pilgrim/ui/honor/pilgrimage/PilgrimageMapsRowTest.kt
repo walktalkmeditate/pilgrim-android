@@ -118,13 +118,13 @@ class PilgrimageMapsRowTest {
         assertTrue(top(line) > top(saved))
     }
 
-    /** pilgrim-ios #122 item 5, matched: a full disk names voices under "Save maps for the way". */
+    /** pilgrim-ios #122 item 5. */
     @Test
-    fun `a full disk reads the share importer's voices line`() {
+    fun `a full disk speaks of space, not of voices`() {
         show { MapsRow(Status.Partial(saved = 1, of = 2), Phase.Failed(PilgrimageError.DISK_FULL)) }
 
         composeRule.onNodeWithText("Save maps for the way · 1 of 2 saved").assert(isButton()).assertIsEnabled()
-        composeRule.onNodeWithText("not enough space on this phone to save these voices").assertIsDisplayed()
+        composeRule.onNodeWithText("not enough space on this phone").assertIsDisplayed()
     }
 
     @Test

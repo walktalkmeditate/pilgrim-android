@@ -110,7 +110,7 @@ class HonorSession internal constructor(
     private val media: HonorMediaFiles,
     private val releaseFlags: ReleaseFlags,
     private val clock: Clock,
-    private val arrivalLabel: (wayTitle: String) -> String,
+    private val arrivalLabel: (way: Way) -> String,
     // Not the service's Main.immediate scope: onDestroy's runBlocking { stop() }
     // on the main thread would otherwise deadlock on Main-dispatched children.
     private val sessionDispatcher: CoroutineDispatcher,
@@ -141,7 +141,7 @@ class HonorSession internal constructor(
         media = media,
         releaseFlags = releaseFlags,
         clock = clock,
-        arrivalLabel = { title -> HonorPersistence.arrivalWaypointLabel(context.resources, title) },
+        arrivalLabel = { way -> HonorPersistence.arrivalWaypointLabel(context.resources, way.title, way.kind) },
         sessionDispatcher = Dispatchers.IO,
         tickMillis = ENGINE_TICK_MILLIS,
     )
@@ -809,7 +809,7 @@ class HonorSession internal constructor(
                             walkId = walkId,
                             arrival = ritual.arrival,
                             walkedMeters = ritual.walkedMeters,
-                            waypointLabel = arrivalLabel(way.title),
+                            waypointLabel = arrivalLabel(way),
                             at = ritual.at,
                         )
                         if (won) {

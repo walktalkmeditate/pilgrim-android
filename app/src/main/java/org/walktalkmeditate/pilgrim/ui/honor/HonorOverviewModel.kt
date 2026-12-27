@@ -19,6 +19,9 @@ import org.walktalkmeditate.pilgrim.domain.honor.Way
 import org.walktalkmeditate.pilgrim.domain.honor.WayWeather
 import org.walktalkmeditate.pilgrim.domain.honor.countString
 import org.walktalkmeditate.pilgrim.domain.wgs84MidLatitudeMeters
+import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.STAGE_SEPARATOR
+import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.WayStageFacts
+import org.walktalkmeditate.pilgrim.ui.walk.WalkFormat
 import org.walktalkmeditate.pilgrim.ui.walk.summary.MapCameraBounds
 
 /**
@@ -80,16 +83,24 @@ object HonorOverviewModel {
     }
 
     /**
-     * `"they walked this in light rain at 9°. Today is clear."`. The
-     * temperature is rounded Celsius with a bare degree sign whatever the
-     * walker's units, and own walks speak of "they" too: both as iOS ships
-     * them (pilgrim-ios #109, matched).
+     * A stage has no walker to time or to have left voices, and the line
+     * above already gives its distance: it says its climb and hours instead.
      */
-    fun weatherLine(resources: Resources, theirs: WayWeather?, today: String?, locale: Locale): String? {
+    fun factsLine(resources: Resources, way: Way, units: UnitSystem): String = way.stage?.let {
+        WayStageFacts.climbAndHours(resources, it.gainMeters, it.hours, units)
+    } ?: listOf(WalkFormat.distance(way.totalDistanceMeters, units), durationText(way.theirActiveSeconds), countsLine(resources, way))
+        .joinToString(STAGE_SEPARATOR)
+
+    /**
+     * `"they walked this in light rain at 9°C. Today is clear."`, the
+     * temperature in the walker's unit. Own walks speak of "they" too, as
+     * iOS ships them.
+     */
+    fun weatherLine(resources: Resources, theirs: WayWeather?, today: String?, units: UnitSystem, locale: Locale): String? {
         theirs ?: return null
         val condition = spoken(resources, theirs.condition, locale)
         val temperature = theirs.temperatureC?.takeIf { it.isFinite() }?.let {
-            String.format(Locale.US, "%d", roundedHalfAwayFromZero(it).coerceIn(-1000.0, 1000.0).toLong())
+            WalkFormat.temperature(it.coerceIn(-1000.0, 1000.0), units)
         }
         val todaySpoken = today?.let { spoken(resources, it, locale) }
         return when {

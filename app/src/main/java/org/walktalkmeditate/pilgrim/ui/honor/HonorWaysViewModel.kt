@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.data.honor.WayStore
+import org.walktalkmeditate.pilgrim.domain.Clock
 import org.walktalkmeditate.pilgrim.domain.honor.Way
 import org.walktalkmeditate.pilgrim.domain.honor.WaySource
 import org.walktalkmeditate.pilgrim.honor.HonorRouteLink
@@ -40,10 +42,9 @@ data class SharedWayRow(
     val voiceCount: Int,
     val photoCount: Int,
     /**
-     * The detail reads "voices returned to the trail" instead of the counts:
-     * a Way with a voice or a photo and nothing in its `media/` folder. Keyed
-     * on the folder, not the expiry, as iOS keys it, so a share never
-     * gathered reads so too (pilgrim-ios #109, matched as shipped).
+     * The detail reads "voices returned to the trail" instead of the counts
+     * ([Way.hasReturnedToTrail]): a share that expired, never one whose files
+     * are only missing.
      */
     val voicesReturned: Boolean = false,
 )
@@ -59,7 +60,7 @@ sealed interface SharedWaysUiState {
 object HonorWaysModel {
 
     /** Shared Ways only, in the store's newest-acceptance-first order; dates in the phone's zone. */
-    fun rows(ways: List<Way>, hasMedia: (wayId: String) -> Boolean, zone: ZoneId, locale: Locale): List<SharedWayRow> {
+    fun rows(ways: List<Way>, now: Instant, zone: ZoneId, locale: Locale): List<SharedWayRow> {
         val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).withZone(zone)
         return ways.filter { it.source is WaySource.Share }.map { way ->
             SharedWayRow(
@@ -68,7 +69,7 @@ object HonorWaysModel {
                 date = date.format(way.departedAt),
                 voiceCount = way.voiceCount,
                 photoCount = way.photoCount,
-                voicesReturned = way.voiceCount + way.photoCount > 0 && !hasMedia(way.id),
+                voicesReturned = way.hasReturnedToTrail(now),
             )
         }
     }
@@ -87,14 +88,15 @@ class HonorWaysViewModel internal constructor(
     private val wayStore: WayStore,
     private val imports: HonorImportCoordinator,
     private val sweeper: WaySweeper,
+    private val clock: Clock,
     private val zone: () -> ZoneId,
     private val locale: () -> Locale,
     private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
 
     @Inject
-    constructor(wayStore: WayStore, imports: HonorImportCoordinator, sweeper: WaySweeper) :
-        this(wayStore, imports, sweeper, ZoneId::systemDefault, Locale::getDefault, Dispatchers.IO)
+    constructor(wayStore: WayStore, imports: HonorImportCoordinator, sweeper: WaySweeper, clock: Clock) :
+        this(wayStore, imports, sweeper, clock, ZoneId::systemDefault, Locale::getDefault, Dispatchers.IO)
 
     private val _shared = MutableStateFlow<SharedWaysUiState>(SharedWaysUiState.Loading)
     val shared: StateFlow<SharedWaysUiState> = _shared.asStateFlow()
@@ -109,7 +111,7 @@ class HonorWaysViewModel internal constructor(
         viewModelScope.launch {
             sweeper.sweep()
             val rows = withContext(ioDispatcher) {
-                HonorWaysModel.rows(wayStore.list(), wayStore::hasMedia, zone(), locale())
+                HonorWaysModel.rows(wayStore.list(), Instant.ofEpochMilli(clock.now()), zone(), locale())
             }
             _shared.value = SharedWaysUiState.Loaded(rows)
         }

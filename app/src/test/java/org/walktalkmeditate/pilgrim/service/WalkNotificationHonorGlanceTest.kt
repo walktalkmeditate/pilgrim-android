@@ -19,6 +19,7 @@ import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.domain.WalkAccumulator
 import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.domain.WalkState
+import org.walktalkmeditate.pilgrim.domain.honor.HonorWayKind
 import org.walktalkmeditate.pilgrim.walk.honor.HonorGlanceState
 
 /**
@@ -33,7 +34,7 @@ class WalkNotificationHonorGlanceTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private lateinit var defaultLocale: Locale
     private val honorWalk = WalkAccumulator(walkId = 1L, startedAt = 0L, distanceMeters = 1_234.0, mode = WalkMode.Honor)
-    private val onTheWay = HonorGlanceState(distanceRemainingBucketMeters = 400, isOnWay = true, isArrived = false)
+    private val onTheWay = HonorGlanceState(distanceRemainingBucketMeters = 400, isOnWay = true, isArrived = false, way = HonorWayKind.SHARED)
 
     @Before
     fun setUp() {
@@ -45,8 +46,8 @@ class WalkNotificationHonorGlanceTest {
         Locale.setDefault(defaultLocale)
     }
 
-    private fun glance(bucket: Int, onWay: Boolean = true, arrived: Boolean = false) =
-        HonorGlanceState(distanceRemainingBucketMeters = bucket, isOnWay = onWay, isArrived = arrived)
+    private fun glance(bucket: Int, onWay: Boolean = true, arrived: Boolean = false, way: HonorWayKind = HonorWayKind.SHARED) =
+        HonorGlanceState(distanceRemainingBucketMeters = bucket, isOnWay = onWay, isArrived = arrived, way = way)
 
     private fun metric(bucket: Int) = honorGlanceLine(glance(bucket), UnitSystem.Metric)
 
@@ -58,6 +59,8 @@ class WalkNotificationHonorGlanceTest {
     fun `arrival reads their way, walked, whatever else the glance says`() {
         assertEquals("their way, walked", honorGlanceLine(glance(1_200, onWay = false, arrived = true), UnitSystem.Metric))
         assertEquals("their way, walked", honorGlanceLine(glance(0, arrived = true), UnitSystem.Imperial))
+        assertEquals("this way, walked again", honorGlanceLine(glance(0, arrived = true, way = HonorWayKind.OWN), UnitSystem.Metric))
+        assertEquals("the stage, walked", honorGlanceLine(glance(0, arrived = true, way = HonorWayKind.STAGE), UnitSystem.Metric))
     }
 
     @Test
@@ -206,7 +209,7 @@ class WalkNotificationHonorGlanceTest {
     @Test
     fun `the display code matches the words one to one over every bucket`() {
         val glances = (0..2_000 step 100).flatMap { bucket ->
-            listOf(glance(bucket), glance(bucket, onWay = false), glance(bucket, arrived = true))
+            listOf(glance(bucket), glance(bucket, onWay = false)) + HonorWayKind.entries.map { glance(bucket, arrived = true, way = it) }
         }
         for (units in UnitSystem.entries) {
             for (a in glances) {

@@ -74,7 +74,7 @@ class WalkAudioArbiterSessionTest {
         media = HonorMediaFiles({ h.filesRoot }, h.store),
         releaseFlags = FixedReleaseFlags(honor = true),
         clock = h.clock,
-        arrivalLabel = { title -> "Walked their way: $title" },
+        arrivalLabel = { way -> "Walked their way: ${way.title}" },
         sessionDispatcher = Dispatchers.IO,
         tickMillis = 0,
     )

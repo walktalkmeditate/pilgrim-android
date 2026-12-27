@@ -49,6 +49,9 @@ internal class CameraFitApplier<C>(private val surface: CameraFitSurface<C>) {
     var lastApplied: AppliedCameraFit? = null
         private set
 
+    /** A fit has landed, or its ease is running. */
+    val hasFit: Boolean get() = easing != null || lastApplied != null
+
     private var generation = 0L
 
     /** The fit whose ease is running, as its own instance so a cut ease can't clear a newer one. */
@@ -68,7 +71,7 @@ internal class CameraFitApplier<C>(private val surface: CameraFitSurface<C>) {
                 // A null camera is iOS's throw: the record stays as it was,
                 // so the next pass tries again (iOS #89).
                 if (requestGeneration != generation || camera == null) return@computeCamera
-                val fit = AppliedCameraFit(bounds, bottomInsetDp)
+                val fit = AppliedCameraFit(bounds, fittedInsetDp(bottomInsetDp, viewHeightDp))
                 easing = fit
                 surface.ease(camera, durationMs) { landed ->
                     if (easing !== fit) return@ease

@@ -52,6 +52,7 @@ import org.walktalkmeditate.pilgrim.domain.honor.WayMomentKind
 import org.walktalkmeditate.pilgrim.domain.honor.WayPoint
 import org.walktalkmeditate.pilgrim.domain.honor.WaySource
 import org.walktalkmeditate.pilgrim.honor.HonorReplies
+import org.walktalkmeditate.pilgrim.honor.SuggestedSitting
 import org.walktalkmeditate.pilgrim.honor.TheirSitting
 import org.walktalkmeditate.pilgrim.location.FakeLocationSource
 import org.walktalkmeditate.pilgrim.sensor.fakeStepCounter
@@ -313,22 +314,22 @@ class WalkViewModelHonorTest {
         awaitRecording()
 
         clock.advanceTo(3_000L)
-        viewModel.startSitting(minutes = 12)
+        viewModel.startSitting(SuggestedSitting(12, isEstimate = true))
         controller.state.first { it is WalkState.Meditating }
 
         assertEquals(1, repository.voiceRecordingsFor(walkId).size)
     }
 
     @Test
-    fun `Sit? shows their minutes under the meditation timer`() = runTest(dispatcher) {
+    fun `Sit? hands its sitting to the meditation screen`() = runTest(dispatcher) {
         controller.startWalk(intention = null)
-        backgroundScope.launch { viewModel.theirSittingMinutes.collect {} }
+        backgroundScope.launch { viewModel.suggestedSitting.collect {} }
 
         clock.advanceTo(3_000L)
-        viewModel.startSitting(minutes = 12)
+        viewModel.startSitting(SuggestedSitting(12, isEstimate = true))
         controller.state.first { it is WalkState.Meditating }
 
-        assertEquals(12, viewModel.theirSittingMinutes.first { it != null })
+        assertEquals(SuggestedSitting(12, isEstimate = true), viewModel.suggestedSitting.first { it != null })
     }
 
     @Test
@@ -336,7 +337,7 @@ class WalkViewModelHonorTest {
         controller.startWalk(intention = null)
         controller.pauseWalk()
 
-        viewModel.startSitting(minutes = 12)
+        viewModel.startSitting(SuggestedSitting(12, isEstimate = true))
 
         assertTrue(controller.state.value is WalkState.Paused && theirSitting.offer.value == null)
     }
@@ -344,19 +345,19 @@ class WalkViewModelHonorTest {
     @Test
     fun `a sitting begun from the sheet shows no caption`() = runTest(dispatcher) {
         controller.startWalk(intention = null)
-        backgroundScope.launch { viewModel.theirSittingMinutes.collect {} }
+        backgroundScope.launch { viewModel.suggestedSitting.collect {} }
 
         viewModel.startMeditation()
         controller.state.first { it is WalkState.Meditating }
 
-        assertNull(viewModel.theirSittingMinutes.value)
+        assertNull(viewModel.suggestedSitting.value)
     }
 
     @Test
     fun `the sitting's end withdraws the caption`() = runTest(dispatcher) {
         controller.startWalk(intention = null)
         clock.advanceTo(3_000L)
-        viewModel.startSitting(minutes = 12)
+        viewModel.startSitting(SuggestedSitting(12, isEstimate = true))
         controller.state.first { it is WalkState.Meditating }
 
         viewModel.endMeditation()

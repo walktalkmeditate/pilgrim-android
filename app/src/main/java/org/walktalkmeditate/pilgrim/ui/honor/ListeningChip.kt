@@ -2,8 +2,8 @@
 package org.walktalkmeditate.pilgrim.ui.honor
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,8 +19,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
@@ -32,9 +32,8 @@ import org.walktalkmeditate.pilgrim.ui.walk.HonorListening
  * iOS `HonorListeningChip` (`WayPlaceCard.swift:327-348@7c200bf`, parity
  * spec E §10, correction 16): while a Way voice is held, the waveform, its
  * state, the player's clock, then pause or resume and skip, and nothing
- * else; replay and rate live on the card. The buttons are as large as
- * their glyphs and no larger (pilgrim-ios #108, matched). The waveform
- * glyph carries no label of its own, so TalkBack reads the symbol's name as
+ * else; replay and rate live on the card. The buttons are big enough to
+ * find while walking (pilgrim-ios #108). The waveform glyph carries no label of its own, so TalkBack reads the symbol's name as
  * VoiceOver does.
  */
 @Composable
@@ -48,7 +47,7 @@ fun ListeningChip(
         modifier = modifier
             .clip(CircleShape)
             .background(pilgrimColors.parchmentSecondary)
-            .padding(horizontal = PilgrimSpacing.normal, vertical = 6.dp),
+            .padding(horizontal = PilgrimSpacing.normal),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(PilgrimSpacing.small),
     ) {
@@ -68,22 +67,24 @@ fun ListeningChip(
             style = pilgrimType.caption.copy(fontFeatureSettings = "tnum"),
             color = pilgrimColors.ink,
         )
-        Icon(
-            imageVector = if (listening.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-            contentDescription = stringResource(if (listening.paused) R.string.honor_chip_resume else R.string.honor_moment_pause),
-            tint = pilgrimColors.stone,
-            modifier = Modifier
-                .size(GLYPH)
-                .clickable(role = Role.Button, onClick = onPauseResume),
+        ChipButton(
+            glyph = if (listening.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+            label = stringResource(if (listening.paused) R.string.honor_chip_resume else R.string.honor_moment_pause),
+            onClick = onPauseResume,
         )
-        Icon(
-            imageVector = Icons.Filled.SkipNext,
-            contentDescription = stringResource(R.string.honor_chip_skip),
-            tint = pilgrimColors.stone,
-            modifier = Modifier
-                .size(GLYPH)
-                .clickable(role = Role.Button, onClick = onSkip),
-        )
+        ChipButton(glyph = Icons.Filled.SkipNext, label = stringResource(R.string.honor_chip_skip), onClick = onSkip)
+    }
+}
+
+@Composable
+private fun ChipButton(glyph: ImageVector, label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(TAP_TARGET)
+            .labelledButton(label, onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(imageVector = glyph, contentDescription = null, tint = pilgrimColors.stone, modifier = Modifier.size(GLYPH))
     }
 }
 

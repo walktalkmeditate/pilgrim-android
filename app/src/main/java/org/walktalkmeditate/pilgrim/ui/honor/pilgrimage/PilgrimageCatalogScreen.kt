@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,11 +77,13 @@ fun PilgrimageCatalogContent(
         modifier = modifier,
         scrollable = false,
     ) {
-        when (val face = PilgrimageCatalogModel.face(state.isLoading, catalog, state.failure)) {
+        val resources = LocalResources.current
+        val groups = remember(resources, catalog, state.installed) { PilgrimageCatalogModel.groups(resources, catalog, state.installed) }
+        when (val face = PilgrimageCatalogModel.face(groups, state.isLoading, state.failure)) {
             PilgrimageCatalogFace.Spinner -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = pilgrimColors.stone)
             }
-            is PilgrimageCatalogFace.Listing -> CatalogListing(face, state, units, onOpen)
+            is PilgrimageCatalogFace.Listing -> CatalogListing(face, catalog, state, units, onOpen)
             is PilgrimageCatalogFace.Unreachable -> Unreachable(face.error, onRetry)
         }
     }
@@ -97,6 +100,7 @@ fun PilgrimageCatalogContent(
 @Composable
 private fun CatalogListing(
     face: PilgrimageCatalogFace.Listing,
+    catalog: PilgrimageCatalog?,
     state: PilgrimageCatalogUiState,
     units: UnitSystem,
     onOpen: (routeId: String) -> Unit,
@@ -111,7 +115,7 @@ private fun CatalogListing(
             )
         }
         LazyColumn(modifier = Modifier.fillMaxSize()) {
-            face.catalog.groups.forEachIndexed { groupIndex, group ->
+            face.groups.forEachIndexed { groupIndex, group ->
                 if (groupIndex > 0) item(key = "gap:$groupIndex") { Spacer(Modifier.height(PilgrimSpacing.normal)) }
                 group.name?.let { name ->
                     item(key = "header:$groupIndex") {
@@ -123,7 +127,7 @@ private fun CatalogListing(
                         CatalogRow(
                             entry = entry,
                             installed = state.installed,
-                            catalogRelease = face.catalog.release,
+                            catalogRelease = PilgrimageCatalogModel.release(entry, catalog, state.installed),
                             ledger = state.ledgers[entry.id],
                             units = units,
                             onClick = { onOpen(entry.id) },

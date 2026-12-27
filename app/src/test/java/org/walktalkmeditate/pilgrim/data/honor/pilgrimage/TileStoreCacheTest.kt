@@ -116,6 +116,20 @@ class TileStoreCacheTest {
         assertTrue("the older snapshot doesn't put it back", cache.regions().isEmpty())
     }
 
+    @Test
+    fun `removed packs are gone at once, and a read already in flight doesn't bring them back`() {
+        cache.packsAnswered(latest(), StylePackRequest.entries.toSet())
+        cache.refresh()
+        val before = latest()
+        signals.clear()
+
+        cache.packsRemoved()
+        assertEquals(listOf(TileStoreChange.PACKS), signals)
+        cache.packsAnswered(before, StylePackRequest.entries.toSet())
+
+        assertTrue(StylePackRequest.entries.none(cache::hasStylePack))
+    }
+
     // ---- Regions answers (§6.7 rows 6–10) -----------------------------------------------
 
     @Test

@@ -650,7 +650,7 @@ class PromptsCoordinatorTest {
         val ctx = newCoordinator(honorEnabled = true, wayStore = store).buildContext(walkId = walk.id, zone = nyZone)!!
 
         assertEquals(PracticeMode.Honor, ctx.mode)
-        assertEquals(HonorStoryContext(wayTitle = "Morning loop", arrived = true), ctx.honorStory)
+        assertEquals(HonorStoryContext(wayTitle = "Morning loop", arrived = true, isOwnWalk = true), ctx.honorStory)
     }
 
     @Test

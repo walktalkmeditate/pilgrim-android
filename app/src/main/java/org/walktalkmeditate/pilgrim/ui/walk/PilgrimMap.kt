@@ -617,9 +617,9 @@ internal fun PilgrimMap(
 
     // Stage 13-B reveal plant: Hidden → Zoomed pulls the camera in to the
     // first GPS point at zoom 16. iOS eases its `cameraCenter` over
-    // `cameraDuration = 0.1` (`WalkSummaryView.swift:426-428@7c200bf`) and
-    // never reads Reduce Motion there, so neither does this (pilgrim-ios
-    // #96). A centre, not a bounds fit: the fit rules don't apply.
+    // `cameraDuration = 0.1` (`WalkSummaryView.swift:426-428@7c200bf`). With
+    // the system's animations off the summary opens Revealed and skips this.
+    // A centre, not a bounds fit: the fit rules don't apply.
     LaunchedEffect(mapView, revealPhase, points.firstOrNull()) {
         if (revealPhase != RevealPhase.Zoomed) return@LaunchedEffect
         val view = mapView ?: return@LaunchedEffect
@@ -640,8 +640,8 @@ internal fun PilgrimMap(
     // of room, or answered with no camera, is retried by the next one: a
     // new target, a new inset, or a new map size. (iOS retries on its next
     // `updateUIView`; without the size key a fit that skipped on an
-    // unmeasured map would never run again.) Always an ease, Reduce Motion
-    // or not, as on iOS (pilgrim-ios #96). The first fit waits for our
+    // unmeasured map would never run again.) With the system's animations
+    // off the ease lands at once (pilgrim-ios #96). The first fit waits for our
     // style: iOS's map is built with its style, and an ease issued while
     // the style still loads can be cut short by it.
     val cameraFit = remember(mapView, displayDensity) {
@@ -665,7 +665,7 @@ internal fun PilgrimMap(
             bottomInsetDp = bottomInsetDp.value.toDouble(),
             viewWidthDp = mapSizePx.width / displayDensity.toDouble(),
             viewHeightDp = mapSizePx.height / displayDensity.toDouble(),
-            durationMs = cameraFitEaseMs(revealPhase, standsAlready = cameBackOpen && fit.lastApplied == null),
+            durationMs = cameraFitEaseMs(revealPhase, hasFit = fit.hasFit, cameBackOpen = cameBackOpen),
         )
     }
 
@@ -1861,15 +1861,14 @@ internal fun cameraFitTarget(
 }
 
 /**
- * iOS `cameraDuration`: 0.4 s unless a caller sets it. The summary sets 2.5 s
- * for the reveal and never resets it, so every summary fit eases over
- * [REVEAL_CAMERA_EASE_MS] (pilgrim-ios #95). [standsAlready] is a summary that
+ * iOS `cameraDuration`: 0.4 s, and 2.5 s for the summary's reveal, which is
+ * its map's first fit (pilgrim-ios #95). [cameBackOpen] is a summary that
  * finished opening before its map was made again: it has no place to arrive
  * from, and would fly in from the whole globe.
  */
-internal fun cameraFitEaseMs(revealPhase: RevealPhase?, standsAlready: Boolean = false): Long = when {
-    standsAlready -> 0L
-    revealPhase == null -> DEFAULT_CAMERA_FIT_EASE_MS
+internal fun cameraFitEaseMs(revealPhase: RevealPhase?, hasFit: Boolean = false, cameBackOpen: Boolean = false): Long = when {
+    revealPhase == null || hasFit -> DEFAULT_CAMERA_FIT_EASE_MS
+    cameBackOpen -> 0L
     else -> REVEAL_CAMERA_EASE_MS
 }
 

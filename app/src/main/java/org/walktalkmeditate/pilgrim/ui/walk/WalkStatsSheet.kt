@@ -423,8 +423,7 @@ private fun MinimizedContent(
 internal object HonorCaptionCopy {
 
     /**
-     * "off the way · N m", always metres (pilgrim-ios #109, matched); "water
-     * in 280 m" / "water in 0.2 mi" as iOS's `WayDistance` writes it; "temple
+     * "off the way · 250 m", and "water in 280 m" / "water in 0.2 mi", as iOS's `WayDistance` writes it; "temple
      * 10 stamps until 5 · 3.2 km" with the hour on the walker's [twelveHour]
      * clock. A non-finite or negative distance reads 0.
      */
@@ -434,7 +433,10 @@ internal object HonorCaptionCopy {
         units: UnitSystem,
         twelveHour: Boolean,
     ): String = when (caption) {
-        is HonorCaption.OffWay -> resources.getString(R.string.honor_soft_tap_caption, caption.meters.toString())
+        is HonorCaption.OffWay -> resources.getString(
+            R.string.honor_soft_tap_caption,
+            WayRelation.distance(caption.meters, units),
+        )
         is HonorCaption.Water -> resources.getString(
             R.string.honor_water_caption,
             WayRelation.distance(if (caption.meters.isFinite()) caption.meters else 0.0, units),

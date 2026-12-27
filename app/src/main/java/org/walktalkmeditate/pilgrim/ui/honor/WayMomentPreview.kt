@@ -145,7 +145,7 @@ fun WayMomentPreviewContent(
                 Body(WayMomentCopy.placeCopy(resources, moment, isStage = way.isPilgrimageStage))
                 val sitMinutes = moment.sitMinutes
                 if (sitMinutes != null && sitMinutes > 0) {
-                    Caption(stringResource(R.string.honor_moment_waypoint_sit_offer, count(sitMinutes)))
+                    Caption(stringResource(R.string.honor_moment_waypoint_sit_offer, WayMomentCopy.minutes(resources, sitMinutes)))
                 } else {
                     Caption(stringResource(R.string.honor_moment_waypoint_rises))
                 }

@@ -352,7 +352,7 @@ object PromptAssembler {
      * (pilgrim-ios #122 item 3, matched as shipped).
      */
     private fun honorLexicon(story: HonorStoryContext): String {
-        val text = StringBuilder(HONOR_BASE_TEXT)
+        val text = StringBuilder(if (story.isOwnWalk) HONOR_OWN_WALK_TEXT else HONOR_BASE_TEXT)
         story.wayTitle?.let { text.append(" The Way: ").append(it).append('.') }
         text.append(
             if (story.arrived) {
@@ -369,6 +369,15 @@ object PromptAssembler {
         "**About this practice:** This walk was an Honor. The walker followed a Way another walker " +
             "laid down, hearing their voices where they were spoken. Two traveling together; the line " +
             "was traced, not raced."
+
+    /**
+     * The walker's own earlier walk. The closing contract forbids inventing
+     * a companion, so the context must not hand the model one.
+     */
+    private const val HONOR_OWN_WALK_TEXT =
+        "**About this practice:** This walk was an Honor of the walker's own earlier walk. They " +
+            "followed a way they had walked and recorded before, hearing their own voice where they had " +
+            "spoken. One walker, twice on the same ground; the line was traced, not raced."
 
     /**
      * The closing contract every prompt carries: what the response may not

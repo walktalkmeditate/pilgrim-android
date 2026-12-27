@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.entity.Walk
+import org.walktalkmeditate.pilgrim.data.pilgrim.ArchivedWalkRegistry
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.data.units.UnitsPreferencesRepository
 import org.walktalkmeditate.pilgrim.honor.OwnWalkWays
@@ -48,14 +49,13 @@ sealed interface OwnWalkPickerUiState {
 object OwnWalkPickerModel {
 
     /**
-     * Walks whose stored distance is above zero, newest first. Nothing else
-     * filters: an archived walk keeps its distance but loses its route, so it
-     * is listed and every tap on it fails (pilgrim-ios #110, matched). iOS
-     * keeps no unfinished walk to list.
+     * Walks whose stored distance is above zero, newest first. An [archived]
+     * walk, by uuid, keeps its distance but not its route, so it can't be
+     * walked again (pilgrim-ios #110). iOS keeps no unfinished walk to list.
      */
-    fun eligible(walks: List<Walk>): List<Walk> =
+    fun eligible(walks: List<Walk>, archived: Set<String>): List<Walk> =
         walks
-            .filter { it.endTimestamp != null && (it.distanceMeters ?: 0.0) > 0.0 }
+            .filter { it.endTimestamp != null && (it.distanceMeters ?: 0.0) > 0.0 && it.uuid !in archived }
             .sortedByDescending { it.startTimestamp }
 
     /**
@@ -72,8 +72,8 @@ object OwnWalkPickerModel {
     }
 
     /** The distance in the walker's units, by the app's house formatter (F §5.2). */
-    fun rows(walks: List<Walk>, units: UnitSystem, zone: ZoneId, locale: Locale): List<OwnWalkPickerRow> =
-        eligible(walks).map { walk ->
+    fun rows(walks: List<Walk>, archived: Set<String>, units: UnitSystem, zone: ZoneId, locale: Locale): List<OwnWalkPickerRow> =
+        eligible(walks, archived).map { walk ->
             OwnWalkPickerRow(
                 walkId = walk.id,
                 title = title(walk, zone, locale),
@@ -91,6 +91,7 @@ object OwnWalkPickerModel {
 class OwnWalkPickerViewModel internal constructor(
     repository: WalkRepository,
     unitsPreferences: UnitsPreferencesRepository,
+    archivedWalks: ArchivedWalkRegistry,
     private val ownWalkWays: OwnWalkWays,
     zone: () -> ZoneId,
     locale: () -> Locale,
@@ -100,12 +101,13 @@ class OwnWalkPickerViewModel internal constructor(
     constructor(
         repository: WalkRepository,
         unitsPreferences: UnitsPreferencesRepository,
+        archivedWalks: ArchivedWalkRegistry,
         ownWalkWays: OwnWalkWays,
-    ) : this(repository, unitsPreferences, ownWalkWays, ZoneId::systemDefault, Locale::getDefault)
+    ) : this(repository, unitsPreferences, archivedWalks, ownWalkWays, ZoneId::systemDefault, Locale::getDefault)
 
     val state: StateFlow<OwnWalkPickerUiState> =
-        combine(repository.observeAllWalks(), unitsPreferences.distanceUnits) { walks, units ->
-            OwnWalkPickerUiState.Loaded(OwnWalkPickerModel.rows(walks, units, zone(), locale()))
+        combine(repository.observeAllWalks(), archivedWalks.archivedRegistry, unitsPreferences.distanceUnits) { walks, archived, units ->
+            OwnWalkPickerUiState.Loaded(OwnWalkPickerModel.rows(walks, archived.keys, units, zone(), locale()))
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS), OwnWalkPickerUiState.Loading)
 
     private val _showsUnwalkable = MutableStateFlow(false)

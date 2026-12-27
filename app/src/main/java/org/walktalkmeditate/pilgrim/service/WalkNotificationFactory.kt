@@ -10,6 +10,7 @@ import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.domain.WalkState
+import org.walktalkmeditate.pilgrim.domain.honor.HonorWayKind
 import org.walktalkmeditate.pilgrim.domain.seek.SeekDirectionHint
 import org.walktalkmeditate.pilgrim.domain.seek.SeekGlanceModel
 import org.walktalkmeditate.pilgrim.domain.seek.SeekGlanceState
@@ -162,7 +163,13 @@ internal fun shownHonorGlance(state: WalkState, glance: HonorGlanceState?): Hono
  * expression, not a key), so these are literals here too, with POSIX numbers.
  */
 internal fun honorGlanceLine(glance: HonorGlanceState, units: UnitSystem): String {
-    if (glance.isArrived) return "their way, walked"
+    if (glance.isArrived) {
+        return when (glance.way) {
+            HonorWayKind.SHARED -> "their way, walked"
+            HonorWayKind.OWN -> "this way, walked again"
+            HonorWayKind.STAGE -> "the stage, walked"
+        }
+    }
     if (!glance.isOnWay) return "off the way"
     val bucket = glance.distanceRemainingBucketMeters
     val imperial = units == UnitSystem.Imperial
@@ -181,7 +188,11 @@ internal fun honorGlanceLine(glance: HonorGlanceState, units: UnitSystem): Strin
 internal fun honorGlanceDisplayCode(glance: HonorGlanceState, units: UnitSystem): Long {
     val bucket = glance.distanceRemainingBucketMeters
     return when {
-        glance.isArrived -> 1L
+        glance.isArrived -> when (glance.way) {
+            HonorWayKind.SHARED -> 1L
+            HonorWayKind.OWN -> 6L
+            HonorWayKind.STAGE -> 7L
+        }
         !glance.isOnWay -> 2L
         bucket < SeekGlanceModel.BUCKET_WIDTH_METERS.toInt() -> 3L
         bucket >= SeekGlanceModel.MAX_BUCKET_METERS -> if (units == UnitSystem.Imperial) 5L else 4L

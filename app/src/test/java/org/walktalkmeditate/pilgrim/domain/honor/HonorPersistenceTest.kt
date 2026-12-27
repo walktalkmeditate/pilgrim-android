@@ -48,11 +48,12 @@ class HonorPersistenceTest {
     }
 
     @Test
-    fun `arrival label carries the Way's title`() {
+    fun `arrival label carries the Way's title and says whose it was`() {
         val resources = ApplicationProvider.getApplicationContext<Application>().resources
-        assertEquals(
-            "Walked their way: Rúa do Franco → Obradoiro",
-            HonorPersistence.arrivalWaypointLabel(resources, wayTitle = "Rúa do Franco → Obradoiro"),
-        )
+        fun label(kind: HonorWayKind) = HonorPersistence.arrivalWaypointLabel(resources, "Rúa do Franco → Obradoiro", kind)
+
+        assertEquals("Walked their way: Rúa do Franco → Obradoiro", label(HonorWayKind.SHARED))
+        assertEquals("Walked this way again: Rúa do Franco → Obradoiro", label(HonorWayKind.OWN))
+        assertEquals("Walked the stage: Rúa do Franco → Obradoiro", label(HonorWayKind.STAGE))
     }
 }

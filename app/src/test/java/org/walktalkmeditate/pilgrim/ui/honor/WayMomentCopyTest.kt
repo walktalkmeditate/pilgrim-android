@@ -65,10 +65,9 @@ class WayMomentCopyTest {
         assertNull("owner decision 4: no label, no kicker", kicker(WayMomentKind.Waypoint("", "leaf")))
     }
 
-    // pilgrim-ios #109, matched: "minutes" even for one.
     @Test
-    fun `a one-minute rest still reads minutes`() {
-        assertEquals("they rested here 1 minutes", kicker(WayMomentKind.Rest(1)))
+    fun `a one-minute rest reads one as one`() {
+        assertEquals("they rested here 1 minute", kicker(WayMomentKind.Rest(1)))
     }
 
     // pilgrim-ios #110, matched: the hour is in the Way's tzIdentifier, the

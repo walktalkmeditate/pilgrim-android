@@ -436,10 +436,11 @@ class OwnWalkWayBuilderTest {
     }
 
     @Test
-    fun `every sitting becomes a meditation, whatever its length`() {
-        val input = walk().copy(sittings = listOf(span(60, 80), span(300, 450)))
+    fun `a sitting is a place from half a minute on, and a shorter one is none`() {
+        val input = walk().copy(sittings = listOf(span(20, 49), span(60, 90), span(300, 450)))
         val way = build(input)
-        assertEquals(WayMomentKind.Meditation(minutes = 0, isEstimate = false), way.moment("sit-1").kind)
+        assertEquals(2, way.moments.count { it.kind is WayMomentKind.Meditation })
+        assertEquals(WayMomentKind.Meditation(minutes = 1, isEstimate = false), way.moment("sit-1").kind)
         assertEquals(
             "2.5 minutes rounds up",
             WayMomentKind.Meditation(minutes = 3, isEstimate = false),

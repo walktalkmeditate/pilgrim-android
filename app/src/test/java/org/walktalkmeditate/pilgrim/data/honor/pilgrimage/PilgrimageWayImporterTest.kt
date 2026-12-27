@@ -36,7 +36,6 @@ import org.robolectric.annotation.Config
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimagePackageHarness.Companion.SHIKOKU_HOURS_JSON
 import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimagePackageHarness.Companion.routeTextWith
-import org.walktalkmeditate.pilgrim.data.honor.WayError
 import org.walktalkmeditate.pilgrim.data.honor.WayImporter
 import org.walktalkmeditate.pilgrim.domain.honor.Way
 import org.walktalkmeditate.pilgrim.domain.honor.WayCoordinate
@@ -48,8 +47,6 @@ import org.walktalkmeditate.pilgrim.domain.honor.WayPoint
 import org.walktalkmeditate.pilgrim.domain.honor.WaySource
 import org.walktalkmeditate.pilgrim.domain.honor.WayStageHours
 import org.walktalkmeditate.pilgrim.domain.honor.WayStampHours
-import org.walktalkmeditate.pilgrim.honor.HonorImportCopy
-import org.walktalkmeditate.pilgrim.honor.HonorImportState
 
 /**
  * Port of iOS `PilgrimageWayImporterTests.swift@7c200bf`, with its five
@@ -331,24 +328,13 @@ class PilgrimageWayImporterTest {
         assertEquals("finish your walk first", line(PilgrimageError.WALK_IN_PROGRESS))
         assertEquals("the routes are out of reach right now", line(PilgrimageError.CATALOG_UNREACHABLE))
         assertEquals("more map than can be saved at once", line(PilgrimageError.MAP_TOO_LARGE))
-        assertEquals(
-            "disk full keeps the copy the share importer already ships",
-            HonorImportCopy.line(resources, HonorImportState.Failed(WayError.DISK_FULL)),
-            line(PilgrimageError.DISK_FULL),
-        )
     }
 
     // ---- The copy against strings.xml (P1 §1) ----------------------------
 
-    // pilgrim-ios #122 item 5, matched: a route download that fills the disk speaks of voices.
     @Test
-    fun `disk full borrows the share importer's line, voices and all, and every line is distinct`() {
-        assertEquals("not enough space on this phone to save these voices", line(PilgrimageError.DISK_FULL))
-        assertEquals(
-            "one string, so the two can never drift",
-            R.string.honor_import_disk_full,
-            PilgrimageCopy.line(PilgrimageError.DISK_FULL),
-        )
+    fun `disk full speaks of no voices, and every line is distinct`() {
+        assertEquals("not enough space on this phone", line(PilgrimageError.DISK_FULL))
         assertEquals(PilgrimageError.entries.size, PilgrimageError.entries.map(::line).toSet().size)
     }
 

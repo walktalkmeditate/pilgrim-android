@@ -144,7 +144,7 @@ class StageMorningCardTest {
         showCard(weather = snapshot(WeatherCondition.PARTLY_CLOUDY, 9.0), units = UnitSystem.Imperial)
 
         composeRule.onNodeWithText("partly cloudy, 48°F").assertIsDisplayed()
-        composeRule.onNodeWithText("15.04 mi · 4,655.51 ft up · 7 to 9 hours · hard").assertIsDisplayed()
+        composeRule.onNodeWithText("15.04 mi · 4,656 ft up · 7 to 9 hours · hard").assertIsDisplayed()
     }
 
     @Test
@@ -259,14 +259,15 @@ class StageMorningCardTest {
         composeRule.onAllNodesWithContentDescription("Begin honoring this way").assertCountEquals(0)
     }
 
-    // pilgrim-ios #122 item 6, matched: the build's clock, no counts, and the line's own length.
+    // pilgrim-ios #122 item 6: not the build's clock, no counts, and no second length.
     @Test
-    fun `a stage's stats row shows the synthesized clock and a quiet way beside its line's own length`() {
+    fun `a stage's stats are its climb and hours`() {
         show { StageOverviewCard(overview = stageOverview()) }
 
-        composeRule.onNodeWithText("8h 0m").assertIsDisplayed()
-        composeRule.onNodeWithText("a quiet way").assertIsDisplayed()
-        composeRule.onNodeWithText("23.83 km").assertIsDisplayed()
+        composeRule.onNodeWithText("1,419 m up · 7 to 9 hours").assertIsDisplayed()
+        composeRule.onAllNodesWithText("8h 0m", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("a quiet way", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("23.83 km", substring = true).assertCountEquals(0)
     }
 
     @Test

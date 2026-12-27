@@ -42,16 +42,21 @@ import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
 /** The arrival card's words (iOS `HonorArrivalCardView.title(for:)` and `line(for:)`, `WayPlaceCard.swift:414-433@7c200bf`). */
 object HonorArrivalCopy {
 
-    fun title(resources: Resources, summary: HonorArrivalSummary): String =
-        resources.getString(if (summary.isStage) R.string.honor_arrival_stage_title else R.string.honor_arrival_title)
+    fun title(resources: Resources, summary: HonorArrivalSummary): String = resources.getString(
+        when {
+            summary.isStage -> R.string.honor_arrival_stage_title
+            summary.isOwnWalk -> R.string.honor_arrival_own_title
+            else -> R.string.honor_arrival_title
+        },
+    )
 
     /**
      * A shared or own Way counts voices heard, then places passed, joined by
-     * " · ", or "the whole way, in their steps" with neither; a share walked
+     * " · ", or "the whole way, in their steps" ("in your own steps" on an
+     * own walk) with neither; a share walked
      * without its voices counts no voice, since only a voice that played is
      * heard. A stage counts places and the kilometres walked, in the stage
-     * surfaces' numbers (owner decision 7), so its "the whole stage" can
-     * never show (pilgrimage-stage spec P5 §8.1, pilgrim-ios #122, matched).
+     * surfaces' numbers (owner decision 7, pilgrimage-stage spec P5 §8.1).
      */
     fun line(resources: Resources, summary: HonorArrivalSummary, units: UnitSystem): String {
         val parts = buildList {
@@ -68,7 +73,7 @@ object HonorArrivalCopy {
             if (summary.isStage) add(StageFormat.distance(summary.distanceWalkedMeters, units))
         }
         if (parts.isEmpty()) {
-            return resources.getString(if (summary.isStage) R.string.honor_arrival_whole_stage else R.string.honor_arrival_whole_way)
+            return resources.getString(if (summary.isOwnWalk) R.string.honor_arrival_own_whole_way else R.string.honor_arrival_whole_way)
         }
         return parts.joinToString(" · ")
     }

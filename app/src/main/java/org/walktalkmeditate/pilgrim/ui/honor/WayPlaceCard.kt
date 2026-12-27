@@ -82,6 +82,7 @@ import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.domain.honor.HonorPersistence
 import org.walktalkmeditate.pilgrim.domain.honor.WayMoment
 import org.walktalkmeditate.pilgrim.domain.honor.WayMomentKind
+import org.walktalkmeditate.pilgrim.honor.SuggestedSitting
 import org.walktalkmeditate.pilgrim.ui.recordings.WaveformBar
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
@@ -100,7 +101,7 @@ class WayPlaceCardActions(
     val onPlayReply: () -> Unit,
     val onReply: () -> Unit,
     val onStopReply: () -> Unit,
-    val onSit: (minutes: Int) -> Unit,
+    val onSit: (sitting: SuggestedSitting) -> Unit,
 )
 
 /**
@@ -176,7 +177,7 @@ fun WayPlaceCard(
                 style = pilgrimType.caption,
                 color = pilgrimColors.fog,
             )
-            is WayMomentKind.Meditation -> SitRow(kind.minutes, actions)
+            is WayMomentKind.Meditation -> SitRow(SuggestedSitting(kind.minutes, isEstimate = kind.isEstimate), actions)
             is WayMomentKind.Waypoint -> Column(verticalArrangement = Arrangement.spacedBy(PilgrimSpacing.small)) {
                 // The dataset may send 600 characters; the card doesn't scroll, so it shows what fits.
                 Text(
@@ -186,7 +187,7 @@ fun WayPlaceCard(
                     maxLines = PLACE_COPY_LINES,
                     overflow = TextOverflow.Ellipsis,
                 )
-                card.moment.sitMinutes?.takeIf { it > 0 }?.let { SitRow(it, actions) }
+                card.moment.sitMinutes?.takeIf { it > 0 }?.let { SitRow(SuggestedSitting(it, isStage = card.isStage), actions) }
             }
         }
     }
@@ -239,15 +240,11 @@ fun HonorCardLayer(
     }
 }
 
-/**
- * The header as one button whose label replaces everything it shows: the
- * kicker, distance, and street name are never read (pilgrim-ios #108,
- * matched), and "Back to where you are" follows any focus, not this card's.
- */
+/** The header as one button, read as it is shown, with what its tap does as the action (pilgrim-ios #108). */
 @Composable
 private fun CardHeaderButton(card: HonorPlaceCard, units: UnitSystem, onFly: () -> Unit) {
     val resources = LocalResources.current
-    val label = stringResource(if (card.isFocused) R.string.honor_card_back_to_you else R.string.honor_card_show_place)
+    val action = stringResource(if (card.isFocused) R.string.honor_card_back_to_you else R.string.honor_card_show_place)
     val subline = WayRelation.subline(
         distanceMeters = card.distanceMeters,
         place = card.moment.place,
@@ -255,7 +252,8 @@ private fun CardHeaderButton(card: HonorPlaceCard, units: UnitSystem, onFly: () 
         here = stringResource(R.string.honor_card_here),
         away = { resources.getString(R.string.honor_card_away, it) },
     )
-    Box(modifier = Modifier.labelledButton(label, onFly)) {
+    val label = WayMomentCopy.spokenLabel(resources, card.moment, subline) ?: action
+    Box(modifier = Modifier.labelledButton(label, action, onFly)) {
         WayMomentCompactHeader(
             moment = card.moment,
             subline = subline,
@@ -541,8 +539,8 @@ private fun RecordingPulse() {
  * the meditation screen's caption: nothing ends the sitting at them.
  */
 @Composable
-private fun SitRow(minutes: Int, actions: WayPlaceCardActions) {
-    val label = stringResource(R.string.honor_card_sit_a11y, count(minutes))
+private fun SitRow(sitting: SuggestedSitting, actions: WayPlaceCardActions) {
+    val label = stringResource(R.string.honor_card_sit_a11y, WayMomentCopy.minutes(LocalResources.current, sitting.minutes))
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(PilgrimSpacing.normal),
@@ -551,7 +549,7 @@ private fun SitRow(minutes: Int, actions: WayPlaceCardActions) {
             modifier = Modifier
                 .clip(RoundedCornerShape(CARD_CORNER))
                 .background(pilgrimColors.stone)
-                .labelledButton(label) { actions.onTouch(); actions.onSit(minutes) }
+                .labelledButton(label) { actions.onTouch(); actions.onSit(sitting) }
                 .padding(horizontal = PilgrimSpacing.big, vertical = PilgrimSpacing.small),
         ) {
             Text(
@@ -582,8 +580,11 @@ private fun Modifier.touchesOnAnyTap(onTouch: () -> Unit): Modifier = pointerInp
 }
 
 /** A button whose [label] is all TalkBack reads; its content is cleared or carries no semantics. */
-internal fun Modifier.labelledButton(label: String, onClick: () -> Unit): Modifier =
-    clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label }
+internal fun Modifier.labelledButton(label: String, onClick: () -> Unit): Modifier = labelledButton(label, action = null, onClick)
+
+/** The same, whose tap TalkBack then names: "double tap to [action]". */
+internal fun Modifier.labelledButton(label: String, action: String?, onClick: () -> Unit): Modifier =
+    clickable(onClickLabel = action, role = Role.Button, onClick = onClick).semantics { contentDescription = label }
 
 private fun count(n: Int): String = String.format(Locale.US, "%d", n)
 

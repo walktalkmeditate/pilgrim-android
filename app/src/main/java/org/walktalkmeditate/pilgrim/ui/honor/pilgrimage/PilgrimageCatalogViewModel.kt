@@ -27,6 +27,7 @@ import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimageCatalog
 import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimageCatalogEntry
 import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimageCatalogService
 import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimageError
+import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimageGroup
 import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimageLedger
 import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimageLedgerStore
 import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimagePackageManager
@@ -51,11 +52,11 @@ sealed interface PilgrimageCatalogFace {
     /** A load runs and the service holds no catalog. */
     data object Spinner : PilgrimageCatalogFace
 
-    /** The groups, under a rust line when the last load threw while a catalog was held. */
+    /** The groups, under a rust line when the last load threw while there was something to list. */
     @Immutable
-    data class Listing(val catalog: PilgrimageCatalog, val failure: PilgrimageError?) : PilgrimageCatalogFace
+    data class Listing(val groups: List<PilgrimageGroup>, val failure: PilgrimageError?) : PilgrimageCatalogFace
 
-    /** No catalog, or one with no routes: [error]'s line over "try again". */
+    /** Nothing to list: [error]'s line over "try again". */
     data class Unreachable(val error: PilgrimageError) : PilgrimageCatalogFace
 }
 
@@ -63,8 +64,7 @@ sealed interface PilgrimageCatalogFace {
  * iOS `PilgrimageCatalogModel` (`PilgrimageCatalogView.swift:3-49@7c200bf`,
  * P1 §10, P4 §3.1): a row's words. The catalog never reads the package
  * manager's phase, so a download shows no progress here, and one that
- * ends leaves the badge as it was until the next load (pilgrim-ios #121,
- * matched).
+ * ends leaves the badge as it was until the next load.
  */
 object PilgrimageCatalogModel {
 
@@ -105,6 +105,50 @@ object PilgrimageCatalogModel {
         installed?.routeId == entry.id
 
     /**
+     * The catalog's groups, led by the route on this phone when the catalog
+     * doesn't list it or can't be read: its page is the only way to walk the
+     * next stage, and to remove it (pilgrim-ios #121).
+     */
+    fun groups(
+        resources: Resources,
+        catalog: PilgrimageCatalog?,
+        installed: PilgrimagePackageManager.Installed?,
+    ): List<PilgrimageGroup> {
+        val listed = catalog?.groups.orEmpty().filter { it.entries.isNotEmpty() }
+        if (installed == null || lists(catalog, installed.routeId)) return listed
+        val name = resources.getString(R.string.pilgrimage_badge_on_your_phone)
+        return listOf(PilgrimageGroup(ON_THIS_PHONE_GROUP, name, listOf(entry(installed)))) + listed
+    }
+
+    /** The installed route as the catalog would list it, from its own `route.json`. */
+    fun entry(installed: PilgrimagePackageManager.Installed): PilgrimageCatalogEntry = installed.route.let { route ->
+        PilgrimageCatalogEntry(
+            id = installed.routeId,
+            name = route.name,
+            names = route.names,
+            country = route.country,
+            region = route.region,
+            distanceKm = route.distanceKm,
+            tradition = route.tradition,
+            stageCount = route.stageCount,
+            bytes = 0,
+            placesPerStage = 0.0,
+            sparse = false,
+        )
+    }
+
+    /** A route the catalog doesn't list has no newer release to be measured against, only its own. */
+    fun release(
+        entry: PilgrimageCatalogEntry,
+        catalog: PilgrimageCatalog?,
+        installed: PilgrimagePackageManager.Installed?,
+    ): String? =
+        if (installed != null && installed.routeId == entry.id && !lists(catalog, entry.id)) installed.release else catalog?.release
+
+    private fun lists(catalog: PilgrimageCatalog?, routeId: String): Boolean =
+        catalog?.routes.orEmpty().any { it.id == routeId }
+
+    /**
      * iOS's `hasUpdate(for:)` (`PilgrimageCatalogView.swift:200-202@7c200bf`):
      * any release that differs, older included, so a stale cache can offer
      * an Update that installs an older release (pilgrim-ios #121, matched).
@@ -114,15 +158,17 @@ object PilgrimageCatalogModel {
 
     /**
      * iOS's `content` (`PilgrimageCatalogView.swift:99-148@7c200bf`): the
-     * spinner only while nothing is held, the list whenever the held catalog
-     * has a route (during a reload too), and the unreachable copy for
+     * list whenever there is a route to show (during a reload too), the
+     * spinner while a load runs with none, and the unreachable copy for
      * everything else, a parsed index with no routes included (P4 correction 6).
      */
-    fun face(isLoading: Boolean, catalog: PilgrimageCatalog?, failure: PilgrimageError?): PilgrimageCatalogFace = when {
-        isLoading && catalog == null -> PilgrimageCatalogFace.Spinner
-        catalog != null && catalog.routes.isNotEmpty() -> PilgrimageCatalogFace.Listing(catalog, failure)
+    fun face(groups: List<PilgrimageGroup>, isLoading: Boolean, failure: PilgrimageError?): PilgrimageCatalogFace = when {
+        groups.isNotEmpty() -> PilgrimageCatalogFace.Listing(groups, failure)
+        isLoading -> PilgrimageCatalogFace.Spinner
         else -> PilgrimageCatalogFace.Unreachable(failure ?: PilgrimageError.CATALOG_UNREACHABLE)
     }
+
+    private const val ON_THIS_PHONE_GROUP = "on-this-phone"
 
     /**
      * Swift's `name.prefix(1)`: the first extended grapheme cluster, so an
@@ -203,10 +249,10 @@ class PilgrimageCatalogViewModel internal constructor(
     }
 
     /**
-     * iOS `load(force:)`: the catalog, then `installed()` once (the UI
-     * process's read, which can finish an interrupted Replace), then the
-     * ledger of every listed route, the first of a repeated id kept.
-     * [PilgrimageCatalogService.load] throws only with no cache at all.
+     * iOS `load(force:)`: what is on the phone, before the network is asked,
+     * since a route on the phone waits for no signal; then the catalog; then
+     * what is on the phone again. [PilgrimageCatalogService.load] throws only
+     * with no cache at all.
      * An older load still running is left to finish, never cancelled, so
      * `installed()` is never cut off mid-swap; it just writes nothing.
      */
@@ -214,37 +260,28 @@ class PilgrimageCatalogViewModel internal constructor(
         val number = ++latestLoad
         _state.update { it.copy(isLoading = true, failure = null) }
         viewModelScope.launch {
-            val result = read(force)
-            if (number != latestLoad) return@launch
-            _state.update { current ->
-                when (result) {
-                    is LoadResult.Read -> current.copy(isLoading = false, installed = result.installed, ledgers = result.ledgers)
-                    is LoadResult.Failed -> current.copy(isLoading = false, failure = result.error)
-                }
-            }
+            readPhone(number)
+            val unreached = failureOf(PilgrimageError.CATALOG_UNREACHABLE) { catalogs.load(force) }
+            val unread = readPhone(number)
+            if (number == latestLoad) _state.update { it.copy(isLoading = false, failure = unreached ?: unread) }
         }
     }
 
-    private suspend fun read(force: Boolean): LoadResult {
-        var read: LoadResult.Read? = null
-        // iOS's `?? .catalogUnreachable`: `installed()`'s own reads can fail here.
-        val failure = failureOf(PilgrimageError.CATALOG_UNREACHABLE) {
-            val catalog = catalogs.load(force)
-            val installed = packages.installed()
-            val ledgers = withContext(ioDispatcher) {
-                LinkedHashMap<String, PilgrimageLedger>().apply {
-                    catalog.routes.forEach { entry -> ledgerStore.load(entry.id)?.let { putIfAbsent(entry.id, it) } }
-                }
+    /**
+     * `installed()` (the UI process's read, which can finish an interrupted
+     * Replace), then the ledger of every route to list, the first of a
+     * repeated id kept. Its own reads can fail, which is iOS's
+     * `?? .catalogUnreachable`.
+     */
+    private suspend fun readPhone(number: Int): PilgrimageError? = failureOf(PilgrimageError.CATALOG_UNREACHABLE) {
+        val installed = packages.installed()
+        val routeIds = catalogs.catalog.value?.routes.orEmpty().map { it.id } + listOfNotNull(installed?.routeId)
+        val ledgers = withContext(ioDispatcher) {
+            LinkedHashMap<String, PilgrimageLedger>().apply {
+                routeIds.distinct().forEach { id -> ledgerStore.load(id)?.let { put(id, it) } }
             }
-            read = LoadResult.Read(installed, ledgers)
         }
-        return failure?.let(LoadResult::Failed) ?: checkNotNull(read)
-    }
-
-    private sealed interface LoadResult {
-        class Read(val installed: PilgrimagePackageManager.Installed?, val ledgers: Map<String, PilgrimageLedger>) : LoadResult
-
-        class Failed(val error: PilgrimageError) : LoadResult
+        if (number == latestLoad) _state.update { it.copy(installed = installed, ledgers = ledgers) }
     }
 
     companion object {

@@ -325,6 +325,18 @@ class PracticeLexiconTest {
         assertTrue(text, text.contains("The end of the stage was reached."))
     }
 
+    /** iOS `testTheLexiconForTheWalkersOwnEarlierWalkInventsNoCompanion`. */
+    @Test
+    fun `the lexicon for the walker's own earlier walk invents no companion`() {
+        val text = honorLexicon(HonorStoryContext(wayTitle = "Old walk", arrived = true, isOwnWalk = true))
+        assertEquals(
+            "**About this practice:** This walk was an Honor of the walker's own earlier walk. They followed a way they " +
+                "had walked and recorded before, hearing their own voice where they had spoken. One walker, twice on the " +
+                "same ground; the line was traced, not raced. The Way: Old walk. The end of the Way was reached.",
+            text,
+        )
+    }
+
     /** iOS `testTheLexiconForASharedWalkIsUnchanged`. */
     @Test
     fun `the lexicon for a shared walk is unchanged`() {

@@ -92,7 +92,7 @@ class HonorWaysViewModelTest {
 
     private fun sheet(zone: ZoneId = ZoneId.of("UTC")): HonorWaysViewModel {
         val sweeper = WaySweeper(store, { liveWayIds.toSet() }, { cancelled += it }, Clock { clockMillis }, dispatcher)
-        return HonorWaysViewModel(store, imports, sweeper, { zone }, { Locale.US }, dispatcher).also { viewModels += it }
+        return HonorWaysViewModel(store, imports, sweeper, Clock { clockMillis }, { zone }, { Locale.US }, dispatcher).also { viewModels += it }
     }
 
     // iOS's `onAppear` sweep (S3 §13): before the list is read, on every opening.
@@ -121,21 +121,20 @@ class HonorWaysViewModelTest {
         assertTrue(cancelled.isEmpty())
     }
 
-    // Matched as shipped (pilgrim-ios #109): keyed on the media folder, not the expiry.
+    // pilgrim-ios #109: a file that hasn't arrived is not a voice that left.
     @Test
-    fun `a share with no file in its media folder reads voices returned to the trail, one with any reads its counts`() =
+    fun `only an expired share reads voices returned to the trail`() =
         runTest(dispatcher) {
-            store.save(way("share:Gathered12", "gathered"))
-            File(folder.root, "Ways/share:Gathered12/media/audio").mkdirs()
-            clockMillis += 1_000
+            val expired = Instant.ofEpochMilli(clockMillis)
+            liveWayIds += listOf("share:Expired123", "share:QuietWay12")
+            store.save(way("share:Expired123", "expired").copy(expires = expired))
             store.save(way("share:NeverGot12", "never gathered"))
-            clockMillis += 1_000
-            store.save(way("share:QuietWay12", "quiet").copy(moments = emptyList()))
+            store.save(way("share:QuietWay12", "quiet").copy(expires = expired, moments = emptyList()))
 
             val rows = (sheet().shared.value as SharedWaysUiState.Loaded).rows.associateBy { it.title }
 
-            assertFalse("an empty subfolder still reads as having media, as iOS's does", rows.getValue("gathered").voicesReturned)
-            assertTrue(rows.getValue("never gathered").voicesReturned)
+            assertTrue(rows.getValue("expired").voicesReturned)
+            assertFalse(rows.getValue("never gathered").voicesReturned)
             assertFalse("a quiet way reads a quiet way", rows.getValue("quiet").voicesReturned)
         }
 

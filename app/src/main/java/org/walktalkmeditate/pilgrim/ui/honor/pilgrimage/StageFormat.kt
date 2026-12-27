@@ -20,9 +20,8 @@ internal const val STAGE_SEPARATOR = " · "
  * iOS `StatsHelper.string(for:unit:type:)` as the pilgrimage-stage surfaces
  * print it (pilgrimage-stage spec P4 §5.3, owner decision 7): a
  * `MeasurementFormatter` rounding to 0.01 with no trailing zeros, thousands
- * grouped, in the walker's unit. "764 km", "24.2 km", "1,419 m"; imperial
- * "474.73 mi", "4,655.51 ft", hundredths of a foot as iOS ships them
- * (pilgrim-ios #122 item 7, matched). Used on this stage's surfaces only;
+ * grouped, in the walker's unit. "764 km", "24.2 km"; imperial
+ * "474.73 mi". A climb reads in whole metres or feet. Used on this stage's surfaces only;
  * Stage 21-1's keep `WalkFormat` (P4 A-9).
  *
  * The value's shortest decimal form is rounded half-even, as Foundation
@@ -39,18 +38,18 @@ object StageFormat {
 
     /** Climbs follow the one unit setting, as iOS's altitude preference moves with its distance one. */
     fun altitude(meters: Double, units: UnitSystem): String = when (units) {
-        UnitSystem.Metric -> measured(meters, "m")
-        UnitSystem.Imperial -> measured(meters / METERS_PER_FOOT, "ft")
+        UnitSystem.Metric -> measured(meters, "m", fractionDigits = 0)
+        UnitSystem.Imperial -> measured(meters / METERS_PER_FOOT, "ft", fractionDigits = 0)
     }
 
-    private fun measured(value: Double, symbol: String): String = "${number(value)} $symbol"
+    private fun measured(value: Double, symbol: String, fractionDigits: Int = 2): String = "${number(value, fractionDigits)} $symbol"
 
     /** Foundation spells a non-finite figure "NaN" and "∞" rather than failing. */
-    private fun number(value: Double): String = when {
+    private fun number(value: Double, fractionDigits: Int): String = when {
         value.isNaN() -> "NaN"
         value.isInfinite() -> if (value > 0) "∞" else "-∞"
         else -> DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.US))
-            .format(BigDecimal(value.toString()).setScale(2, RoundingMode.HALF_EVEN))
+            .format(BigDecimal(value.toString()).setScale(fractionDigits, RoundingMode.HALF_EVEN))
     }
 
     /** Foundation's metre, mile and foot: the mile exactly 1,609.344 m, as `CollectiveRoute` pins it. */
@@ -78,21 +77,28 @@ object WayStageFacts {
     ): String {
         val parts = mutableListOf(
             StageFormat.distance(distanceKm * 1000, units),
-            resources.getString(R.string.pilgrimage_facts_gain, StageFormat.altitude(gainMeters, units)),
-            hoursText(resources, hours),
+            climbAndHours(resources, gainMeters, hours, units),
         )
         if (difficulty.isNotEmpty()) parts += difficulty
         return parts.joinToString(STAGE_SEPARATOR)
     }
 
-    /** Equal bounds after rounding read once, and never in the singular: "1 hours" (pilgrim-ios #122 item 7, matched). */
+    /** "1,419 m up · 7 to 9 hours". */
+    fun climbAndHours(resources: Resources, gainMeters: Double, hours: WayStageHours, units: UnitSystem): String = listOf(
+        resources.getString(R.string.pilgrimage_facts_gain, StageFormat.altitude(gainMeters, units)),
+        hoursText(resources, hours),
+    ).joinToString(STAGE_SEPARATOR)
+
+    /** Equal bounds after rounding read once. */
     private fun hoursText(resources: Resources, hours: WayStageHours): String {
         val low = boundedHours(hours.min)
         val high = boundedHours(hours.max)
-        return if (low == high) {
-            resources.getString(R.string.pilgrimage_facts_hours, digits(low))
-        } else {
-            resources.getString(R.string.pilgrimage_facts_hours_range, digits(low), digits(high))
+        return when {
+            high == 0 -> resources.getString(R.string.pilgrimage_facts_under_an_hour)
+            low == high && high == 1 -> resources.getString(R.string.pilgrimage_facts_hour_one)
+            low == high -> resources.getString(R.string.pilgrimage_facts_hours, digits(high))
+            high == 1 -> resources.getString(R.string.pilgrimage_facts_hours_range_one, digits(low))
+            else -> resources.getString(R.string.pilgrimage_facts_hours_range, digits(low), digits(high))
         }
     }
 

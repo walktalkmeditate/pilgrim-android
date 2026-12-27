@@ -678,6 +678,7 @@ class HonorWalkViewModelTest {
         collectCards(vm)
         val card = vm.cards.awaitValue { it?.place != null }!!.place!!
         vm.flyTo(card.moment)
+        assertTrue(vm.cards.awaitValue { it?.place?.isFocused == true }!!.place!!.isFocused)
 
         vm.dismissTopCard()
 
@@ -1072,7 +1073,7 @@ class HonorWalkViewModelTest {
 
         val arrival = vm.cards.awaitValue { it?.arrival != null }!!.arrival
 
-        assertEquals(HonorArrivalSummary(wayTitle = "the long way", voicesHeard = 1, placesPassed = 1), arrival)
+        assertEquals(HonorArrivalSummary(wayTitle = "the long way", voicesHeard = 1, placesPassed = 1, isOwnWalk = true), arrival)
     }
 
     @Test
@@ -1155,7 +1156,8 @@ class HonorWalkViewModelTest {
         advanceTimeBy(20_000L)
         runCurrent()
 
-        assertEquals(HonorCaption.OffWay((0.003 * 111_320).toLong()) to null, shown to vm.sheet.value!!.caption)
+        assertEquals(333.96, (shown as HonorCaption.OffWay).meters, 1.0)
+        assertNull(vm.sheet.value!!.caption)
     }
 
     // ---- Shared walks (shared spec S4 §10) ----------------------------------
@@ -1569,7 +1571,7 @@ class HonorWalkViewModelTest {
     }
 
     @Test
-    fun `water reads in the walker's unit, where the off-way caption is always metres`() {
+    fun `water and the off-way caption read in the walker's unit`() {
         val resources = context.resources
 
         assertEquals(
@@ -1600,10 +1602,10 @@ class HonorWalkViewModelTest {
             ),
         )
         assertEquals(
-            "off the way · 250 m",
+            "off the way · 328 ft",
             HonorCaptionCopy.text(
                 resources,
-                HonorCaption.OffWay(250L),
+                HonorCaption.OffWay(100.0),
                 UnitSystem.Imperial,
                 twelveHour = false,
             ),

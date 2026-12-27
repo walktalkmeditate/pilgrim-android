@@ -27,12 +27,15 @@ object HonorPersistence {
     /** Matches by icon only, like iOS `isArrivalWaypoint(_: WaypointInterface)`. */
     fun isArrivalWaypoint(icon: String?): Boolean = icon == ARRIVAL_WAYPOINT_ICON
 
-    /**
-     * "Walked their way: <title>", for an own walk too: iOS writes the same
-     * words when the Way is your own earlier walk (parity spec A §17).
-     */
-    fun arrivalWaypointLabel(resources: Resources, wayTitle: String): String =
-        resources.getString(R.string.honor_arrival_label, wayTitle)
+    /** "Walked their way: <title>", or "Walked this way again" on an own walk, "Walked the stage" on a stage. */
+    fun arrivalWaypointLabel(resources: Resources, wayTitle: String, kind: HonorWayKind): String = resources.getString(
+        when (kind) {
+            HonorWayKind.SHARED -> R.string.honor_arrival_label
+            HonorWayKind.OWN -> R.string.honor_arrival_label_own
+            HonorWayKind.STAGE -> R.string.honor_arrival_label_stage
+        },
+        wayTitle,
+    )
 
     /**
      * Replies are filed by the `n` of a `voice-n` id. A stage has no

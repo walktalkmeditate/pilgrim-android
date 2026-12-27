@@ -226,8 +226,7 @@ internal fun HonorOverviewFrame(
 
 /**
  * The card (F §8, §10): a flat parchment rectangle spanning the width, not
- * scrollable. Every line is its own TalkBack element, the stats row's two
- * "·" included, as iOS reads them (pilgrim-ios #108, matched).
+ * scrollable. Every line is its own TalkBack element.
  *
  * The import line sits under the counts, rust for trouble and fog while
  * something is on its way, and Begin is held only while a fetch or a
@@ -238,10 +237,8 @@ internal fun HonorOverviewFrame(
  * A stage (pilgrimage-stage spec P4 §6.1–§6.2) reads its stage line where
  * the date would be, says its offline note under the status line, has no
  * voice to walk with, and its Begin, read "Walk this stage", opens the
- * morning card, whose "walk" is what calls [onBegin]. The stats row is
- * Stage 21-1's, so a stage shows the dataset's synthesized clock, "a quiet
- * way", and its line's own length beside the stage line's figure
- * (pilgrim-ios #122 item 6, matched). The card's open flag survives a
+ * morning card, whose "walk" is what calls [onBegin]. Its stats
+ * are its climb and hours ([HonorOverviewModel.factsLine]). The card's open flag survives a
  * rotation and a process death (P4 A-3).
  */
 @Composable
@@ -275,13 +272,7 @@ internal fun HonorOverviewCard(
             style = pilgrimType.caption,
             color = pilgrimColors.fog,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(PilgrimSpacing.small)) {
-            StatsText(WalkFormat.distance(way.totalDistanceMeters, units))
-            StatsText(STATS_SEPARATOR)
-            StatsText(HonorOverviewModel.durationText(way.theirActiveSeconds))
-            StatsText(STATS_SEPARATOR)
-            StatsText(HonorOverviewModel.countsLine(resources, way))
-        }
+        Text(text = HonorOverviewModel.factsLine(resources, way, units), style = pilgrimType.body, color = pilgrimColors.ink)
         HonorImportCopy.line(resources, importState)?.let {
             Text(
                 text = it,
@@ -292,7 +283,7 @@ internal fun HonorOverviewCard(
         if (importState is HonorImportState.MediaMissing) {
             MissingVoicesChoice(onRetry = onRetryMedia, onWalkWithout = onWalkWithoutMissing)
         }
-        HonorOverviewModel.weatherLine(resources, way.weather, overview.todayCondition, locale)?.let {
+        HonorOverviewModel.weatherLine(resources, way.weather, overview.todayCondition, units, locale)?.let {
             Text(text = it, style = pilgrimType.caption, color = pilgrimColors.fog)
         }
         HonorOverviewModel.statusLine(resources, overview.distanceToStartMeters, units)?.let {
@@ -415,7 +406,6 @@ private fun VoicesToggle(
     }
 }
 
-private const val STATS_SEPARATOR = "·"
 
 /** iOS `isTrouble`: a failure or missing media reads in rust. */
 private val HonorImportState.isTrouble: Boolean

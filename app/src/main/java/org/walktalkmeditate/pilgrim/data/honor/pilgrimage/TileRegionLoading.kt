@@ -123,6 +123,7 @@ enum class TileStoreRead { READ, FAILED }
  *    signals nothing.
  * 4. [removeRegion] is fire-and-forget: it drops the id from the cache at
  *    once, signals [TileStoreChange.REGIONS], and never fails to the caller.
+ *    [removeStylePacks] and [releaseRemoved] never fail to the caller either.
  * 5. [hasStylePack] is a cache read of complete packs only.
  * 6. Every completion (a load's, [refreshRegions]', [firstAnswer]'s) is the
  *    callback's last step, after the loader's own bookkeeping: the cache
@@ -156,6 +157,14 @@ interface TileRegionLoading {
     fun refreshRegions(completion: () -> Unit)
 
     fun removeRegion(id: String)
+
+    /**
+     * Gives the disk back what removed regions held. Without this the store
+     * keeps their tiles in a cache that has no size limit.
+     */
+    fun releaseRemoved()
+
+    fun removeStylePacks()
 
     /**
      * Calls back once with the store's first answer after the process

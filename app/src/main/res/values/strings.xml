@@ -1227,6 +1227,8 @@
          Seek's are. The event names ("Honor", "Way walked") are dropped for the
          same reason Seek's were: no surface renders EventType.description. -->
     <string name="honor_arrival_label">Walked their way: %1$s</string>
+    <string name="honor_arrival_label_own">Walked this way again: %1$s</string>
+    <string name="honor_arrival_label_stage">Walked the stage: %1$s</string>
 
     <!-- Seek section of the in-walk options sheet (iOS parity
          WalkOptionsSheet.swift:107-137 + LS.swift:141-183@c1745e8, commit
@@ -1287,12 +1289,11 @@
     <string name="honor_overview_voices" tools:ignore="PluralsCandidate">%1$s voices</string>
     <string name="honor_overview_photo_one">%1$s photo</string>
     <string name="honor_overview_photos" tools:ignore="PluralsCandidate">%1$s photos</string>
-    <!-- The temperature is always rounded Celsius with a bare degree sign, whatever
-         the walker's units: iOS ships it so (pilgrim-ios #109, matched). -->
+    <!-- The temperature arrives formatted in the walker's unit: "9°C", "48°F". -->
     <string name="honor_overview_weather">they walked this in %1$s.</string>
-    <string name="honor_overview_weather_temperature">they walked this in %1$s at %2$s°.</string>
+    <string name="honor_overview_weather_temperature">they walked this in %1$s at %2$s.</string>
     <string name="honor_overview_weather_today">they walked this in %1$s. Today is %2$s.</string>
-    <string name="honor_overview_weather_temperature_today">they walked this in %1$s at %2$s°. Today is %3$s.</string>
+    <string name="honor_overview_weather_temperature_today">they walked this in %1$s at %2$s. Today is %3$s.</string>
     <string name="honor_overview_on_the_way">you\'re on the way</string>
     <string name="honor_overview_from_start">%1$s from the start</string>
     <string name="honor_overview_voices_toggle">walk with their voice</string>
@@ -1369,10 +1370,13 @@
     <string name="honor_moment_spoken_kicker">spoken here</string>
     <string name="honor_moment_ambient_kicker">the sound of this place</string>
     <string name="honor_moment_photo_kicker">what they saw here</string>
-    <!-- "minutes" even for one, as iOS ships it (pilgrim-ios #109, matched). -->
-    <string name="honor_moment_rest_kicker" tools:ignore="PluralsCandidate">they rested here %1$s minutes</string>
-    <string name="honor_moment_sit_kicker" tools:ignore="PluralsCandidate">they sat here for %1$s minutes</string>
-    <string name="honor_moment_sit_estimate_kicker" tools:ignore="PluralsCandidate">they sat here about %1$s minutes</string>
+    <!-- Minutes, as the Honor lines below say them. The singular only at one, whatever the
+         phone's plural rules, since the lines are English. -->
+    <string name="honor_minute_one">1 minute</string>
+    <string name="honor_minutes" tools:ignore="PluralsCandidate">%1$s minutes</string>
+    <string name="honor_moment_rest_kicker">they rested here %1$s</string>
+    <string name="honor_moment_sit_kicker">they sat here for %1$s</string>
+    <string name="honor_moment_sit_estimate_kicker">they sat here about %1$s</string>
     <string name="honor_moment_along_their_way">%1$s along their way</string>
     <string name="honor_moment_transcript">“%1$s”</string>
     <string name="honor_moment_in_their_voice">in their own voice</string>
@@ -1389,23 +1393,23 @@
     <string name="honor_moment_enlarge_photo">Enlarge photo</string>
     <string name="honor_moment_close_photo">Close photo</string>
     <string name="honor_moment_place_marked">A place they marked.</string>
-    <string name="honor_moment_waypoint_sit_offer" tools:ignore="PluralsCandidate">When you walk it, the way will offer you %1$s minutes of sitting here.</string>
+    <string name="honor_moment_waypoint_sit_offer">When you walk it, the way will offer you %1$s of sitting here.</string>
     <string name="honor_moment_waypoint_rises">When you walk it, it rises as a card as you reach it.</string>
     <string name="honor_moment_rest_body">A pause in their walk. The companion will wait here with you.</string>
     <string name="honor_moment_sit_body">A sitting. When you walk it, the way will offer you the same sitting here.</string>
 
     <!-- Phase 21 U22: on the walk (parity spec E §7–§14). English Swift literals on
-         iOS, with no Localizable.strings entry. Minutes read "minutes" even for one
-         and for zero, as iOS ships them (pilgrim-ios #109, matched). -->
+         iOS, with no Localizable.strings entry. The first two are what TalkBack says a
+         double tap on the card's header does. -->
     <string name="honor_card_show_place">Show this place on the map</string>
-    <string name="honor_card_back_to_you">Back to where you are</string>
+    <string name="honor_card_back_to_you">Bring the map back to where you are</string>
     <string name="honor_card_more_waiting">%1$s more waiting</string>
     <string name="honor_card_dismiss">Dismiss</string>
     <string name="honor_card_here">here</string>
     <string name="honor_card_away">%1$s away</string>
     <string name="honor_card_rest_body">A pause in their walk. The companion waits here with you.</string>
     <string name="honor_card_sit">Sit?</string>
-    <string name="honor_card_sit_a11y" tools:ignore="PluralsCandidate">Sit here for %1$s minutes</string>
+    <string name="honor_card_sit_a11y">Sit here for %1$s</string>
     <string name="honor_card_sit_caption">your soundscape holds while you sit</string>
     <string name="honor_card_recording_reply">recording your reply here</string>
     <string name="honor_card_stop_reply">Stop recording your reply</string>
@@ -1431,29 +1435,31 @@
     <string name="honor_stats_a11y_value">%1$s, %2$s, %3$s</string>
     <string name="honor_stats_a11y_with_intention">%1$s. %2$s</string>
     <string name="honor_stats_a11y_expand">show full stats and controls</string>
-    <string name="honor_soft_tap_caption">off the way · %1$s m</string>
+    <string name="honor_soft_tap_caption">off the way · %1$s</string>
     <string name="honor_arrival_title">you walked their way</string>
+    <string name="honor_arrival_own_title">you walked this way again</string>
     <string name="honor_arrival_one_voice">one voice heard</string>
     <string name="honor_arrival_voices">%1$s voices heard</string>
     <string name="honor_arrival_one_place">one place passed</string>
     <string name="honor_arrival_places">%1$s places passed</string>
     <string name="honor_arrival_whole_way">the whole way, in their steps</string>
+    <string name="honor_arrival_own_whole_way">the whole way, in your own steps</string>
     <string name="honor_arrival_continue">continue</string>
-    <!-- iOS picks the word by `minutes == 1`, whatever the phone's plural rules. -->
-    <string name="honor_meditation_they_sat_one">they sat here %1$s minute</string>
-    <string name="honor_meditation_they_sat" tools:ignore="PluralsCandidate">they sat here %1$s minutes</string>
+    <string name="honor_meditation_they_sat">they sat here %1$s</string>
+    <string name="honor_meditation_place_to_sit">a place to sit %1$s</string>
 
     <!-- Phase 21 U23: the summary's Honor section (parity spec G §2, iOS
          HonorSummarySection.swift:98-118 + :36@7c200bf). English Swift literals on
-         iOS with no Localizable.strings entry; the word is picked by `== 1`. The
-         counts join with " · " in code, voices first. -->
+         iOS with no Localizable.strings entry. The counts join with " · " in code, voices first. -->
     <string name="honor_summary_kicker">in their steps</string>
+    <string name="honor_summary_own_kicker">in your own steps</string>
     <string name="honor_summary_way_removed">a way that has been removed</string>
     <string name="honor_summary_arrived_together">you arrived together</string>
-    <string name="honor_summary_arrived_after_one">they arrived %1$s minute after you</string>
-    <string name="honor_summary_arrived_after" tools:ignore="PluralsCandidate">they arrived %1$s minutes after you</string>
-    <string name="honor_summary_arrived_before_one">they arrived %1$s minute before you</string>
-    <string name="honor_summary_arrived_before" tools:ignore="PluralsCandidate">they arrived %1$s minutes before you</string>
+    <string name="honor_summary_arrived_after">they arrived %1$s after you</string>
+    <string name="honor_summary_arrived_before">they arrived %1$s before you</string>
+    <string name="honor_summary_own_same">it took you as long as before</string>
+    <string name="honor_summary_own_shorter">%1$s shorter than before</string>
+    <string name="honor_summary_own_longer">%1$s longer than before</string>
     <string name="honor_summary_voice_one">%1$s voice along the way</string>
     <string name="honor_summary_voices" tools:ignore="PluralsCandidate">%1$s voices along the way</string>
     <string name="honor_summary_reply_one">%1$s reply</string>
@@ -1470,9 +1476,9 @@
     <string name="honor_summary_reply_a11y">Play your reply to this stage</string>
 
     <!-- Phase 21 U31: PilgrimageCopy's lines (pilgrimage-stage spec P1 §1), English
-         Swift literals on iOS, lowercase with no full stop. Disk full is not here:
-         iOS borrows the share importer's honor_import_disk_full, voices and all. -->
+         Swift literals on iOS, lowercase with no full stop. -->
     <string name="pilgrimage_error_not_walkable">this route isn\'t walkable yet</string>
+    <string name="pilgrimage_error_disk_full">not enough space on this phone</string>
     <string name="pilgrimage_error_incomplete">the download didn\'t finish</string>
     <string name="pilgrimage_error_walk_in_progress">finish your walk first</string>
     <string name="pilgrimage_error_catalog_unreachable">the routes are out of reach right now</string>
@@ -1494,8 +1500,7 @@
 
     <!-- Phase 21 U37: the third door, the catalog and the route page (pilgrimage-stage
          spec P4 §2–§5, §12). English Swift literals on iOS with no Localizable.strings
-         entry. Counts are Locale.US digits, passed formatted; "hours" never singular,
-         as iOS ships it (pilgrim-ios #122 item 7, matched). The badge words are
+         entry. Counts are Locale.US digits, passed formatted. The badge words are
          TalkBack labels only, never drawn. "ellipsis" is the overflow glyph's spoken
          name, the house stand-in for an unlabelled SF symbol (pilgrim-ios #108). -->
     <string name="honor_ways_pilgrimage_header">A pilgrimage</string>
@@ -1507,7 +1512,10 @@
     <string name="pilgrimage_sparse_note">few places marked yet</string>
     <string name="pilgrimage_facts_gain">%1$s up</string>
     <string name="pilgrimage_facts_hours" tools:ignore="PluralsCandidate">%1$s hours</string>
+    <string name="pilgrimage_facts_hour_one">1 hour</string>
+    <string name="pilgrimage_facts_under_an_hour">under an hour</string>
     <string name="pilgrimage_facts_hours_range">%1$s to %2$s hours</string>
+    <string name="pilgrimage_facts_hours_range_one">%1$s to 1 hour</string>
     <string name="pilgrimage_route_download">Download</string>
     <string name="pilgrimage_route_update">Update</string>
     <string name="pilgrimage_route_on_your_phone">On your phone</string>
@@ -1570,8 +1578,7 @@
 
     <!-- Phase 21 U39: on a stage walk (pilgrimage-stage spec P5 §6–§8, §16). English Swift
          literals on iOS. The water caption's distance is iOS's WayDistance in the walker's
-         unit, passed formatted. "the whole stage" is iOS's fallback, which a stage's always
-         appended distance keeps from ever showing (pilgrim-ios #122, matched). One label
+         unit, passed formatted. One label
          covers "reply here" and "record again", as iOS ships it. -->
     <string name="honor_water_caption">water in %1$s</string>
     <!-- iOS PR #91 (stamp-closing spec, UI, Strings): a Shikoku stage's temple notice, lowercase, with
@@ -1579,7 +1586,6 @@
          the distance as WayDistance writes it), so a configuration can't change their digits. -->
     <string name="honor_stamp_caption">temple %1$s stamps until %2$s · %3$s</string>
     <string name="honor_arrival_stage_title">you walked the stage</string>
-    <string name="honor_arrival_whole_stage">the whole stage</string>
     <string name="honor_arrival_reply_a11y">Record a reply to this stage</string>
     <string name="honor_arrival_play_reply_a11y">Play your reply</string>
 

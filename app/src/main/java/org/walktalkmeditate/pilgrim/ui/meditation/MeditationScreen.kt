@@ -37,6 +37,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalResources
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -67,6 +68,7 @@ import org.walktalkmeditate.pilgrim.data.sounds.LocalBreathRhythm
 import org.walktalkmeditate.pilgrim.data.sounds.isSittingFrom
 import org.walktalkmeditate.pilgrim.domain.WalkState
 import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
+import org.walktalkmeditate.pilgrim.ui.honor.WayMomentCopy
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
@@ -481,13 +483,14 @@ fun MeditationScreen(
         }
     }
 
-    // iOS `suggestedMeditationMinutes`: set only by a place card's "Sit?".
+    // iOS `suggestedSitting`: set only by a place card's "Sit?".
     // Done withdraws it at once, while the closing ceremony still fades the
     // labels out, so the caption keeps its last value until the screen goes.
-    val liveTheirSitting by viewModel.theirSittingMinutes.collectAsStateWithLifecycle()
-    var theirSitting by rememberSaveable { mutableStateOf<Int?>(null) }
-    LaunchedEffect(liveTheirSitting, didEnd) {
-        if (!didEnd) theirSitting = liveTheirSitting
+    val resources = LocalResources.current
+    val liveSitting by viewModel.suggestedSitting.collectAsStateWithLifecycle()
+    var sittingCaption by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(liveSitting, didEnd) {
+        if (!didEnd) sittingCaption = liveSitting?.let { WayMomentCopy.sittingCaption(resources, it) }
     }
 
     val toggleSoundscapeMute: () -> Unit = {
@@ -495,7 +498,7 @@ fun MeditationScreen(
     }
     MeditationScreenContent(
         elapsedSeconds = elapsedSeconds,
-        theirSittingMinutes = theirSitting,
+        sittingCaption = sittingCaption,
         mossColor = moss,
         enabled = !didEnd,
         onDone = endSession,
@@ -581,8 +584,8 @@ private const val CEREMONY_TOTAL_MS = 6_500L
 internal fun MeditationScreenContent(
     elapsedSeconds: Int,
     mossColor: Color,
-    // "they sat here N minutes", for a sitting a place card's "Sit?" began.
-    theirSittingMinutes: Int? = null,
+    // What the card said of its sitting, for one a place card's "Sit?" began.
+    sittingCaption: String? = null,
     enabled: Boolean,
     onDone: () -> Unit,
     breathRhythm: BreathRhythm = BreathRhythm.byId(BreathRhythm.DEFAULT_ID),
@@ -775,9 +778,9 @@ internal fun MeditationScreenContent(
                         style = pilgrimType.statValue,
                         color = pilgrimColors.fog,
                     )
-                    if (theirSittingMinutes != null) {
+                    if (sittingCaption != null) {
                         Spacer(Modifier.height(6.dp))
-                        TheirSittingCaption(minutes = theirSittingMinutes)
+                        SittingCaption(sittingCaption)
                     }
                     Spacer(Modifier.height(8.dp))
                     val labelText = when {
@@ -855,19 +858,13 @@ internal fun MeditationScreenContent(
 }
 
 /**
- * iOS `theirSittingCaption(minutes:)` (`MeditationView.swift:400-406@7c200bf`,
- * parity spec E §12): how long the honored walker sat here, never a
- * countdown. It has no "about", even for a shared Way's estimate (shared
- * spec S4 §10, pilgrim-ios #109, matched), and TalkBack reads it as shown.
- * "minute" only for exactly one, as iOS writes it in any locale.
+ * iOS `sittingCaption(_:)` (parity spec E §12): what the card said of its
+ * sitting, never a countdown. TalkBack reads it as shown.
  */
 @Composable
-private fun TheirSittingCaption(minutes: Int) {
+private fun SittingCaption(text: String) {
     Text(
-        text = stringResource(
-            if (minutes == 1) R.string.honor_meditation_they_sat_one else R.string.honor_meditation_they_sat,
-            String.format(Locale.US, "%d", minutes),
-        ),
+        text = text,
         style = pilgrimType.caption,
         color = pilgrimColors.fog.copy(alpha = 0.4f),
     )

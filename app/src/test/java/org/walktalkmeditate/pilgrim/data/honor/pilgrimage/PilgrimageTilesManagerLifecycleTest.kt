@@ -56,6 +56,50 @@ class PilgrimageTilesManagerLifecycleTest {
         assertEquals(StylePackRequest.entries.toSet(), loader.stylePacks)
     }
 
+    // ---- The disk removed maps held (pilgrim-ios #124) --------------------------
+
+    @Test
+    fun `removing maps gives the disk back once they are gone`() = h.run {
+        tileStages(3).forEach { loader.seed(it.id, "h") }
+        loader.seed("pilgrimage:kumano-kodo-nakahechi:0", "h")
+        manager.remove("camino-frances")
+        h.drain()
+        assertEquals(listOf(setOf("pilgrimage:kumano-kodo-nakahechi:0")), loader.releases)
+    }
+
+    @Test
+    fun `the last map takes the style packs with it`() = h.run {
+        loader.seedStylePacks()
+        tileStages(3).forEach { loader.seed(it.id, "h") }
+        manager.remove("camino-frances")
+        h.drain()
+        assertTrue(loader.stylePacks.isEmpty())
+        assertEquals(1, loader.releases.size)
+    }
+
+    /** The cache also holds maps the walker looked at online. */
+    @Test
+    fun `nothing removed leaves the cache alone`() = h.run {
+        loader.seedStylePacks()
+        manager.remove("camino-frances")
+        manager.removeRegions("camino-frances", atOrAbove = 3)
+        manager.reconcile(installed = null)
+        h.drain()
+        loader.releaseRegions()
+        assertTrue(loader.releases.isEmpty())
+        assertEquals(StylePackRequest.entries.toSet(), loader.stylePacks)
+    }
+
+    @Test
+    fun `the launch sweep gives the disk back too`() = h.run {
+        loader.seed("pilgrimage:camino-frances:7", "h")
+        loader.seed("pilgrimage:camino-frances:0", "h")
+        manager.reconcile(InstalledRoute(routeId = "camino-frances", stageCount = 3))
+        h.drain()
+        loader.releaseRegions()
+        assertEquals(listOf(setOf("pilgrimage:camino-frances:0")), loader.releases)
+    }
+
     @Test
     fun `remove cancels an in flight save`() = h.run {
         loader.seedStylePacks()

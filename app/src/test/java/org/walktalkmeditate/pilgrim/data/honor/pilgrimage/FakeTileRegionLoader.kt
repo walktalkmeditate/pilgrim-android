@@ -136,6 +136,20 @@ internal class FakeTileRegionLoader : TileRegionLoading {
         onChange?.invoke(TileStoreChange.REGIONS)
     }
 
+    private val _releases = mutableListOf<Set<String>>()
+
+    /** The regions still stored each time the space was given back. */
+    val releases: List<Set<String>> get() = _releases
+
+    override fun releaseRemoved() {
+        _releases += stored.keys.toSet()
+    }
+
+    override fun removeStylePacks() {
+        stylePacks = emptySet()
+        onChange?.invoke(TileStoreChange.PACKS)
+    }
+
     /**
      * A read answer is given at once; a call after a failed one waits for
      * the next [releaseRegions] or [failRegions], as the real loader's call

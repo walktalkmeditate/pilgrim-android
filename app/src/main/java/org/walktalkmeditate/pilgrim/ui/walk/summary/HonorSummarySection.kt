@@ -90,7 +90,7 @@ fun HonorSummarySection(
         }
         data.arrivedBeforeTheirsSeconds?.let { delta ->
             Text(
-                text = HonorSummaryModel.deltaLine(resources, delta),
+                text = HonorSummaryModel.deltaLine(resources, delta, data.isOwnWalk),
                 style = pilgrimType.caption,
                 color = pilgrimColors.fog,
             )

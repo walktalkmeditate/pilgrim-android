@@ -83,9 +83,8 @@ class HonorWaysSheetTest {
             ),
         )
 
-        composeRule.onNodeWithText("2 voices · 1 photo").assertIsDisplayed()
-        composeRule.onNodeWithText("Aug 1, 2026").assertIsDisplayed()
-        composeRule.onNodeWithText("a quiet way").assertIsDisplayed()
+        composeRule.onNodeWithText("Aug 1, 2026 · 2 voices · 1 photo").assertIsDisplayed()
+        composeRule.onNodeWithText("Sep 3, 2026 · a quiet way").assertIsDisplayed()
         composeRule.onAllNodesWithText("no ways yet. Accept a shared walk, or walk one of yours again.").assertCountEquals(0)
         composeRule.onNodeWithText("Rúa do Franco → Obradoiro").assert(isButton()).performClick()
         assertEquals(listOf("share:Qoi4YmPHLN"), chosen)
@@ -95,8 +94,8 @@ class HonorWaysSheetTest {
     fun `a row whose voices were returned to the trail says so in place of its counts`() {
         show(SharedWaysUiState.Loaded(listOf(SharedWayRow("share:Qoi4YmPHLN", "t", "Aug 1, 2026", 9, 4, voicesReturned = true))))
 
-        composeRule.onNodeWithText("voices returned to the trail").assertIsDisplayed()
-        composeRule.onAllNodesWithText("9 voices · 4 photos").assertCountEquals(0)
+        composeRule.onNodeWithText("Aug 1, 2026 · voices returned to the trail").assertIsDisplayed()
+        composeRule.onAllNodesWithText("9 voices · 4 photos", substring = true).assertCountEquals(0)
     }
 
     @Test

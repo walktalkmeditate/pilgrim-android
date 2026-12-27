@@ -98,8 +98,7 @@ import org.walktalkmeditate.pilgrim.walk.seek.SeekSessionStore
  * (`WaysListViewModelTest`).
  *
  * Also the glance's pin (P3 §14): a stage walk's notification line at
- * arrival is "their way, walked", a "their" iOS ships on a stage
- * (pilgrim-ios #122 item 2, matched as shipped).
+ * arrival is "the stage, walked" (pilgrim-ios #122 item 2).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -203,16 +202,10 @@ class PilgrimageStageWalkTest {
         assertNull(dao.getSession(walk.id)!!.stageOutcome())
     }
 
-    // ---- The glance (P3 §14): no stage branch ----
+    // ---- The glance (P3 §14) ----
 
-    /**
-     * iOS's widget has no stage branch (`PilgrimWidgetLiveActivity.swift:190-199@7c200bf`):
-     * "their way, walked" on an arrived stage, though no one walked it
-     * before. Matched as shipped (pilgrim-ios #122 item 2), so nobody fixes
-     * it on Android alone.
-     */
     @Test
-    fun `a stage walk's glance reads their way, walked at arrival, as iOS ships it`() = runBlocking {
+    fun `a stage walk's glance names no one at arrival`() = runBlocking {
         val walk = h.startHonorWalk(stageWay())
         val session = h.newSession()
         session.begin(walk, fix(0.0, h.clock.millis))
@@ -225,8 +218,8 @@ class PilgrimageStageWalkTest {
         session.awaitIdle()
 
         assertEquals(HonorPhase.ARRIVED, dao.getSession(walk.id)!!.phase)
-        assertEquals("their way, walked", honorGlanceLine(session.glance.value!!, UnitSystem.Metric))
-        assertEquals("their way, walked", honorGlanceLine(session.glance.value!!, UnitSystem.Imperial))
+        assertEquals("the stage, walked", honorGlanceLine(session.glance.value!!, UnitSystem.Metric))
+        assertEquals("the stage, walked", honorGlanceLine(session.glance.value!!, UnitSystem.Imperial))
         session.stop()
     }
 

@@ -52,6 +52,7 @@ import org.walktalkmeditate.pilgrim.honor.BeginHonorWalk
 import org.walktalkmeditate.pilgrim.honor.HonorReplies
 import org.walktalkmeditate.pilgrim.honor.HonorStartRefusal
 import org.walktalkmeditate.pilgrim.honor.HonorWayChoice
+import org.walktalkmeditate.pilgrim.honor.SuggestedSitting
 import org.walktalkmeditate.pilgrim.honor.TheirSitting
 import org.walktalkmeditate.pilgrim.location.LocationSource
 import org.walktalkmeditate.pilgrim.data.entity.Walk
@@ -1747,23 +1748,23 @@ class WalkViewModel @Inject constructor(
      * A place card's "Sit?" (iOS `startMeditation(minutes:)`,
      * `ActiveWalkViewModel+Honor.swift:379-382@7c200bf`): the sitting starts
      * as the sheet's Meditate starts one, a recording stopped first, and the
-     * minutes go only to the meditation screen's caption. Nothing happens
+     * sitting goes only to the meditation screen's caption. Nothing happens
      * while the walk is paused, which the reducer would refuse anyway
      * (owner decision 1); iOS has no reachable pause.
      */
-    fun startSitting(minutes: Int) {
+    fun startSitting(sitting: SuggestedSitting) {
         val walk = (controller.state.value as? WalkState.Active)?.walk ?: return
-        theirSitting.offer(walkId = walk.walkId, minutes = minutes, nowMillis = clock.now())
+        theirSitting.offer(walkId = walk.walkId, sitting = sitting, nowMillis = clock.now())
         startMeditation()
     }
 
     /**
-     * "they sat here N minutes" under the meditation timer (parity spec E
+     * What the card said of its sitting, under the meditation timer (parity spec E
      * §12), for the sitting a card's "Sit?" began; null for any other.
      */
-    val theirSittingMinutes: StateFlow<Int?> = combine(controller.state, theirSitting.offer) { state, offer ->
+    val suggestedSitting: StateFlow<SuggestedSitting?> = combine(controller.state, theirSitting.offer) { state, offer ->
         val sitting = state as? WalkState.Meditating ?: return@combine null
-        offer?.takeIf { it.walkId == sitting.walk.walkId && sitting.meditationStartedAt >= it.offeredAtMillis }?.minutes
+        offer?.takeIf { it.walkId == sitting.walk.walkId && sitting.meditationStartedAt >= it.offeredAtMillis }?.sitting
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS), null)
 
     /**

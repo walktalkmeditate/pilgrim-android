@@ -45,6 +45,7 @@ import org.walktalkmeditate.pilgrim.data.walk.deriveActivityIntervals
 import org.walktalkmeditate.pilgrim.data.weather.WeatherCondition
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.haversineMeters
+import org.walktalkmeditate.pilgrim.domain.honor.HonorWayKind
 import org.walktalkmeditate.pilgrim.domain.honor.WayStage
 import org.walktalkmeditate.pilgrim.honor.HonorWalkRecords
 
@@ -298,6 +299,7 @@ open class PromptsCoordinator internal constructor(
                 wayTitle = way?.title,
                 routeName = stage?.let { routeName(it) },
                 stageLabel = stage?.let { "stage ${it.index + 1} of ${it.count}" },
+                isOwnWalk = way?.kind == HonorWayKind.OWN,
             )
         }
         val pauses = pauseContexts(walk, fetches.events)
