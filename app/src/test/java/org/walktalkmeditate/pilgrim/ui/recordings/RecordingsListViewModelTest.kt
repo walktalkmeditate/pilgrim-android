@@ -129,6 +129,7 @@ class RecordingsListViewModelTest {
         threadsAnalyzer = org.walktalkmeditate.pilgrim.core.threads.realTranscriptContextAnalyzerForTests(
             context,
             threadsPreferences,
+            threadsStore,
         )
     }
 
