@@ -296,6 +296,19 @@ class WalkAudioArbiterTest {
         assertEquals(listOf("stop whisper"), log)
     }
 
+    @Test
+    fun `a prompt the UI confirms after a revival ducks the soundscape from then on`() = runTest(UnconfinedTestDispatcher()) {
+        gateSource.unanswered.value = true
+        ui.value = UiAudioGates(prompt = true)
+        arbiter()
+
+        gateSource.unanswered.value = false
+        assertEquals(listOf("hold 0.15"), log)
+
+        ui.value = UiAudioGates()
+        assertEquals("release 0.4", log.last())
+    }
+
     // Guide hand-overs (iOS WayVoicePlayerTests B3)
 
     @Test

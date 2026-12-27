@@ -164,6 +164,7 @@ class WalkAudioArbiter internal constructor(
 
     init {
         scope.launch { uiGates.gates.collect { onUiGates(it) } }
+        scope.launch { uiGates.unanswered.collect { if (ui.prompt && guideBefore == null) takeGuideDuck() } }
         scope.launch { whisperPlayer.isAnyChannelPlaying.collect { onWhisperAudible(it) } }
     }
 
@@ -348,7 +349,7 @@ class WalkAudioArbiter internal constructor(
     /**
      * The guide's own duck, from the level a voice ducked from if one still
      * holds it, a run just ending included. A prompt only presumed until the
-     * UI answers takes none of its own.
+     * UI answers takes none of its own; one the UI then confirms does.
      */
     private fun takeGuideDuck() {
         val inherited = voiceBefore
