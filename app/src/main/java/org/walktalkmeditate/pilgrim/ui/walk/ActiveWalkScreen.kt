@@ -394,14 +394,14 @@ fun ActiveWalkScreen(
         replyAwaitingMic = null
         if (awaiting == null) return@rememberLauncherForActivityResult
         if (granted) {
-            viewModel.replyHere(walkId = awaiting.walkId, wayId = awaiting.wayId, momentId = awaiting.momentId)
+            viewModel.replyHere(awaiting.walkId, awaiting.wayId, awaiting.momentId, awaiting.recordingPath)
         } else {
             viewModel.emitPermissionDenied()
         }
     }
     val replyHere: (ReplyRequest) -> Unit = { request ->
         if (PermissionChecks.isMicrophoneGranted(context)) {
-            viewModel.replyHere(walkId = request.walkId, wayId = request.wayId, momentId = request.momentId)
+            viewModel.replyHere(request.walkId, request.wayId, request.momentId, request.recordingPath)
         } else {
             replyAwaitingMic = request
             replyMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -1318,7 +1318,7 @@ fun ActiveWalkScreen(
                         onSeek = { fraction -> honorWalkViewModel.scrub(moment, fraction) },
                         onCycleRate = honorWalkViewModel::cycleRate,
                         onPlayReply = { honorWalkViewModel.playReply(moment) },
-                        onReply = { replyHere(ReplyRequest(cards.walkId, cards.wayId, moment.id)) },
+                        onReply = { replyHere(ReplyRequest(cards.walkId, cards.wayId, moment.id, moment.recordingPath)) },
                         onStopReply = viewModel::toggleRecording,
                         onSit = viewModel::startSitting,
                     )
@@ -1430,7 +1430,12 @@ fun ActiveWalkScreen(
 }
 
 /** A card's "reply here", held while the microphone permission is asked. */
-private data class ReplyRequest(val walkId: Long, val wayId: String, val momentId: String)
+private data class ReplyRequest(
+    val walkId: Long,
+    val wayId: String,
+    val momentId: String,
+    val recordingPath: String? = null,
+)
 
 /**
  * "the day" (`ActiveWalkView.swift:310-320@7c200bf`, pilgrimage-stage spec

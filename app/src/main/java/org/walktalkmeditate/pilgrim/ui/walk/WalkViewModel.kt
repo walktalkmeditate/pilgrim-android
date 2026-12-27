@@ -1199,11 +1199,17 @@ class WalkViewModel @Inject constructor(
                 // No row will ever land, so the bridge must stop claiming
                 // one — otherwise the Talk chip counts audio that was lost.
                 removeTalkBridge(recording.walkId, recording.startTimestamp)
+                // Path's view model lives on under the walk screen's and hears
+                // the same interruption: the row, and the reply, may be the
+                // other's, landed first.
+                if (!isSaved(recording)) honorReplies.clear()
                 // Orphan .wav with no DB row — the sweeper reclaims it. Log so
                 // an interrupted-but-not-saved recording is diagnosable rather
                 // than silently lost (e.g. the walk was purged mid-interruption).
                 Log.w(TAG, "failed to persist interrupted recording", t)
             }
+        } else {
+            honorReplies.clear()
         }
         // Whether or not any PCM was captured before the interruption, tell
         // the user recording stopped (a failure payload is EmptyRecording).
@@ -1212,6 +1218,9 @@ class WalkViewModel @Inject constructor(
             VoiceRecorderUiState.Kind.Interrupted,
         )
     }
+
+    private suspend fun isSaved(recording: VoiceRecording): Boolean =
+        repository.voiceRecordingsFor(recording.walkId).any { it.uuid == recording.uuid }
 
     /**
      * "reply here"'s mapping, filed once the take's row has landed (parity
@@ -1245,13 +1254,19 @@ class WalkViewModel @Inject constructor(
                     throw cancel
                 } catch (_: Exception) {
                     removeTalkBridge(recording.walkId, recording.startTimestamp)
+                    honorReplies.clear()
                     _voiceRecorderState.value = errorState(
                         "couldn't save the recording",
                         VoiceRecorderUiState.Kind.Other,
                     )
                 }
             },
-            onFailure = { _voiceRecorderState.value = mapStopFailure(it) },
+            onFailure = {
+                // A second tap finds nothing recording while the first tap's
+                // take is still being saved, and that take is the reply.
+                if (it !is VoiceRecorderError.NoActiveRecording) honorReplies.clear()
+                _voiceRecorderState.value = mapStopFailure(it)
+            },
         )
     }
 
@@ -1758,9 +1773,9 @@ class WalkViewModel @Inject constructor(
      * the reply (pilgrim-ios #99, matched). A recorder that doesn't start
      * leaves nothing armed.
      */
-    fun replyHere(walkId: Long, wayId: String, momentId: String) {
+    fun replyHere(walkId: Long, wayId: String, momentId: String, recordingPath: String? = null) {
         viewModelScope.launch(Dispatchers.IO) {
-            honorReplies.arm(walkId = walkId, wayId = wayId, momentId = momentId)
+            honorReplies.arm(walkId, wayId, momentId, recordingPath)
             if (_voiceRecorderState.value !is VoiceRecorderUiState.Recording) startRecording()
             if (_voiceRecorderState.value !is VoiceRecorderUiState.Recording) honorReplies.disarm(walkId)
         }

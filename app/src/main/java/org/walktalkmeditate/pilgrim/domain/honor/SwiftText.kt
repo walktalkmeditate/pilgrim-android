@@ -64,6 +64,14 @@ internal fun String.prefixCharacters(maxCharacters: Int): String {
     return substring(0, end)
 }
 
+/** As many whole grapheme clusters as fit in [maxUnits] UTF-16 units, the unit the share worker counts in. */
+internal fun String.prefixUtf16(maxUnits: Int): String {
+    if (length <= maxUnits) return this
+    val characters = BreakIterator.getCharacterInstance(Locale.ROOT)
+    characters.setText(this)
+    return substring(0, characters.preceding(maxUnits + 1))
+}
+
 /**
  * Swift's `prefix { $0.isASCII && $0.isNumber }`: the leading characters,
  * whole grapheme clusters, that are each one ASCII digit. A digit carrying

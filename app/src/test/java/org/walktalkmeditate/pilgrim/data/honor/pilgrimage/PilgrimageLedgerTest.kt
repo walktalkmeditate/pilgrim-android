@@ -459,13 +459,26 @@ class PilgrimageLedgerTest {
     }
 
     @Test
-    fun `an undecodable ledger reads as absent and the next record replaces it, as iOS ships it`() {
+    fun `an undecodable ledger reads as absent, and the next record sets it aside`() {
         ledgerFile.apply { parentFile!!.mkdirs() }.writeText("""{"routeId":"camino-frances"}""")
 
         assertNull(store.load("camino-frances"))
         store.record(identity(1), arrived, day)
 
-        assertEquals("pilgrim-ios #120 item 5", setOf("1"), store.load("camino-frances")!!.stages.keys)
+        assertEquals(setOf("1"), store.load("camino-frances")!!.stages.keys)
+        val aside = ledgerFile.parentFile!!.listFiles()!!.single { it.name.startsWith("ledger-unreadable-") }
+        assertEquals("""{"routeId":"camino-frances"}""", aside.readText())
+    }
+
+    @Test
+    fun `a ledger that cannot be read is not replaced by the next stage`() {
+        store.record(identity(0), arrived, day)
+        ledgerFile.setReadable(false)
+
+        assertThrows(IOException::class.java) { store.record(identity(1), arrived, day) }
+
+        ledgerFile.setReadable(true)
+        assertEquals(setOf("0"), store.load("camino-frances")!!.stages.keys)
     }
 
     @Test

@@ -16,6 +16,7 @@ import org.walktalkmeditate.pilgrim.core.celestial.forSouthernHemisphere
 import org.walktalkmeditate.pilgrim.core.celestial.turningMarkerForEpochMillis
 import org.walktalkmeditate.pilgrim.domain.ActivityType
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
+import org.walktalkmeditate.pilgrim.domain.honor.prefixUtf16
 
 /**
  * Stage 8-A: inputs collected by `WalkShareViewModel` from the repo
@@ -337,9 +338,8 @@ internal object SharePayloadBuilder {
                     lat = it.latitude,
                     lon = it.longitude,
                     // Room entity allows null label/icon; backend
-                    // rejects non-strings. Empty string is safe (≤
-                    // MAX_WAYPOINT_LABEL_LEN on the server).
-                    label = it.label.orEmpty(),
+                    // rejects non-strings. Empty string is safe.
+                    label = it.label.orEmpty().prefixUtf16(MAX_WAYPOINT_LABEL_UNITS),
                     icon = it.icon.orEmpty(),
                     ts = it.timestamp / MILLIS_PER_SECOND,
                 )
@@ -447,3 +447,10 @@ internal fun buildPauses(spans: List<PauseSpan>): List<SharePayload.Pause> =
         .map { (start, end) -> SharePayload.Pause(startTs = start, endTs = end) }
 
 private const val PAUSE_CAP = 200
+
+/**
+ * The worker's MAX_WAYPOINT_LABEL_LEN, past which it refuses the whole
+ * share. An arrival label holds a Way's title, so it can be longer without
+ * the walker having typed any of it.
+ */
+private const val MAX_WAYPOINT_LABEL_UNITS = 100

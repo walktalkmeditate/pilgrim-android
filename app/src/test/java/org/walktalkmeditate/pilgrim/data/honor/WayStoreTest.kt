@@ -99,6 +99,34 @@ class WayStoreTest {
         weather = null,
     )
 
+    /** With a link unread nobody can say which Ways were walked: the media goes as promised, the rest stays. */
+    @Test
+    fun `a sweep that cannot read a link takes only media`() {
+        store.save(way("share:walkedXXXX", expires = now.minusSeconds(1)))
+        store.link(WALK, "share:walkedXXXX", arrival = null)
+        store.mediaFile("share:walkedXXXX", "audio/1.m4a")!!.apply { parentFile!!.mkdirs() }.writeText("x")
+        val link = File(dir, "links/$WALK.json")
+        link.setReadable(false)
+
+        assertEquals(listOf("share:walkedXXXX"), store.sweepExpired(now, held = emptySet()))
+
+        link.setReadable(true)
+        assertNotNull(store.load("share:walkedXXXX"))
+        assertFalse(store.hasMedia("share:walkedXXXX"))
+    }
+
+    /** A damaged file never reads again, so waiting for it would keep the sharer's route past the day they chose. */
+    @Test
+    fun `a damaged link does not stop the sweep`() {
+        store.save(way("share:unwalkedXX", expires = now.minusSeconds(1)))
+        store.link(WALK, "share:walkedXXXX", arrival = null)
+        File(dir, "links/${UUID.randomUUID()}.json").writeText("{\"half")
+
+        store.sweepExpired(now, held = emptySet())
+
+        assertNull(store.load("share:unwalkedXX"))
+    }
+
     // ---- iOS WayStoreTests ----
 
     @Test
@@ -300,23 +328,125 @@ class WayStoreTest {
     }
 
     @Test
-    fun `a reply with no listed Way folder fails and creates nothing, as on iOS`() {
-        assertThrows(IOException::class.java) {
-            store.setReply(OWN_ID, originN = 1, relativePath = "recordings/a/1.wav")
-        }
+    fun `a reply is filed before the Way was ever listed, and lists nothing by itself`() {
+        store.stage(WALK, ownWay())
 
-        assertFalse(File(dir, OWN_ID).exists())
-        assertEquals(emptyMap<Int, String>(), store.replies(OWN_ID))
+        store.setReply(OWN_ID, originN = 1, relativePath = "recordings/a/1.wav")
+
+        assertEquals(mapOf(1 to "recordings/a/1.wav"), store.replies(OWN_ID))
+        assertEquals(emptyList<Way>(), store.list())
+        assertEquals("never in staging", listOf("way.json"), File(dir, "staging/$WALK").list()!!.toList())
+        store.promoteStaged(WALK)
+        assertEquals(mapOf(1 to "recordings/a/1.wav"), store.replies(OWN_ID))
     }
 
     @Test
-    fun `a staged Way is never a home for replies`() {
-        store.stage(WALK, ownWay())
+    fun `replies that cannot be read are never written over`() {
+        store.save(ownWay())
+        store.setReply(OWN_ID, originN = 1, relativePath = "recordings/a/1.wav")
+        val file = File(dir, "$OWN_ID/replies.json")
+        file.setReadable(false)
 
-        assertThrows(IOException::class.java) {
-            store.setReply(OWN_ID, originN = 1, relativePath = "recordings/a/1.wav")
+        assertThrows(IOException::class.java) { store.setReply(OWN_ID, originN = 2, relativePath = "recordings/a/2.wav") }
+
+        file.setReadable(true)
+        assertEquals(mapOf(1 to "recordings/a/1.wav"), store.replies(OWN_ID))
+    }
+
+    @Test
+    fun `damaged replies are set aside, and the next reply still files`() {
+        store.save(ownWay())
+        File(dir, "$OWN_ID/replies.json").writeText("{\"half")
+
+        store.setReply(OWN_ID, originN = 2, relativePath = "recordings/a/2.wav")
+
+        assertEquals(mapOf(2 to "recordings/a/2.wav"), store.replies(OWN_ID))
+        val aside = File(dir, OWN_ID).listFiles()!!.single { it.name.startsWith("replies-unreadable-") }
+        assertEquals("{\"half", aside.readText())
+    }
+
+    private fun wayWithVoices(vararg paths: String) = ownWay().let { way ->
+        way.copy(
+            moments = paths.mapIndexed { n, path ->
+                way.moments.single().copy(
+                    id = "voice-${n + 1}",
+                    kind = WayMomentKind.Voice(1.0, 5.0, VoiceKind.SPOKEN, WayMedia.Recording(path)),
+                )
+            },
+        )
+    }
+
+    /** Voices are numbered by the recordings still on the phone, so deleting the first renumbers the rest. */
+    @Test
+    fun `replies follow their voice when an earlier recording is deleted`() {
+        val before = wayWithVoices("a", "b", "c")
+        listOf("a", "b", "c").forEachIndexed { n, path ->
+            store.setReply(OWN_ID, originN = n + 1, relativePath = "reply-$path", originPath = path)
         }
-        assertEquals(listOf("way.json"), File(dir, "staging/$WALK").list()!!.toList())
+
+        assertEquals(mapOf(1 to "reply-b", 2 to "reply-c"), store.replies(wayWithVoices("b", "c")))
+        assertEquals("a voice that comes back finds its reply", 3, store.replies(before).size)
+    }
+
+    /** Up to 2.2.0 every reply was filed by number; only the Way listed beside them knows which voice each was. */
+    @Test
+    fun `replies filed by number follow their voice too`() {
+        store.save(wayWithVoices("a", "b", "c"))
+        (1..3).forEach { store.setReply(OWN_ID, originN = it, relativePath = "reply-$it") }
+        val rebuilt = wayWithVoices("b", "c")
+        val expected = mapOf(1 to "reply-2", 2 to "reply-3")
+
+        assertEquals("as the walk begins", expected, store.replies(rebuilt))
+        store.save(rebuilt)
+        assertEquals("after it ends", expected, store.replies(rebuilt))
+        store.save(rebuilt)
+        assertEquals("and after the next", expected, store.replies(rebuilt))
+    }
+
+    @Test
+    fun `replies outlive a walk taken while the recordings were missing`() {
+        val whole = wayWithVoices("a", "b")
+        store.save(whole)
+        (1..2).forEach { store.setReply(OWN_ID, originN = it, relativePath = "reply-$it") }
+
+        store.save(wayWithVoices())
+        store.save(wayWithVoices("b"))
+
+        assertEquals(mapOf(1 to "reply-1", 2 to "reply-2"), store.replies(whole))
+    }
+
+    /** Listing the new numbering over replies still filed by the old one would put each under another voice. */
+    @Test
+    fun `a Way is not renumbered while its replies cannot be read`() {
+        val before = wayWithVoices("a", "b")
+        store.save(before)
+        store.setReply(OWN_ID, originN = 2, relativePath = "reply-2")
+        val file = File(dir, "$OWN_ID/replies.json")
+        file.setReadable(false)
+
+        assertThrows(IOException::class.java) { store.save(wayWithVoices("b")) }
+
+        file.setReadable(true)
+        val wayFile = File(dir, "$OWN_ID/way.json")
+        wayFile.setReadable(false)
+        assertThrows("the only record of what the old numbers meant", IOException::class.java) {
+            store.save(wayWithVoices("b"))
+        }
+        wayFile.setReadable(true)
+        assertEquals(before, store.load(OWN_ID))
+        assertEquals(mapOf(1 to "reply-2"), store.replies(wayWithVoices("b")))
+    }
+
+    @Test
+    fun `a new reply replaces the one filed by number`() {
+        val way = wayWithVoices("a")
+        store.save(way)
+        store.setReply(OWN_ID, originN = 1, relativePath = "old")
+
+        store.setReply(OWN_ID, originN = 1, relativePath = "new", originPath = "a")
+        assertEquals(mapOf(1 to "new"), store.replies(way))
+        store.save(way)
+        assertEquals(mapOf(1 to "new"), store.replies(way))
     }
 
     @Test

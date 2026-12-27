@@ -25,8 +25,8 @@ import org.walktalkmeditate.pilgrim.domain.honor.WaySource
 
 /**
  * "reply here"'s filing (parity spec D §7, A §21, correction 3; shared spec
- * S4 §11, correction 18): into a listed Way's folder only, under the
- * voice's own `n`, the origin cleared first.
+ * S4 §11, correction 18): into the Way's own folder, never its staging,
+ * under the voice's own `n`, the origin cleared first.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -52,6 +52,16 @@ class HonorRepliesTest {
     }
 
     @Test
+    fun `an own walk's reply is filed under the recording it answers`() {
+        replies.arm(walkId = WALK, wayId = OWN_WAY_ID, momentId = "voice-2", recordingPath = "recordings/v2.wav")
+
+        replies.fileIfPending(recording("recordings/w/reply.wav"))
+
+        assertEquals(mapOf(2 to "recordings/w/reply.wav"), store.replies(way(OWN_WAY_ID)))
+        assertEquals("not by number", emptyMap<Int, String>(), store.replies(OWN_WAY_ID))
+    }
+
+    @Test
     fun `filing clears the origin`() {
         store.save(way(OWN_WAY_ID))
         replies.arm(walkId = WALK, wayId = OWN_WAY_ID, momentId = "voice-2")
@@ -62,12 +72,12 @@ class HonorRepliesTest {
     }
 
     @Test
-    fun `each reply written counts as filed, so its card reads it again, and a lost one doesn't`() {
+    fun `each reply written counts as filed, so its card reads it again, and a refused one doesn't`() {
         store.save(way(OWN_WAY_ID))
         replies.arm(walkId = WALK, wayId = OWN_WAY_ID, momentId = "voice-2")
         replies.fileIfPending(recording("recordings/w/reply.wav"))
         val afterListed = replies.filed.value
-        replies.arm(walkId = WALK, wayId = "walk:$LIVE_UUID", momentId = "voice-2")
+        replies.arm(walkId = WALK, wayId = "not a way", momentId = "voice-2")
 
         replies.fileIfPending(recording("recordings/w/second.wav"))
 
@@ -86,23 +96,23 @@ class HonorRepliesTest {
     }
 
     @Test
-    fun `on the first honoring of an own walk the reply is lost (pilgrim-ios #98, matched)`() {
+    fun `on the first honoring of an own walk the reply is kept`() {
         store.stage(LIVE_UUID, way(OWN_WAY_ID))
         replies.arm(walkId = WALK, wayId = OWN_WAY_ID, momentId = "voice-2")
 
         replies.fileIfPending(recording("recordings/w/reply.wav"))
 
-        assertEquals(emptyMap<Int, String>() to null, store.replies(OWN_WAY_ID) to replies.pending.value)
+        assertEquals(mapOf(2 to "recordings/w/reply.wav") to null, store.replies(OWN_WAY_ID) to replies.pending.value)
     }
 
     @Test
-    fun `a first honoring's last reply is lost though the finalize step listed the Way before it landed`() {
+    fun `a first honoring's last reply is kept when the finalize step listed the Way before it landed`() {
         replies.arm(walkId = WALK, wayId = OWN_WAY_ID, momentId = "voice-2")
         store.save(way(OWN_WAY_ID))
 
         replies.fileIfPending(recording("recordings/w/reply.wav"))
 
-        assertEquals(emptyMap<Int, String>(), store.replies(OWN_WAY_ID))
+        assertEquals(mapOf(2 to "recordings/w/reply.wav"), store.replies(OWN_WAY_ID))
     }
 
     @Test

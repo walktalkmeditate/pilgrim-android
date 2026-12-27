@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.honor.HonorDao
-import org.walktalkmeditate.pilgrim.data.honor.HonorFinishKind
 import org.walktalkmeditate.pilgrim.data.honor.HonorSessionEntity
 import org.walktalkmeditate.pilgrim.data.honor.HonorSourceKind
 import org.walktalkmeditate.pilgrim.data.honor.WayArrival
@@ -140,7 +139,7 @@ class HonorWalkRecords internal constructor(
             return HonorWalkRecord(
                 way = way,
                 arrival = null,
-                replies = wayStore.replies(session.wayId),
+                replies = repliesOf(way, session.wayId),
                 ledger = ledgerOf(way),
             )
         }
@@ -149,27 +148,25 @@ class HonorWalkRecords internal constructor(
         return HonorWalkRecord(
             way = way,
             arrival = link.arrival(),
-            replies = wayStore.replies(link.wayId),
+            replies = repliesOf(way, link.wayId),
             ledger = ledgerOf(way),
         )
     }
+
+    private fun repliesOf(way: Way?, wayId: String): Map<Int, String> =
+        if (way != null) wayStore.replies(way) else wayStore.replies(wayId)
 
     /** iOS `way?.stage.flatMap { PilgrimageLedgerStore().load(routeId: $0.routeId) }`. */
     private fun ledgerOf(way: Way?): PilgrimageLedger? = way?.stage?.let { ledgers.load(it.routeId) }
 
     /**
-     * As `HonorFinalizer` will link it: a clean finish of an own walk
-     * lists its staged build over any earlier one; recovery, and any row
-     * with no clean finish recorded, links only a Way already listed.
+     * As `HonorFinalizer` will link it: an own walk's staged build is
+     * listed over any earlier one, clean finish or recovery; any other Way
+     * is linked only when it is already listed.
      */
     private fun wayThePendingStepLinks(walkUuid: String, session: HonorSessionEntity): Way? {
-        val listsStagedBuild = session.finishKind == HonorFinishKind.CLEAN &&
-            session.sourceKind == HonorSourceKind.OWN_WALK
-        return if (listsStagedBuild) {
-            wayStore.staged(walkUuid) ?: listedWay(session.wayId)
-        } else {
-            listedWay(session.wayId)
-        }
+        val staged = if (session.sourceKind == HonorSourceKind.OWN_WALK) wayStore.staged(walkUuid) else null
+        return staged ?: listedWay(session.wayId)
     }
 
     private fun WayLink.arrival(): WayArrival? {
