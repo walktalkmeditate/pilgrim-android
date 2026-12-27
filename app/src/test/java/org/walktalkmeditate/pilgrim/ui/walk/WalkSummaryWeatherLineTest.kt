@@ -47,8 +47,7 @@ class WalkSummaryWeatherLineTest {
     }
 
     // iOS `String(format: "%.0f°C")` (`WeatherService.swift:61-66@7c200bf`):
-    // a tie goes to the even neighbour and a negative zero keeps its sign,
-    // as macOS printf prints them.
+    // a tie goes to the even neighbour.
     @Test
     fun aTieRoundsToTheEvenNeighbourAsIosPrintsIt() {
         assertEquals("8°C", formatTemperature(8.5, imperial = false))
@@ -58,8 +57,9 @@ class WalkSummaryWeatherLineTest {
     }
 
     @Test
-    fun aNegativeTieAtZeroPrintsMinusZero() {
-        assertEquals("-0°C", formatTemperature(-0.5, imperial = false))
+    fun justUnderZeroReadsZero() {
+        assertEquals("0°C", formatTemperature(-0.5, imperial = false))
+        assertEquals("0°F", formatTemperature(-17.9, imperial = true))
     }
 
     @Test
