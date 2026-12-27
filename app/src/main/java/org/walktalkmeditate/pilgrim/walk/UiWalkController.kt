@@ -24,7 +24,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.walktalkmeditate.pilgrim.core.flags.ReleaseFlags
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
@@ -408,31 +408,29 @@ class UiWalkController @Inject constructor(
             "an Honor start or a seek hand-off with the release flag off"
         }
         actionPublisher.start(request, honorGlanceUnits = request.honor?.let { unitsPreferences.distanceUnits.value })
-        // Wait for the tracker to insert the walk row. 5 s timeout
-        // covers worst-case tracker spin-up. Any later timeout
-        // bubbles as TimeoutCancellationException, which
-        // WalkViewModel.startWalk's try/catch maps to a no-op
-        // (matches the existing IllegalStateException path).
+        // Belt-and-suspenders: AlarmManager watchdog periodically
+        // verifies the FGS is still alive in :tracker. If REDELIVER_
+        // INTENT revival fails (hardened ROM, repeated o-kill), the
+        // watchdog re-issues startForegroundService to wake tracker.
+        // Armed before the wait: a walk that lands after it needs one
+        // too, and with no walk the first check ends it.
+        watchdog.schedule()
+        // Wait for the tracker to insert the walk row. 5 s covers
+        // worst-case tracker spin-up. OrNull, because withTimeout's own
+        // exception is a CancellationException: it would silently cancel
+        // the caller instead of telling it the start is only slow.
         val walk = try {
-            withTimeout(startAwaitTimeoutMillis) {
+            withTimeoutOrNull(startAwaitTimeoutMillis) {
                 repository.observeActiveWalk().filterNotNull()
                     .first { request.walkUuid == null || it.uuid == request.walkUuid }
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            // The tracker did not produce a row in time. Treat as
-            // IllegalStateException so callers can roll back UI state
-            // identically to the same-process controller's start
-            // rejection path.
-            throw WalkStartTimeoutException("tracker did not start walk within $startAwaitTimeoutMillis ms", t)
+            throw WalkStartTimeoutException("could not see whether the tracker started the walk", t)
         }
-        // Belt-and-suspenders: AlarmManager watchdog periodically
-        // verifies the FGS is still alive in :tracker. If REDELIVER_
-        // INTENT revival fails (hardened ROM, repeated o-kill), the
-        // watchdog re-issues startForegroundService to wake tracker.
-        watchdog.schedule()
         return walk
+            ?: throw WalkStartTimeoutException("tracker did not start walk within $startAwaitTimeoutMillis ms")
     }
 
     override suspend fun pauseWalk() {
@@ -528,4 +526,4 @@ class UiWalkController @Inject constructor(
  * The tracker didn't produce the walk's row in time. The start may still
  * land: the walk then reaches the UI through Room, as any other does.
  */
-class WalkStartTimeoutException(message: String, cause: Throwable) : IllegalStateException(message, cause)
+class WalkStartTimeoutException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
