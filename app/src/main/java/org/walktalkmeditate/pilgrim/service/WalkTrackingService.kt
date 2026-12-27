@@ -453,7 +453,7 @@ class WalkTrackingService : Service() {
             // Stop it so we don't leave a started-but-unpromoted service
             // lingering, matching the null-intent bail path above.
             Log.w(TAG, "ignoring $action — no active walk pipeline")
-            stopSelf()
+            stopSelf(lastStartId)
             return
         }
         when (action) {
@@ -490,7 +490,7 @@ class WalkTrackingService : Service() {
                 // intent must not leave a started-but-unpromoted service
                 // lingering.
                 Log.w(TAG, "ignoring seek glance — no active walk pipeline")
-                stopSelf()
+                stopSelf(lastStartId)
             }
             SeekGlanceAction.StoreAndRender -> {
                 latestSeekGlance = seekGlanceFromExtras(
@@ -520,7 +520,7 @@ class WalkTrackingService : Service() {
         when (action) {
             HonorCommandAction.StopNoPipeline -> {
                 Log.w(TAG, "ignoring an Honor command — no active walk pipeline")
-                stopSelf()
+                stopSelf(lastStartId)
             }
             HonorCommandAction.Ignore -> Log.i(TAG, "Honor command ignored (redelivered=$redelivered)")
             HonorCommandAction.Apply -> {
@@ -555,7 +555,7 @@ class WalkTrackingService : Service() {
         when (action) {
             UiAudioGateAction.StopNoPipeline -> {
                 Log.w(TAG, "ignoring a UI audio gate — no active walk pipeline")
-                stopSelf()
+                stopSelf(lastStartId)
             }
             UiAudioGateAction.Ignore -> Log.i(TAG, "UI audio gate ignored (redelivered=$redelivered)")
             UiAudioGateAction.Apply -> {
@@ -584,7 +584,7 @@ class WalkTrackingService : Service() {
         when (decision) {
             SeekIntentAction.StopNoPipeline -> {
                 Log.w(TAG, "ignoring a seek intent — no active walk pipeline")
-                stopSelf()
+                stopSelf(lastStartId)
             }
             SeekIntentAction.Ignore -> Log.i(TAG, "seek intent ignored (redelivered=$redelivered)")
             SeekIntentAction.Apply -> applySeekIntent(action, intent)
