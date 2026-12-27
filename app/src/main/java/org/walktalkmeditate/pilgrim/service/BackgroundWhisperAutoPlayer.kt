@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
@@ -29,6 +30,7 @@ import org.walktalkmeditate.pilgrim.data.whisper.WhisperDefinition
 import org.walktalkmeditate.pilgrim.data.whisper.WhisperManifestService
 import org.walktalkmeditate.pilgrim.data.whisper.WhisperPlayer
 import org.walktalkmeditate.pilgrim.domain.WalkState
+import org.walktalkmeditate.pilgrim.domain.isInProgress
 
 /**
  * Runs whisper proximity auto-play inside the `:tracker` foreground
@@ -99,6 +101,7 @@ class BackgroundWhisperAutoPlayer internal constructor(
     // Default-dispatched children complete off-thread and let the join return.
     private val sessionDispatcher: CoroutineDispatcher,
     private val playWhisper: (WhisperDefinition) -> Unit = whisperPlayer::play,
+    private val endWhispers: () -> Unit = whisperPlayer::stopPlaying,
 ) {
     @Inject
     constructor(
@@ -120,6 +123,7 @@ class BackgroundWhisperAutoPlayer internal constructor(
         currentTimeMillis = System::currentTimeMillis,
         sessionDispatcher = Dispatchers.Default,
         playWhisper = whisperRoute(releaseFlags, arbiter, whisperPlayer),
+        endWhispers = whisperEnd(releaseFlags, arbiter, whisperPlayer),
     )
 
     /**
@@ -161,6 +165,12 @@ class BackgroundWhisperAutoPlayer internal constructor(
             if (whisperManifestService.manifest.value == null) {
                 runCatching { whisperManifestService.refresh() }
             }
+        }
+
+        // The service outlives the walk by a moment, and a whisper parked
+        // behind the walk's last voice plays within it (pilgrim-ios #103).
+        sessionScope.launch {
+            walkState.map { it.isInProgress }.distinctUntilChanged().collect { if (!it) endWhispers() }
         }
 
         // Feed the live walk location to the proximity detector (it
@@ -279,6 +289,14 @@ class BackgroundWhisperAutoPlayer internal constructor(
             whisperPlayer: WhisperPlayer,
         ): (WhisperDefinition) -> Unit = { definition ->
             if (releaseFlags.honor) arbiter.get().requestWhisper(definition) else whisperPlayer.play(definition)
+        }
+
+        internal fun whisperEnd(
+            releaseFlags: ReleaseFlags,
+            arbiter: Provider<WalkAudioArbiter>,
+            whisperPlayer: WhisperPlayer,
+        ): () -> Unit = {
+            if (releaseFlags.honor) arbiter.get().endWhispers() else whisperPlayer.stopPlaying()
         }
     }
 }

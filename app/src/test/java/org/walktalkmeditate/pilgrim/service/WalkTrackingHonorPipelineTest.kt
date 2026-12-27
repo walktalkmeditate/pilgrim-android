@@ -155,7 +155,7 @@ class WalkTrackingHonorPipelineTest {
         assertEquals(walk.id, session.walkId)
         assertEquals(1, h.repository.eventsFor(walk.id).count { it.eventType == WalkEventType.HONOR_MODE })
         assertEquals(1L, dao.getSession(walk.id)!!.gateGeneration)
-        assertEquals("the trailhead voice starts from the Begin fix", listOf("duck", "play voice-1 1.0", "pause", "resume"), ports.voiceCalls())
+        assertEquals("the trailhead voice starts from the Begin fix", listOf("rate 1.0", "duck", "play voice-1 1.0", "pause", "resume"), ports.voiceCalls())
     }
 
     @Test

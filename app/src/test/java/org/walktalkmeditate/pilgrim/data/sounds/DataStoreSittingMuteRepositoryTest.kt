@@ -44,15 +44,13 @@ class DataStoreSittingMuteRepositoryTest {
         withTimeout(AWAIT_MS) { first { it == sitting } }
 
     @Test
-    fun `a tap mutes the soundscape and pauses the guide, and the next tap brings both back`() = runBlocking {
+    fun `a tap mutes the sitting, and the next tap brings it back`() = runBlocking {
         inProcess { mute ->
             mute.toggle(SITTING)
-            mute.mutedSoundscape.await(SITTING)
-            mute.pausedGuide.await(SITTING)
+            mute.mutedSitting.await(SITTING)
 
             mute.toggle(SITTING)
-            mute.mutedSoundscape.await(null)
-            mute.pausedGuide.await(null)
+            mute.mutedSitting.await(null)
         }
     }
 
@@ -62,19 +60,17 @@ class DataStoreSittingMuteRepositoryTest {
             mute.toggle(SITTING)
             mute.toggle(NEXT_SITTING)
 
-            mute.mutedSoundscape.await(NEXT_SITTING)
-            mute.pausedGuide.await(NEXT_SITTING)
+            mute.mutedSitting.await(NEXT_SITTING)
         }
     }
 
     @Test
-    fun `picking another soundscape lifts its mute and leaves the guide paused, as iOS does (pilgrim-ios #136)`() = runBlocking {
+    fun `picking another soundscape lifts the mute`() = runBlocking {
         inProcess { mute ->
             mute.toggle(SITTING)
-            mute.unmuteSoundscape()
+            mute.unmute()
 
-            mute.mutedSoundscape.await(null)
-            mute.pausedGuide.await(SITTING)
+            mute.mutedSitting.await(null)
         }
     }
 
@@ -83,8 +79,7 @@ class DataStoreSittingMuteRepositoryTest {
         inProcess { it.toggle(SITTING) }
 
         inProcess { restarted ->
-            restarted.mutedSoundscape.await(SITTING)
-            restarted.pausedGuide.await(SITTING)
+            restarted.mutedSitting.await(SITTING)
         }
     }
 

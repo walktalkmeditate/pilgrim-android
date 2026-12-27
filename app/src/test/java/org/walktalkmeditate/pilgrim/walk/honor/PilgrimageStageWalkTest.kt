@@ -334,7 +334,7 @@ class PilgrimageStageWalkTest {
             session.command(seq = 1, command = HonorCommand.PlayReply(HonorPersistence.STAGE_REFLECTION_MOMENT_ID))
             session.awaitIdle()
 
-            assertEquals(listOf("duck", "reply reflection"), ports.voiceCalls())
+            assertEquals(listOf("rate 1.0", "duck", "reply reflection"), ports.voiceCalls())
         }
 
     @Test
@@ -351,7 +351,7 @@ class PilgrimageStageWalkTest {
         session.command(seq = 1, command = HonorCommand.PlayReply(HonorPersistence.STAGE_REFLECTION_MOMENT_ID))
         session.awaitIdle()
 
-        assertEquals(emptyList<String>(), ports.voiceCalls())
+        assertEquals(listOf("rate 1.0"), ports.voiceCalls())
     }
 
     // ---- iOS +Recovery: a stage walk the OS killed ----

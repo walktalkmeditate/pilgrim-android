@@ -47,7 +47,7 @@ data class UiAudioGates(
  * - Publish a prompt before its first sound (spec, placement table, "Voice guide").
  * - One value that ends a prompt and starts a recording is applied prompt
  *   first, as iOS's recording stops the prompt before the recording gate
- *   closes (the correction to iOS C-D1, pilgrim-ios #101).
+ *   closes (pilgrim-ios #101).
  * - Until the UI re-sends after a revival, report the prompt and the
  *   recording held, and [unanswered] true.
  */
@@ -72,8 +72,8 @@ interface UiAudioGateSource {
  * | a voice starts | — | an audible one is cut, a parked one stays | ducked to 0.15 over 0.5 s, unless the run holds it already |
  * | a whisper comes while a prompt sounds or a voice is loaded | — | parked in one slot, newest wins, no expiry, no distance | — |
  * | a prompt starts | a sounding voice pauses, held by the guide; its duck is handed over | an audible one is cut, a parked one dropped | stays ducked |
- * | a prompt ends | the parked voice starts, else a guide-held voice resumes | then a parked one plays, if no voice is loaded | the handed-over duck is restored, and re-taken by a voice that starts or resumes |
- * | a voice resumes | — | — | re-ducked if its duck was given away, unless a prompt sounds (iOS C-D3) |
+ * | a prompt ends | the parked voice starts, else a guide-held voice resumes, unless it was paused meanwhile | then a parked one plays, if no voice is loaded | the handed-over duck is restored, and re-taken by a voice that starts or resumes |
+ * | a voice resumes | waits for the end of a prompt still sounding | — | re-ducked if its duck was given away |
  * | a run of voices ends | — | a parked one plays | restored over 0.5 s to the level captured at the run's start |
  *
  * A run ends when the session reports the player empty (a stop, or
@@ -134,8 +134,14 @@ class WalkAudioArbiter internal constructor(
     /** iOS `pending`: the one voice waiting behind a prompt. */
     private var parked: Request? = null
 
-    /** iOS `pausedByGuide`: only a prompt's own pause, which any later pause supersedes. */
+    /** iOS `isHeld`: the voice is silent behind a prompt, and sounds again when it ends. */
     private var pausedByGuide = false
+
+    /**
+     * iOS `isPaused`: the caller's word on the newest voice, sounding or
+     * still parked. Only [resume] or another voice takes it back.
+     */
+    private var callerPaused = false
 
     /** iOS `WayVoicePlayer.preDuckVolume`: the voice owns the duck, ducked from this level. */
     private var voiceBefore: Float? = null
@@ -165,21 +171,25 @@ class WalkAudioArbiter internal constructor(
     }
 
     /**
-     * iOS `pause()` (`WayVoicePlayer.swift:66-73@7c200bf`): the caller's
-     * word from here on, so a prompt ending never resumes it. A voice parked
-     * behind a prompt is not touched, and starts when the prompt ends, even
-     * inside the gate that paused it (iOS C-D1, pilgrim-ios #101).
+     * iOS `pause()`: the caller's word from here on, so a prompt ending
+     * neither resumes the voice nor starts one parked behind it.
      */
     override fun pause() = onArbiter {
+        callerPaused = true
         pausedByGuide = false
         if (loaded != null) voicePlayer.pause()
     }
 
-    /**
-     * iOS `resume()`, whoever paused the voice before: a gate reopening
-     * resumes a voice the walker paused (iOS C-D6, pilgrim-ios #101).
-     */
-    override fun resume() = onArbiter { resumeVoice() }
+    /** iOS `resume()`. Behind a prompt, the voice waits for its end. */
+    override fun resume() = onArbiter {
+        callerPaused = false
+        val waiting = parked
+        when {
+            ui.prompt -> pausedByGuide = loaded != null
+            waiting != null -> startVoice(waiting, handedOver = false)
+            else -> resumeVoice()
+        }
+    }
 
     override fun stop() = onArbiter { stopVoice() }
 
@@ -208,6 +218,12 @@ class WalkAudioArbiter internal constructor(
         whisperPlayer.fetch(definition) { landed -> onArbiter { admitWhisper(landed) } }
     }
 
+    /** The walk is over: the whisper sounding, the one parked, and one still downloading (pilgrim-ios #103). */
+    fun endWhispers() = onArbiter {
+        parkedWhisper = null
+        whisperPlayer.stopPlaying()
+    }
+
     private fun admitWhisper(definition: WhisperDefinition) {
         if (ui.prompt || voiceHoldsWhispers()) {
             parkedWhisper = definition
@@ -220,6 +236,7 @@ class WalkAudioArbiter internal constructor(
     private fun playVoice(request: Request) {
         if (ui.prompt) {
             parked = request
+            callerPaused = false
             return
         }
         startVoice(request, handedOver = true)
@@ -232,6 +249,7 @@ class WalkAudioArbiter internal constructor(
      */
     private fun startVoice(request: Request, handedOver: Boolean) {
         parked = null
+        callerPaused = false
         pausedByGuide = false
         runEnding?.cancel()
         runEnding = null
@@ -249,19 +267,17 @@ class WalkAudioArbiter internal constructor(
         soundscape.holdDuck(WAY_VOICE_DUCK_LEVEL)
     }
 
-    /** iOS `resume()` (`WayVoicePlayer.swift:75-87@7c200bf`). */
+    /** iOS `sound()`. A prompt that took the duck over has since given the soundscape its level back. */
     private fun resumeVoice() {
         if (loaded == null) return
-        // While a prompt sounds, the guide owns the duck: iOS skips it here and
-        // plays anyway, over the prompt, and nothing re-ducks once the prompt
-        // restores the soundscape (iOS C-D3, pilgrim-ios #101).
-        if (voiceBefore == null && !ui.prompt) takeDuck()
+        if (voiceBefore == null) takeDuck()
         voicePlayer.resume()
     }
 
     /** iOS `stop()`: the parked voice goes too, and nothing is reported. */
     private fun stopVoice() {
         parked = null
+        callerPaused = false
         pausedByGuide = false
         if (loaded != null) {
             loaded = null
@@ -289,9 +305,7 @@ class WalkAudioArbiter internal constructor(
 
     /**
      * The rest of iOS `finish` (`WayVoicePlayer.swift:219-237@7c200bf`), then
-     * the whisper's wait on the Way voice's falling edge. Nothing here clears
-     * a parked whisper, so one parked at Finish plays after the walk (iOS
-     * C-D2, pilgrim-ios #103).
+     * the whisper's wait on the Way voice's falling edge.
      */
     private fun endRun() {
         if (loaded != null) return
@@ -344,7 +358,7 @@ class WalkAudioArbiter internal constructor(
         }
         val waiting = parked
         if (waiting != null) {
-            startVoice(waiting, handedOver = false)
+            if (!callerPaused) startVoice(waiting, handedOver = false)
         } else if (pausedByGuide) {
             pausedByGuide = false
             resumeVoice()
@@ -372,13 +386,13 @@ class WalkAudioArbiter internal constructor(
             recording = ui.recording,
             externalAudio = whisperAudible,
             wayVoiceHeld = wayVoiceHeld(),
+            onCall = loaded?.heldByCall == true,
         )
     }
 
     /**
      * The newest voice the session handed over is silent, though nobody
-     * paused it: parked behind a prompt, held by one (until the walker
-     * resumes it over the prompt), or held by a call.
+     * paused it: parked behind a prompt, held by one, or held by a call.
      */
     private fun wayVoiceHeld(): Boolean {
         if (parked != null) return true

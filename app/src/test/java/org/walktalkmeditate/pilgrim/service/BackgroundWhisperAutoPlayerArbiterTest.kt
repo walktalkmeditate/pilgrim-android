@@ -5,6 +5,7 @@ import android.app.Application
 import java.io.File
 import javax.inject.Provider
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -33,6 +34,8 @@ import org.walktalkmeditate.pilgrim.data.proximity.ProximityTarget
 import org.walktalkmeditate.pilgrim.data.sounds.FakeSoundsPreferencesRepository
 import org.walktalkmeditate.pilgrim.data.whisper.CachedWhisper
 import org.walktalkmeditate.pilgrim.data.whisper.FakeWhisperManifestService
+import org.walktalkmeditate.pilgrim.domain.WalkAccumulator
+import org.walktalkmeditate.pilgrim.domain.WalkState
 
 /**
  * `:tracker`'s whisper autoplay behind the walk audio arbiter: with the
@@ -66,6 +69,7 @@ class BackgroundWhisperAutoPlayerArbiterTest {
             currentTimeMillis = { 0L },
             sessionDispatcher = UnconfinedTestDispatcher(testScheduler),
             playWhisper = BackgroundWhisperAutoPlayer.whisperRoute(FixedReleaseFlags(honor), arbiter, whispers),
+            endWhispers = BackgroundWhisperAutoPlayer.whisperEnd(FixedReleaseFlags(honor), arbiter, whispers),
         )
 
     private fun cachedWhisper(id: String) = CachedWhisper(
@@ -144,6 +148,26 @@ class BackgroundWhisperAutoPlayerArbiterTest {
             proximity.emit(entered("w1"))
 
             assertEquals(1, whispers.playCalls)
+            sut.stop()
+        }
+
+    @Test
+    fun `the walk's end drops the whisper waiting behind its voice (pilgrim-ios #103)`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val arbiter = arbiter()
+            val sut = autoPlayer(honor = true) { arbiter }
+            val walk = WalkAccumulator(walkId = 1L, startedAt = 0L)
+            val state = MutableStateFlow<WalkState>(WalkState.Active(walk))
+            sut.start(this, state)
+            arbiter.play(File("voice-1.wav"), 1f, RecordingVoiceListener())
+            proximity.emit(entered("w1"))
+
+            state.value = WalkState.Finished(walk, endedAt = 1L)
+            arbiter.stop()
+            advanceTimeBy(WalkAudioArbiter.RUN_SETTLE_MILLIS + 1)
+            runCurrent()
+
+            assertEquals(0, whispers.playCalls)
             sut.stop()
         }
 }

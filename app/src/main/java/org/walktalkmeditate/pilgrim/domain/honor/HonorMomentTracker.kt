@@ -82,8 +82,14 @@ class HonorMomentTracker(
         val meditating: Boolean = false,
         val recording: Boolean = false,
         val externalAudio: Boolean = false,
+        /** The voice waits for a call's end. Closes nothing, but the walker may leave its place behind. */
+        val onCall: Boolean = false,
     ) {
         val isClosed: Boolean get() = paused || meditating || recording || externalAudio
+
+        fun closesOne(openIn: Gates): Boolean =
+            (paused && !openIn.paused) || (meditating && !openIn.meditating) ||
+                (recording && !openIn.recording) || (externalAudio && !openIn.externalAudio)
     }
 
     /**
@@ -161,8 +167,24 @@ class HonorMomentTracker(
 
     var playing: WayMoment? = null
         private set
+
+    /** Paused by a gate. The walker's own pause is [isWalkerPause]. */
     var isVoicePaused: Boolean = false
         private set
+
+    private var lastGates = Gates()
+
+    /** Where the walker was when the call now on began. */
+    private var callPlace: WayCoordinate? = null
+
+    /** The headphones went: nothing starts by itself until the walker plays something or reaches a new voice. */
+    private var isQueueQuiet = false
+
+    /** The player holds a voice the walker started, which never came from the queue: a replay, or their own reply. */
+    private var isWalkerPlay = false
+
+    /** The walker paused the voice. A gate that reopens leaves it paused. */
+    private var isWalkerPause = false
 
     /**
      * One accepted fix. [activeSeconds] is the engine clock and [isOnWay]
@@ -185,7 +207,10 @@ class HonorMomentTracker(
             if (!(distance(location, place(moment)) <= radius)) continue
             reached += moment.id
             if (moment.isVoice) {
-                if (voicesEnabled) queue += moment
+                if (voicesEnabled) {
+                    queue += moment
+                    isQueueQuiet = false
+                }
             } else {
                 actions += Action.Reached(moment)
             }
@@ -193,17 +218,25 @@ class HonorMomentTracker(
 
         // Abandon voices the walker has left far behind, but never while a
         // voice is playing: listening to a long musing carries the walker
-        // hundreds of metres, and the next voice must still be waiting.
-        if (!isStationary && (playing == null || isVoicePaused)) {
+        // hundreds of metres, and the next voice must still be waiting. For
+        // the same reason a call counts only once it has carried them as far
+        // again: a ring declined costs nobody the rest of a voice.
+        val callBegan = if (gates.onCall) callPlace ?: location else null
+        callPlace = callBegan
+        val isFarIntoCall = callBegan != null && distance(location, callBegan) > HonorTuning.VOICE_DROP_METERS
+        val isSilent = isVoicePaused || isFarIntoCall
+        if (!isStationary && (playing == null || isSilent)) {
             val dropped = queue.filter { distance(location, place(it)) > HonorTuning.VOICE_DROP_METERS }
             queue.removeAll { it in dropped }
             dropped.mapTo(actions) { Action.VoiceDropped(it) }
             val current = playing
-            if (current != null && isVoicePaused &&
+            if (current != null && isSilent &&
                 distance(location, place(current)) > HonorTuning.VOICE_DROP_METERS
             ) {
                 playing = null
-                isVoicePaused = false
+                // A replay on the player is not the voice left behind, and
+                // still has its gate to wait for.
+                if (!isWalkerPlay) clearPlayer()
                 actions += Action.VoiceDropped(current)
             }
         }
@@ -218,24 +251,62 @@ class HonorMomentTracker(
     }
 
     fun gatesDidChange(gates: Gates): List<Action> {
-        if (playing != null) {
-            if (gates.isClosed && !isVoicePaused) {
+        // Over a gate already closed the voice plays by the walker's own tap,
+        // and only another one closing pauses it.
+        val closing = gates.closesOne(openIn = lastGates)
+        lastGates = gates
+        if (playing != null || isWalkerPlay) {
+            if (closing && !isVoicePaused) {
                 isVoicePaused = true
-                return listOf(Action.VoicePause)
+                return if (isWalkerPause) emptyList() else listOf(Action.VoicePause)
             }
             if (!gates.isClosed && isVoicePaused) {
                 isVoicePaused = false
-                return listOf(Action.VoiceResume)
+                // A voice reached behind the gate replaces a replay, as one
+                // reached in the open does.
+                val next = startNextIfPossible(gates)
+                return if (next.isEmpty() && !isWalkerPause) listOf(Action.VoiceResume) else next
             }
-            return emptyList()
         }
         return startNextIfPossible(gates)
     }
 
     fun voiceDidFinish(gates: Gates): List<Action> {
         playing = null
-        isVoicePaused = false
+        clearPlayer()
         return startNextIfPossible(gates)
+    }
+
+    /** The headphones cut a reply off. It is over, with the voice it had replaced. */
+    fun replyWasCutOff() {
+        playing = null
+        clearPlayer()
+        isQueueQuiet = true
+    }
+
+    fun walkerDidPlay() {
+        clearPlayer()
+        isQueueQuiet = false
+        isWalkerPlay = true
+    }
+
+    fun walkerDidPause() {
+        isWalkerPause = true
+    }
+
+    /**
+     * Also the walker's word over a closed gate: the voice is playing again,
+     * so the gate has nothing left to give back.
+     */
+    fun walkerDidResume() {
+        isWalkerPause = false
+        isVoicePaused = false
+    }
+
+    private fun clearPlayer() {
+        isVoicePaused = false
+        isWalkerPlay = false
+        isWalkerPause = false
     }
 
     fun snapshot(): Snapshot = Snapshot(
@@ -270,13 +341,15 @@ class HonorMomentTracker(
         lastWaterSeconds = snapshot.lastWaterSeconds
         lastStampSeconds = snapshot.lastStampSeconds
         playing = null
-        isVoicePaused = false
+        clearPlayer()
+        isQueueQuiet = false
     }
 
     private fun startNextIfPossible(gates: Gates): List<Action> {
-        if (playing != null || gates.isClosed || queue.isEmpty()) return emptyList()
+        if (playing != null || gates.isClosed || queue.isEmpty() || isQueueQuiet) return emptyList()
         val next = queue.removeAt(0)
         playing = next
+        clearPlayer()
         return listOf(Action.VoiceStart(next))
     }
 

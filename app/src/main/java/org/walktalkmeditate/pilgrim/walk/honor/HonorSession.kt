@@ -473,7 +473,8 @@ class HonorSession internal constructor(
          * once it does. A revival goes straight to the clock and the gates.
          */
         private suspend fun begin(fix: LocationPoint?) {
-            if (revived) voice.setRate(hold.rate)
+            // The player outlives a walk and keeps its rate; a fresh walk's button starts at 1x.
+            voice.setRate(hold.rate)
             if (fix != null) step(fix) { engine.processLocation(fix) }
             tick()
             val gates = currentGates()
@@ -507,6 +508,7 @@ class HonorSession internal constructor(
                 meditating = latestState is WalkState.Meditating,
                 recording = external.recording,
                 externalAudio = external.externalAudio,
+                onCall = external.onCall,
             )
         }
 
@@ -531,11 +533,12 @@ class HonorSession internal constructor(
                     is HonorEngineEvent.MomentReached -> plan.rituals += Ritual.MomentHaptic
                     is HonorEngineEvent.VoiceStart -> planVoiceStart(plan, event.moment, fix)
                     HonorEngineEvent.VoicePause -> {
-                        hold = hold.pausedAt(plan.now)
+                        // A reply is on the player but not in the hold.
+                        if (hold.active != null) hold = hold.pausedAt(plan.now)
                         plan.rituals += Ritual.Pause
                     }
                     HonorEngineEvent.VoiceResume -> {
-                        hold = hold.resumedAt(plan.now)
+                        if (hold.active != null) hold = hold.resumedAt(plan.now)
                         plan.rituals += Ritual.Resume
                     }
                     is HonorEngineEvent.VoiceDropped -> {
@@ -602,11 +605,22 @@ class HonorSession internal constructor(
             commitAndPerform(plan)
         }
 
-        /** The headphones went and the player paused: the walker's pause, so the chip reads paused and one tap resumes. */
+        /**
+         * The headphones went and the player paused: the walker's pause, so
+         * the chip reads paused and one tap resumes, even when a gate had the
+         * voice paused already. A reply has no chip to bring it back, so it is
+         * over.
+         */
         private suspend fun voicePausedForRoute(token: Long) {
-            if (token != playerToken || hold.active == null || hold.paused) return
+            if (token != playerToken) return
             val plan = Plan(clock.now())
-            hold = hold.pausedAt(plan.now)
+            if (hold.active == null) {
+                plan.stopPlayer()
+                engine.replyWasCutOff()
+            } else {
+                engine.walkerDidPause()
+                if (!hold.paused) hold = hold.pausedAt(plan.now)
+            }
             commitAndPerform(plan)
         }
 
@@ -641,6 +655,7 @@ class HonorSession internal constructor(
             val file = media.voiceFile(way.id, moment) ?: return
             hold.active?.let { replaced -> plan.endVoice(replaced, HonorVoiceEnd.REPLACED) }
             plan.stopPlayer()
+            engine.walkerDidPlay()
             plan.startVoice(moment)
             plan.play(file, moment.voiceGain(), byEngine = false)
         }
@@ -648,9 +663,11 @@ class HonorSession internal constructor(
         /** A pause during a guide's or a call's hold becomes the walker's own pause, where the voice was held (spec C §3.6). */
         private fun planPauseResume(plan: Plan) {
             if (hold.paused) {
+                engine.walkerDidResume()
                 hold = hold.resumedAt(plan.now)
                 plan.rituals += Ritual.Resume
             } else {
+                engine.walkerDidPause()
                 hold = hold.pausedAt(plan.now)
                 plan.rituals += Ritual.Pause
             }
@@ -693,6 +710,7 @@ class HonorSession internal constructor(
             hold.active?.let { plan.endVoice(it, HonorVoiceEnd.INTERRUPTED) }
             plan.stopPlayer()
             hold = hold.released()
+            engine.walkerDidPlay()
             plan.playReply(file)
         }
 
@@ -899,6 +917,7 @@ class HonorSession internal constructor(
             meditating = gates.meditating,
             recording = gates.recording,
             externalAudio = gates.externalAudio,
+            onCall = gates.onCall,
         )
 
         fun WalkState.inProgressWalk(): WalkAccumulator? = when (this) {

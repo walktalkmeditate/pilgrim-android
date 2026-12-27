@@ -6,7 +6,7 @@ import ObjectiveC
 
 // Drives iOS's real HonorEngine (HonorEngine.swift, HonorMomentTracker.swift,
 // HonorTuning.swift, WayGeometry.swift, Way.swift, ArrivalDebounce.swift,
-// fetched verbatim at 7c200bf) over the corpus, the way
+// fetched verbatim at capture.sh's pin) over the corpus, the way
 // ActiveWalkViewModel+Honor.swift@7c200bf does, and records what it does:
 // own walks' voices and moments, and pilgrimage stages' water.
 //
@@ -113,9 +113,8 @@ struct StateRecord: Codable, Equatable {
     let queue: [String]
     // A stage's water watcher, also private, recorded only for a Way with
     // marks so the own-walk traces keep their bytes: the marks spoken
-    // (sorted), and the engine clock at the last notice. iOS names that
-    // clock `lastMarkSeconds` at 7c200bf; the key is the name iOS PR #91
-    // gives it, `lastNoticeSeconds`, so the fold-in changes one label here.
+    // (sorted), and the engine clock at the last water notice, iOS's
+    // `lastWaterSeconds`, under the key it was first captured with.
     let firedMarks: [String]?
     let lastNoticeSeconds: Double?
 }
@@ -200,6 +199,7 @@ func run(way: Way, trace: Trace, forceMiss: Bool) -> [Record] {
         case .voiceDropped(let m): events.append(EventRecord(type: "voiceDropped", id: m.id))
         case .softTap(let meters): events.append(EventRecord(type: "softTap", offWayMeters: meters))
         case .markAhead(let mark, let meters): events.append(EventRecord(type: "markAhead", id: mark.id, meters: meters))
+        case .stampAhead: fatalError("no stage in the corpus states stamp hours")
         case .arrived(let theirs, let yours):
             events.append(EventRecord(type: "arrived", theirSeconds: theirs, yourSeconds: yours))
         }
@@ -240,7 +240,7 @@ func run(way: Way, trace: Trace, forceMiss: Bool) -> [Record] {
             voicePaused: tracker.isVoicePaused,
             queue: field(tracker, "queue", as: [WayMoment].self).map(\.id),
             firedMarks: watchesWater ? field(tracker, "firedMarks", as: Set<String>.self).sorted() : nil,
-            lastNoticeSeconds: watchesWater ? field(tracker, "lastMarkSeconds", as: TimeInterval?.self) : nil)
+            lastNoticeSeconds: watchesWater ? field(tracker, "lastWaterSeconds", as: TimeInterval?.self) : nil)
     }
 
     var records: [Record] = []

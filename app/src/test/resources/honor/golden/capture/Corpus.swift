@@ -391,8 +391,8 @@ func loopLong() -> (Way, Trace) {
     return (way, trace("loop-long-0n", "AE2: a 1 km loop whose ends coincide. Standing at the trailhead never arrives; walking the loop arrives exactly once. Voices off.", voices: false, inputs))
 }
 
-/// pilgrim-ios #100 as shipped: a 280 m square loop at 60°N arrives at
-/// Begin, then tracking, moments, and a backward re-acquire go on.
+/// pilgrim-ios #100: a 280 m square loop at 60°N, begun 3 m up its closing
+/// side, arrives only once it is walked.
 func loopShort() -> (Way, Trace) {
     let site = Site(lat0: 60.17, lon0: 24.94)
     let line = Polyline([P(e: 0, n: 0), P(e: 70, n: 0), P(e: 70, n: 70), P(e: 0, n: 70), P(e: 0, n: 0)])
@@ -408,7 +408,7 @@ func loopShort() -> (Way, Trace) {
     motion.walk(line, from: 0, to: line.length, speed: 1.3)
     motion.stand(10)
     let inputs = assemble(fixes: fixes(site: site, motion: motion, seed: 3, sigma: 0.8), scripted: [])
-    return (way, trace("loop-short-60n", "pilgrim-ios #100 as shipped: on a 280 m loop the Begin fix, 3 m north of the start on the closing side, projects onto the closing leg, and three fixes arrive at Begin.", inputs))
+    return (way, trace("loop-short-60n", "pilgrim-ios #100: on a 280 m loop the Begin fix, 3 m north of the start on the closing side, stays on the opening leg, and the loop arrives once walked.", inputs))
 }
 
 /// An out-and-back on shared pavement at 33.87°S, begun from a car park

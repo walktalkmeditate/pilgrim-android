@@ -118,6 +118,107 @@ class HonorMomentTrackerTest {
     }
 
     @Test
+    fun `a gate never undoes the walker's pause`() {
+        val t = tracker()
+        t.fixAt(300.0, progress = 0.3)
+        t.walkerDidPause()
+        assertEquals(none, t.gatesDidChange(Gates(meditating = true)))
+        assertEquals(none, t.gatesDidChange(open))
+        t.walkerDidResume()
+        assertEquals(listOf(Action.VoicePause), t.gatesDidChange(Gates(meditating = true)))
+        assertEquals(listOf(Action.VoiceResume), t.gatesDidChange(open))
+    }
+
+    /** Played over a closed gate by the walker's own tap, the voice is playing: walking on must not cut it off. */
+    @Test
+    fun `a voice the walker plays over a gate is not dropped`() {
+        val t = tracker()
+        t.fixAt(300.0, progress = 0.3)
+        val recording = Gates(recording = true)
+        t.gatesDidChange(recording)
+        t.walkerDidResume()
+        assertEquals(none, t.fixAt(620.0, progress = 0.62, gates = recording))
+        assertEquals("nothing left to resume", none, t.gatesDidChange(open))
+    }
+
+    /** Tapped during a recording, a voice cuts the whisper then playing: that gate opening is no reason to pause it again. */
+    @Test
+    fun `another gate opening leaves a voice played over a gate alone`() {
+        val t = tracker()
+        t.gatesDidChange(Gates(recording = true, externalAudio = true))
+        t.walkerDidPlay()
+        assertEquals(none, t.gatesDidChange(Gates(recording = true)))
+        assertEquals(
+            "a new gate still does",
+            listOf(Action.VoicePause),
+            t.gatesDidChange(Gates(meditating = true, recording = true)),
+        )
+    }
+
+    /** Listening to a long voice carries the walker hundreds of metres: a ring declined there must not cost them the rest. */
+    @Test
+    fun `a ring far along a long voice does not end it`() {
+        val t = tracker()
+        t.fixAt(300.0, progress = 0.3)
+        t.fixAt(700.0, progress = 0.7)
+        val call = Gates(onCall = true)
+        t.gatesDidChange(call)
+        assertEquals(none, t.fixAt(705.0, progress = 0.7, gates = call))
+        t.gatesDidChange(open)
+        assertEquals("a second ring starts over", none, t.fixAt(710.0, progress = 0.7, gates = call))
+    }
+
+    @Test
+    fun `voices left behind during a call are dropped, and ones in reach wait`() {
+        val t = tracker()
+        t.fixAt(300.0, progress = 0.3)
+        val call = Gates(onCall = true)
+        assertEquals("a call is no gate", none, t.gatesDidChange(call))
+        t.fixAt(300.0, progress = 0.3, gates = call)
+        assertEquals(none, t.fixAt(500.0, progress = 0.5, gates = call))
+
+        assertEquals(
+            listOf(Action.VoiceDropped(voice1), Action.VoiceStart(voice2)),
+            t.fixAt(620.0, progress = 0.62, gates = call),
+        )
+        assertEquals("nothing but the voice nearby is left", none, t.voiceDidFinish(open))
+    }
+
+    @Test
+    fun `a replay answers to the gates`() {
+        val t = tracker()
+        t.walkerDidPlay()
+        assertEquals(listOf(Action.VoicePause), t.gatesDidChange(Gates(recording = true)))
+        assertEquals(listOf(Action.VoiceResume), t.gatesDidChange(open))
+        assertEquals(none, t.voiceDidFinish(open))
+        assertEquals("the replay is over", none, t.gatesDidChange(Gates(recording = true)))
+    }
+
+    @Test
+    fun `a voice reached behind a gate replaces a replay`() {
+        val t = tracker()
+        t.walkerDidPlay()
+        val recording = Gates(recording = true)
+        t.gatesDidChange(recording)
+        t.fixAt(300.0, progress = 0.3, gates = recording)
+        assertEquals(listOf(Action.VoiceStart(voice1)), t.gatesDidChange(open))
+        assertEquals(listOf(Action.VoicePause), t.gatesDidChange(recording))
+        assertEquals(listOf(Action.VoiceResume), t.gatesDidChange(open))
+    }
+
+    /** The engine still counts voice 1 while the walker replays another: leaving it behind must not strand the replay. */
+    @Test
+    fun `a replay still comes back when the voice behind it is dropped`() {
+        val t = tracker()
+        t.fixAt(300.0, progress = 0.3)
+        t.walkerDidPlay()
+        val recording = Gates(recording = true)
+        t.gatesDidChange(recording)
+        assertEquals(listOf(Action.VoiceDropped(voice1)), t.fixAt(620.0, progress = 0.62, gates = recording))
+        assertEquals(listOf(Action.VoiceResume), t.gatesDidChange(open))
+    }
+
+    @Test
     fun `gated voice waits then starts when the gate clears`() {
         val t = tracker()
         assertEquals(listOf(Action.Reached(sit1)), t.fixAt(300.0, progress = 0.3, gates = Gates(recording = true)))

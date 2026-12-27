@@ -148,7 +148,8 @@ class WayGeometry(val points: List<WayPoint>) {
      * and the re-acquire target. Only the first contiguous run of segments
      * in range is scanned and its closest point returned; a later, closer
      * run is never considered, which is what keeps the outbound leg of an
-     * out-and-back. Null when nothing is near.
+     * out-and-back. On a loop so small that the run never breaks, it ends
+     * short of the closing leg. Null when nothing is near.
      */
     fun lowestFrac(withinMeters: Double, of: WayCoordinate, fromFrac: Double = 0.0): Projection? {
         if (!hasLength) {
@@ -156,13 +157,16 @@ class WayGeometry(val points: List<WayPoint>) {
             return if (hit.meters <= withinMeters) Projection(frac = 0.0, meters = hit.meters) else null
         }
         var best: Projection? = null
+        var runStart = 0.0
         for (i in 0 until points.size - 1) {
             val fa = cumulative[i] / totalMeters
             val fb = cumulative[i + 1] / totalMeters
             if (fb < fromFrac) continue
+            if (best != null && fa - runStart >= HonorTuning.WINDOW_MAX_FRAC) break
             val uLo = if (fb > fa) min(1.0, max(0.0, (fromFrac - fa) / (fb - fa))) else 0.0
             val hit = nearest(onSegment = i, to = of, uLo = uLo, uHi = 1.0)
             if (hit.meters <= withinMeters) {
+                if (best == null) runStart = fa
                 if (best == null || hit.meters < best.meters) best = hit
             } else if (best != null) {
                 break

@@ -38,6 +38,10 @@ open class FakeWhisperPlayer(
         if (holdFetches) heldFetches += { onLanded(definition) } else onLanded(definition)
     }
     override fun cut() { cutCalls += 1 }
+    override fun stopPlaying() {
+        super.stopPlaying()
+        heldFetches.clear()
+    }
     override fun preview(definition: WhisperDefinition) {
         previewCalls += 1
         state.value = true

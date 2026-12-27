@@ -581,26 +581,89 @@ class HonorEngineTest {
         assertEquals(HonorPhase.ARRIVED, engine.phase)
     }
 
+    /** Every side of a 100 m loop is within reach of Begin at once. */
+    @Test
+    fun `a tiny loop does not arrive at Begin`() {
+        val engine = makeEngine(way = squareLoopWay(sideMeters = 25.0))
+        for (i in 0 until 6) engine.process(fix(lon = 0.0, lat = 3.0 / 111_320, at = i.toDouble()))
+
+        assertTrue(engine.progressFrac < 0.1)
+        assertTrue(arrivals().isEmpty())
+    }
+
+    /** Begun down the street, then joined where the loop starts and ends. */
+    @Test
+    fun `a short loop joined from afar starts at its start`() {
+        val engine = makeEngine(way = squareLoopWay(sideMeters = 70.0))
+        listOf(200.0, 150.0, 100.0, 50.0, 30.0, 10.0, 3.0, 3.0, 3.0, 3.0).forEachIndexed { i, meters ->
+            engine.process(fix(lon = -meters / 111_320, lat = 3.0 / 111_320, at = i * 20.0))
+        }
+
+        assertTrue(engine.isAnchoredOnWay)
+        assertTrue(engine.progressFrac < 0.1)
+        assertTrue(arrivals().isEmpty())
+    }
+
     /**
-     * iOS as shipped, not a goal: on a loop within the 300 m window, the
-     * Begin fix is tracked through a window that reaches the closing leg,
-     * so a walker a few metres up that leg is credited with the whole loop
-     * and arrives on the third fix (pilgrim-ios #100, parity spec B §11.3).
-     * Change this test only when iOS fixes the issue and the fix folds in.
+     * A 5 km loop's closing side comes within reach before its opening one:
+     * walking down it to the start is not having walked the loop.
      */
     @Test
-    fun `a loop within the tracking window arrives at Begin, as iOS ships it (pilgrim-ios #100)`() {
+    fun `a long loop reached by its closing side does not arrive at its start`() {
+        for ((east, north) in listOf(-70.0 to 150.0, 0.0 to 100.0)) {
+            events.clear()
+            val engine = makeEngine(way = squareLoopWay(sideMeters = 1_250.0))
+            for (step in 0..30) {
+                val left = 1 - step / 30.0
+                val seconds = step * 4.0
+                clockAt(seconds)
+                engine.updateActiveDuration(seconds)
+                engine.process(fix(lon = east * left / 111_320, lat = north * left / 111_320, at = seconds))
+            }
+            for (i in 0 until 5) engine.process(fix(lon = 0.0, at = 130.0 + i))
+
+            assertTrue("begun $east, $north", arrivals().isEmpty())
+            assertTrue("begun $east, $north", engine.progressFrac < 0.1)
+            assertTrue("begun $east, $north", engine.isAnchoredOnWay)
+        }
+    }
+
+    @Test
+    fun `a loop taken up again near its end arrives`() {
+        val engine = makeEngine(way = squareLoopWay(sideMeters = 1_250.0))
+        for (meters in 1_000 downTo 0 step 20) {
+            engine.process(fix(lon = 0.0, lat = meters / 111_320.0, at = 1_000.0 - meters))
+        }
+        for (i in 0 until 3) engine.process(fix(lon = 0.0, at = 1_100.0 + i))
+
+        assertEquals(1, arrivals().size)
+    }
+
+    /** Joined past its middle at once, not after two minutes of being called off the way. */
+    @Test
+    fun `a short Way is joined wherever the walker reaches it`() {
+        val engine = makeEngine(
+            way = way("walk:lane", (0..10).map { i -> WayPoint(lat = 0.0, lon = i * 40 / 111_320.0, alt = null, t = i * 30.0) }),
+        )
+        engine.process(fix(lon = 240 / 111_320.0, lat = 100 / 111_320.0, at = 0.0))
+        assertFalse(engine.isAnchoredOnWay)
+
+        engine.process(fix(lon = 240 / 111_320.0, lat = 5 / 111_320.0, at = 75.0))
+
+        assertTrue(engine.isOnWay)
+        assertEquals(0.6, engine.progressFrac, 0.02)
+    }
+
+    /** The closing side passes 3 m from Begin, nearer than the opening one (pilgrim-ios #100). */
+    @Test
+    fun `a loop around a block does not arrive at Begin`() {
         val engine = makeEngine(way = squareLoopWay(sideMeters = 70.0))
         val beginFix = fix(lon = 0.0, lat = 3.0 / 111_320, at = 0.0)
 
-        engine.process(beginFix)
-        assertEquals("anchored on the opening leg", 0.0, engine.startFrac!!, 1e-9)
-        assertTrue("but tracked onto the closing leg", engine.progressFrac > 0.98)
-        engine.process(beginFix.copy(timestamp = beginFix.timestamp + 1_000))
-        assertTrue(arrivals().isEmpty())
-        engine.process(beginFix.copy(timestamp = beginFix.timestamp + 2_000))
+        for (i in 0 until 5) engine.process(beginFix.copy(timestamp = beginFix.timestamp + i * 1_000))
 
-        assertEquals("arrived on the third fix at the trailhead", 1, arrivals().size)
+        assertTrue(arrivals().isEmpty())
+        assertTrue("still at the start", engine.progressFrac < 0.1)
     }
 
     /**

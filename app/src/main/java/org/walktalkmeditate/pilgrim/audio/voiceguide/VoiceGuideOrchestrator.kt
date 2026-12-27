@@ -148,7 +148,7 @@ class VoiceGuideOrchestrator @Inject constructor(
     fun start() {
         scope.launch { observe() }
         scope.launch {
-            combine(walkState, sittingMute.pausedGuide) { state, sitting -> state.isSittingFrom(sitting) }
+            combine(walkState, sittingMute.mutedSitting) { state, sitting -> state.isSittingFrom(sitting) }
                 .distinctUntilChanged()
                 .collect { muted -> if (muted) safeStopPlayer() }
         }
@@ -159,7 +159,7 @@ class VoiceGuideOrchestrator @Inject constructor(
      * sittings their own `MeditationGuideManagement.pauseGuide()`).
      */
     private fun isHeld(): Boolean =
-        _isPaused.value || walkState.value.isSittingFrom(sittingMute.pausedGuide.value)
+        _isPaused.value || walkState.value.isSittingFrom(sittingMute.mutedSitting.value)
 
     /**
      * iOS parity `VoiceGuideManagement.pauseGuide()` — suspend the

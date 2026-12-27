@@ -37,10 +37,11 @@ import javax.inject.Singleton
  * (spec C §11.2). ExoPlayer runs with `handleAudioFocus = false`, so this
  * class also owns the BECOMING_NOISY receiver.
  *
- * iOS registers no interruption or route handling for the Way voice
- * (pilgrim-ios #102). Android's platform equivalents (owner decision 2,
- * recorded at the gate), each reported to the play's listener:
- * - a transient loss (a call) pauses a sounding voice, and the regain resumes it;
+ * What iOS's player does on an interruption, in Android's terms, and the
+ * headphones going, which iOS leaves to the system; each is reported to
+ * the play's listener:
+ * - a transient loss (a call) pauses a sounding voice, and the regain resumes
+ *   it; one played or resumed during the call waits for the regain too;
  * - a permanent loss stops it and reports it ended, so the engine takes its
  *   turn and the next voice asks for focus again;
  * - BECOMING_NOISY pauses it, and nothing but a resume starts it again.
@@ -65,6 +66,9 @@ class ExoPlayerWayVoicePlayer internal constructor(
     private var current: Play? = null
     private var focus: AudioFocusRequest? = null
     private var resumeOnFocusGain = false
+
+    /** Another app or the recorder has the audio: the focus is lost for a while, or not yet granted. */
+    private var focusAway = false
     private var noisyReceiverRegistered = false
 
     override var rate: Float = 1f
@@ -87,21 +91,15 @@ class ExoPlayerWayVoicePlayer internal constructor(
     override fun play(file: File, volume: Float, listener: WayVoicePlaybackListener) {
         checkMainThread()
         current?.let(::retire)
-        val next = Play(listener)
+        val next = Play(listener) { events -> tracks.start(file, volume, rate, events) }
         current = next
-        if (!file.isFile || !holdFocus()) {
+        if (!file.isFile || !regainFocus()) {
             failSoon(next)
             return
         }
         registerNoisyReceiver()
-        next.track = try {
-            tracks.start(file, volume, rate, next)
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "a Way voice would not start: ${e::class.simpleName}")
-            failSoon(next)
-            return
-        }
-        next.sounding = true
+        resumeOnFocusGain = false
+        soundOrWait(next)
     }
 
     override fun pause() {
@@ -112,8 +110,9 @@ class ExoPlayerWayVoicePlayer internal constructor(
 
     override fun resume() {
         checkMainThread()
-        dropFocusResume()
-        current?.let(::resumePlay)
+        val play = current ?: return
+        if (resumeOnFocusGain) return
+        if (regainFocus()) soundOrWait(play) else failSoon(play)
     }
 
     override fun stop() {
@@ -126,7 +125,9 @@ class ExoPlayerWayVoicePlayer internal constructor(
 
     override fun seek(fraction: Double) {
         checkMainThread()
-        current?.track?.seekTo(fraction.coerceIn(0.0, MAX_SEEK_FRACTION))
+        val play = current ?: return
+        val clamped = fraction.coerceIn(0.0, MAX_SEEK_FRACTION)
+        play.track?.seekTo(clamped) ?: run { play.startAt = clamped }
     }
 
     override fun setRate(rate: Float) {
@@ -146,9 +147,39 @@ class ExoPlayerWayVoicePlayer internal constructor(
         play.sounding = false
     }
 
-    private fun resumePlay(play: Play) {
-        val track = play.track ?: return
-        track.resume()
+    private fun soundOrWait(play: Play) {
+        if (!focusAway) {
+            sound(play)
+        } else {
+            resumeOnFocusGain = true
+            play.listener.onHeld(true)
+        }
+    }
+
+    /**
+     * Holds the focus, asking anew for one lost for a while: Android tells
+     * only its newest holder of the regain, and a soundscape turned on since
+     * is newer than this one. During a call the answer is to wait.
+     */
+    private fun regainFocus(): Boolean {
+        if (focusAway) abandonFocus()
+        return holdFocus()
+    }
+
+    private fun sound(play: Play) {
+        val track = play.track
+        if (track != null) {
+            track.resume()
+        } else {
+            play.track = try {
+                play.start(play)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "a Way voice would not start: ${e::class.simpleName}")
+                failSoon(play)
+                return
+            }
+            play.startAt?.let { play.track?.seekTo(it) }
+        }
         play.sounding = true
     }
 
@@ -192,32 +223,40 @@ class ExoPlayerWayVoicePlayer internal constructor(
         request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(focusAttributes())
             .setWillPauseWhenDucked(false)
-            .setAcceptsDelayedFocusGain(false)
+            .setAcceptsDelayedFocusGain(true)
             .setOnAudioFocusChangeListener({ change -> if (focus === request) onFocusChange(change) }, mainHandler)
             .build()
-        val granted = audioManager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        if (granted) focus = request
-        return granted
+        val answer = audioManager.requestAudioFocus(request)
+        if (answer == AudioManager.AUDIOFOCUS_REQUEST_FAILED) return false
+        focus = request
+        focusAway = answer == AudioManager.AUDIOFOCUS_REQUEST_DELAYED
+        return true
     }
 
     private fun abandonFocus() {
         val held = focus ?: return
         focus = null
+        focusAway = false
         audioManager.abandonAudioFocusRequest(held)
     }
 
     private fun onFocusChange(change: Int) {
         when (change) {
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> current?.takeIf { it.sounding }?.let { play ->
-                pausePlay(play)
-                resumeOnFocusGain = true
-                play.listener.onHeld(true)
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                focusAway = true
+                current?.takeIf { it.sounding }?.let { play ->
+                    pausePlay(play)
+                    soundOrWait(play)
+                }
             }
-            AudioManager.AUDIOFOCUS_GAIN -> if (resumeOnFocusGain) {
-                resumeOnFocusGain = false
-                current?.let { play ->
-                    resumePlay(play)
-                    play.listener.onHeld(false)
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                focusAway = false
+                if (resumeOnFocusGain) {
+                    resumeOnFocusGain = false
+                    current?.let { play ->
+                        sound(play)
+                        play.listener.onHeld(false)
+                    }
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS -> current?.let { play -> end(play) { it.onEnded() } }
@@ -251,8 +290,13 @@ class ExoPlayerWayVoicePlayer internal constructor(
     }
 
     /** One play; its track's callbacks count only while it is still [current]. */
-    private inner class Play(val listener: WayVoicePlaybackListener) : WayVoiceTrack.Events {
+    private inner class Play(
+        val listener: WayVoicePlaybackListener,
+        val start: (WayVoiceTrack.Events) -> WayVoiceTrack,
+    ) : WayVoiceTrack.Events {
+        /** Null until it first sounds, which a call can put off. */
         var track: WayVoiceTrack? = null
+        var startAt: Double? = null
         var sounding = false
 
         override fun onEnded() = end(this) { it.onEnded() }

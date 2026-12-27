@@ -66,7 +66,7 @@ class MeditationOptionsViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** The sitting whose soundscape is muted, by when it began, or null. */
-    val mutedSitting: StateFlow<Long?> = sittingMute.mutedSoundscape
+    val mutedSitting: StateFlow<Long?> = sittingMute.mutedSitting
 
     fun setVoiceGuide(packId: String?) {
         viewModelScope.launch {

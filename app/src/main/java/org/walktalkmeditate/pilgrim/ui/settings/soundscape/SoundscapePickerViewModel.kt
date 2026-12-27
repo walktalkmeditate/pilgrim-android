@@ -73,7 +73,7 @@ class SoundscapePickerViewModel @Inject constructor(
                 // (DataStore-mirrored `selectedAssetId` still holds the
                 // old id cross-process). Only the orchestrator's
                 // `Selection.cleared` flag masks the predicate.
-                viewModelScope.launch { sittingMute.unmuteSoundscape() }
+                viewModelScope.launch { sittingMute.unmute() }
                 if (state.isSelected) {
                     actionPublisher.clearSoundscapeSelection()
                     viewModelScope.launch { catalog.deselect() }

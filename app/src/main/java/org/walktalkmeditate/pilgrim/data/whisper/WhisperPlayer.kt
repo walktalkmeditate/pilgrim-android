@@ -199,6 +199,15 @@ open class WhisperPlayer @Inject constructor(
     }
 
     /**
+     * The walk is over: the whisper sounding, one about to, and one still
+     * downloading. The preview channel is not the walk's, and plays on.
+     */
+    open fun stopPlaying() {
+        fetchJob?.cancel()
+        cut()
+    }
+
+    /**
      * Preview [definition] at [PREVIEW_VOLUME] (0.6). Used by the
      * placement sheet's per-row play/stop. Stops both channels first
      * — only one preview active at a time.

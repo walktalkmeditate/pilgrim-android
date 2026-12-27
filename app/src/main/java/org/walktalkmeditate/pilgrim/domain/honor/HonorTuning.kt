@@ -12,6 +12,9 @@ object HonorTuning {
     const val FIX_ACCURACY_METERS = 50.0
     const val ON_WAY_METERS = 60.0
     const val WINDOW_METERS = 300.0
+
+    /** The most of a Way one fix may look ahead over: on a short one, 300 m reaches round to the closing leg, which passes Begin. */
+    const val WINDOW_MAX_FRAC = 0.3
     const val BACKWARD_TOLERANCE = 0.02
     const val MOMENT_FRAC_TOLERANCE = 0.05
     const val REACQUIRE_SECONDS = 120.0
