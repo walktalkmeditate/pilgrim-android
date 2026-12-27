@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -34,6 +35,7 @@ import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.honor.HonorDao
 import org.walktalkmeditate.pilgrim.data.honor.WayStore
 import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimagePackageManager
+import org.walktalkmeditate.pilgrim.domain.Clock
 import org.walktalkmeditate.pilgrim.domain.honor.Way
 import org.walktalkmeditate.pilgrim.domain.honor.countString
 import org.walktalkmeditate.pilgrim.honor.WayMediaDownloader
@@ -47,7 +49,7 @@ data class WayListRow(
     val date: String,
     /** Allocated bytes of the Way's folder; ignored once its voices have returned to the trail. */
     val bytes: Long,
-    /** A voice or a photo, and nothing in `media/`: iOS's test (pilgrim-ios #109, matched as shipped). */
+    /** [Way.hasReturnedToTrail]: the share expired. */
     val voicesReturned: Boolean,
 )
 
@@ -111,7 +113,7 @@ object WaysListModel {
         return resources.getString(R.string.settings_ways_detail, row.date, tail)
     }
 
-    fun rows(ways: List<Way>, store: WayStore, zone: ZoneId, locale: Locale): List<WayListRow> {
+    fun rows(ways: List<Way>, store: WayStore, now: Instant, zone: ZoneId, locale: Locale): List<WayListRow> {
         val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).withZone(zone)
         return ways.map { way ->
             WayListRow(
@@ -119,7 +121,7 @@ object WaysListModel {
                 title = way.title,
                 date = date.format(way.departedAt),
                 bytes = store.diskUsage(way.id),
-                voicesReturned = way.voiceCount + way.photoCount > 0 && !store.hasMedia(way.id),
+                voicesReturned = way.hasReturnedToTrail(now),
             )
         }
     }
@@ -219,6 +221,7 @@ class WaysListViewModel internal constructor(
     /** iOS's `installed()?.route.name`, which can finish an interrupted Replace: the UI process only. */
     private val installedRouteName: suspend () -> String?,
     availability: WaysAvailability,
+    private val clock: Clock,
     private val zone: () -> ZoneId,
     private val locale: () -> Locale,
     private val ioDispatcher: CoroutineDispatcher,
@@ -231,12 +234,14 @@ class WaysListViewModel internal constructor(
         downloader: Provider<WayMediaDownloader>,
         packages: Provider<PilgrimagePackageManager>,
         availability: WaysAvailability,
+        clock: Clock,
     ) : this(
         store = store,
         sweeper = sweeper,
         cancelGather = { downloader.get().cancel(it) },
         installedRouteName = { packages.get().installed()?.route?.name },
         availability = availability,
+        clock = clock,
         zone = ZoneId::systemDefault,
         locale = Locale::getDefault,
         ioDispatcher = Dispatchers.IO,
@@ -285,7 +290,7 @@ class WaysListViewModel internal constructor(
     private suspend fun reload() {
         sweeper.sweep()
         val (rows, stageCount) = withContext(ioDispatcher) {
-            WaysListModel.rows(WaysListModel.listable(store.list()), store, zone(), locale()) to store.stageWayIds().size
+            WaysListModel.rows(WaysListModel.listable(store.list()), store, Instant.ofEpochMilli(clock.now()), zone(), locale()) to store.stageWayIds().size
         }
         _state.value = WaysListUiState.Loaded(
             rows = rows,

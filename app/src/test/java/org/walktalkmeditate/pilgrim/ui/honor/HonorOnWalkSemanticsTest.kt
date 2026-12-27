@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -52,6 +53,7 @@ import org.walktalkmeditate.pilgrim.domain.honor.WayMedia
 import org.walktalkmeditate.pilgrim.domain.honor.WayMoment
 import org.walktalkmeditate.pilgrim.domain.honor.WayMomentKind
 import org.walktalkmeditate.pilgrim.data.sounds.BreathRhythm
+import org.walktalkmeditate.pilgrim.honor.SuggestedSitting
 import org.walktalkmeditate.pilgrim.ui.meditation.MeditationScreenContent
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimTheme
 import org.walktalkmeditate.pilgrim.ui.walk.HonorCaption
@@ -68,8 +70,7 @@ import org.walktalkmeditate.pilgrim.ui.walk.WalkStatsSheet
 /**
  * Every TalkBack label parity spec E §14 tabulates for the walk's Honor
  * surfaces: the place card, the listening chip, the arrival card, the
- * minimized stats, and the meditation caption, gaps included where iOS
- * ships them (pilgrim-ios #108, matched).
+ * minimized stats, and the meditation caption.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -93,25 +94,24 @@ class HonorOnWalkSemanticsTest {
     // ---- The place card's header -----------------------------------------
 
     @Test
-    fun `the header is one button read Show this place on the map`() {
-        showCard(voiceCard())
-
-        composeRule.onNodeWithContentDescription("Show this place on the map").assert(isButton())
-    }
-
-    @Test
-    fun `with any focus set the header reads Back to where you are`() {
-        showCard(voiceCard(isFocused = true))
-
-        composeRule.onNodeWithContentDescription("Back to where you are").assert(isButton())
-    }
-
-    @Test
-    fun `the header's label hides its kicker, distance, and street (pilgrim-ios #108, matched)`() {
+    fun `the header is one button read as it is shown`() {
         showCard(voiceCard(place = "Rúa do Franco", distance = 120.0))
 
-        composeRule.onAllNodesWithText("spoken here", substring = true).assertCountEquals(0)
-        composeRule.onAllNodesWithText("Rúa do Franco", substring = true).assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("spoken here, 120 m away · Rúa do Franco")
+            .assert(isButton())
+            .assert(tapAction("Show this place on the map"))
+    }
+
+    @Test
+    fun `with the map on this place the header's tap brings it back`() {
+        showCard(voiceCard(place = "Rúa do Franco", distance = 120.0, isFocused = true))
+
+        composeRule.onNodeWithContentDescription("spoken here", substring = true)
+            .assert(tapAction("Bring the map back to where you are"))
+    }
+
+    private fun tapAction(label: String) = SemanticsMatcher("double tap to $label") {
+        it.config.getOrNull(SemanticsActions.OnClick)?.label == label
     }
 
     @Test
@@ -157,7 +157,7 @@ class HonorOnWalkSemanticsTest {
             )
         }
 
-        composeRule.onNodeWithContentDescription("Show this place on the map").performClick()
+        composeRule.onNodeWithContentDescription("spoken here", substring = true).performClick()
 
         assertEquals(true to listOf("touch"), flown to touches)
     }
@@ -283,7 +283,7 @@ class HonorOnWalkSemanticsTest {
     fun `a sitting offers Sit here for N minutes`() {
         showCard(card(WayMoment("sit-1", 0.8, null, WayMomentKind.Meditation(minutes = 1, isEstimate = false))))
 
-        composeRule.onNodeWithContentDescription("Sit here for 1 minutes").assert(isButton())
+        composeRule.onNodeWithContentDescription("Sit here for 1 minute").assert(isButton())
         composeRule.onNodeWithText("your soundscape holds while you sit").assertIsDisplayed()
     }
 
@@ -295,7 +295,7 @@ class HonorOnWalkSemanticsTest {
                 card = card(WayMoment("sit-1", 0.8, null, WayMomentKind.Meditation(minutes = 6, isEstimate = false))),
                 units = UnitSystem.Metric,
                 isRecordingReply = false,
-                actions = actions(onSit = { sat = it }),
+                actions = actions(onSit = { sat = it.minutes }),
             )
         }
 
@@ -448,7 +448,7 @@ class HonorOnWalkSemanticsTest {
 
     @Test
     fun `a soft tap's caption takes the third stat's place`() {
-        showSheet(HonorSheetStats(remainingMeters = 650.0, caption = HonorCaption.OffWay(250L), listening = null))
+        showSheet(HonorSheetStats(remainingMeters = 650.0, caption = HonorCaption.OffWay(250.0), listening = null))
 
         composeRule.onNodeWithText("off the way · 250 m", useUnmergedTree = true).assertExists()
     }
@@ -480,7 +480,6 @@ class HonorOnWalkSemanticsTest {
         composeRule.onNodeWithText("one place passed · 24.2 km").assertIsDisplayed()
     }
 
-    // So "the whole stage" can never show (P5 C7, pilgrim-ios #122, matched).
     @Test
     fun `with no place passed the kilometres stand alone`() {
         showStageArrival(placesPassed = 0)
@@ -632,21 +631,13 @@ class HonorOnWalkSemanticsTest {
                 card = stageCard(text = null),
                 units = UnitSystem.Metric,
                 isRecordingReply = false,
-                actions = actions(onSit = { sat = it }),
+                actions = actions(onSit = { sat = it.minutes }),
             )
         }
 
         composeRule.onNodeWithText("your soundscape holds while you sit").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Sit here for 5 minutes").assert(isButton()).performClick()
         assertEquals(5, sat)
-    }
-
-    // E-15: the one "they" a stage's walk shows, as iOS ships it (pilgrim-ios #122, matched).
-    @Test
-    fun `the sitting a stage's Sit? begins says they sat here 5 minutes`() {
-        showMeditation(theirSittingMinutes = 5)
-
-        composeRule.onNodeWithText("they sat here 5 minutes").assertExists()
     }
 
     @Test
@@ -703,38 +694,15 @@ class HonorOnWalkSemanticsTest {
     // ---- The meditation caption (E §12) --------------------------------------
 
     @Test
-    fun `a card-started sitting reads they sat here N minutes under the timer`() {
-        showMeditation(theirSittingMinutes = 12)
+    fun `a card-started sitting says what the card said under the timer`() {
+        showMeditation(caption = "they sat here 12 minutes")
 
         composeRule.onNodeWithText("they sat here 12 minutes").assertExists()
     }
 
     @Test
-    fun `one minute reads in the singular there`() {
-        showMeditation(theirSittingMinutes = 1)
-
-        composeRule.onNodeWithText("they sat here 1 minute").assertExists()
-    }
-
-    @Test
-    @Config(qualifiers = "fr")
-    fun `zero reads in the plural even where the phone's rules count it as one`() {
-        showMeditation(theirSittingMinutes = 0)
-
-        composeRule.onNodeWithText("they sat here 0 minutes").assertExists()
-    }
-
-    @Test
-    @Config(qualifiers = "ja")
-    fun `one reads in the singular even where the phone's rules have no singular`() {
-        showMeditation(theirSittingMinutes = 1)
-
-        composeRule.onNodeWithText("they sat here 1 minute").assertExists()
-    }
-
-    @Test
     fun `a sitting begun anywhere else has no caption`() {
-        showMeditation(theirSittingMinutes = null)
+        showMeditation(caption = null)
 
         composeRule.onAllNodesWithText("they sat here", substring = true).assertCountEquals(0)
     }
@@ -764,12 +732,12 @@ class HonorOnWalkSemanticsTest {
         )
     }
 
-    private fun showMeditation(theirSittingMinutes: Int?) {
+    private fun showMeditation(caption: String?) {
         show {
             MeditationScreenContent(
                 elapsedSeconds = 30,
                 mossColor = Color(0xFF7A8B6F),
-                theirSittingMinutes = theirSittingMinutes,
+                sittingCaption = caption,
                 enabled = true,
                 onDone = {},
                 breathRhythm = BreathRhythm.byId(6),
@@ -828,7 +796,7 @@ class HonorOnWalkSemanticsTest {
     private fun actions(
         onFly: () -> Unit = {},
         onDismiss: () -> Unit = {},
-        onSit: (Int) -> Unit = {},
+        onSit: (SuggestedSitting) -> Unit = {},
     ) = WayPlaceCardActions(
         onFly = onFly,
         onTouch = { touches += "touch" },

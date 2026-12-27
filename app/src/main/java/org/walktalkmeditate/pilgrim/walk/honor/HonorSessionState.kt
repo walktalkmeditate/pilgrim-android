@@ -18,6 +18,7 @@ import org.walktalkmeditate.pilgrim.domain.honor.HonorEngineEvent
 import org.walktalkmeditate.pilgrim.domain.honor.HonorMomentTracker
 import org.walktalkmeditate.pilgrim.domain.honor.HonorPersistence
 import org.walktalkmeditate.pilgrim.domain.honor.HonorPhase
+import org.walktalkmeditate.pilgrim.domain.honor.HonorWayKind
 import org.walktalkmeditate.pilgrim.domain.honor.VoiceKind
 import org.walktalkmeditate.pilgrim.domain.honor.Way
 import org.walktalkmeditate.pilgrim.domain.honor.WayMoment
@@ -64,6 +65,7 @@ data class HonorGlanceState(
     val distanceRemainingBucketMeters: Int,
     val isOnWay: Boolean,
     val isArrived: Boolean,
+    val way: HonorWayKind,
 )
 
 /** What [HonorSession.start] did with a walk. */
@@ -110,6 +112,7 @@ internal fun HonorEngine.glance(): HonorGlanceState = HonorGlanceState(
     distanceRemainingBucketMeters = SeekGlanceModel.distanceBucket(distanceRemainingMeters),
     isOnWay = isOnWay,
     isArrived = phase == HonorPhase.ARRIVED,
+    way = way.kind,
 )
 
 /** The source a Way id names, by its prefix; null for an id the store's allow-list would refuse anyway. */

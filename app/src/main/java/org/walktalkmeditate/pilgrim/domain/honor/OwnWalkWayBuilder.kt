@@ -34,6 +34,9 @@ object OwnWalkWayBuilder {
     const val MAX_ROUTE_POINTS = 4000
     const val MIN_REST_SECONDS = 180.0
 
+    /** Below this a sitting rounds to no minutes, and nobody sat. */
+    const val MIN_SITTING_SECONDS = 30.0
+
     /** Below this a "Way" is jitter around one spot: every frac collapses and arrival is instant or unreachable. */
     const val MIN_LENGTH_METERS = 20.0
 
@@ -218,8 +221,10 @@ object OwnWalkWayBuilder {
                 )
             }
 
-        val sittings = walk.sittings.sortedBy { it.startMillis }
-        sittings.forEachIndexed { n, sitting ->
+        walk.sittings
+            .filter { secondsBetween(it.startMillis, it.endMillis) >= MIN_SITTING_SECONDS }
+            .sortedBy { it.startMillis }
+            .forEachIndexed { n, sitting ->
             moments += WayMoment(
                 id = "sit-${n + 1}",
                 frac = fracAt(sitting.startMillis),
@@ -231,7 +236,7 @@ object OwnWalkWayBuilder {
         // The same stretches the walk's own route colors: a recording is a
         // talking span, a sitting a meditating span. Kept only with length.
         val talking = present.map { TimeSpan(it.startTimestamp, it.endTimestamp) }
-        val spans = (spans(talking, WaySpanKind.TALKING, ::fracAt) + spans(sittings, WaySpanKind.MEDITATING, ::fracAt))
+        val spans = (spans(talking, WaySpanKind.TALKING, ::fracAt) + spans(walk.sittings, WaySpanKind.MEDITATING, ::fracAt))
             .sortedBy { it.startFrac }
 
         return Way(

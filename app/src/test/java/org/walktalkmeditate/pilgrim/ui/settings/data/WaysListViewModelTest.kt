@@ -94,12 +94,14 @@ class WaysListViewModelTest {
     private fun list(
         installedRouteName: suspend () -> String? = { null },
         store: WayStore = this.store,
+        liveWayIds: Set<String> = emptySet(),
     ) = WaysListViewModel(
         store = store,
-        sweeper = WaySweeper(store, { emptySet() }, { cancelled += it }, Clock { clockMillis }, dispatcher),
+        sweeper = WaySweeper(store, { liveWayIds }, { cancelled += it }, Clock { clockMillis }, dispatcher),
         cancelGather = { cancelled += it },
         installedRouteName = installedRouteName,
         availability = WaysAvailability(shown, shownAtFirst = true),
+        clock = Clock { clockMillis },
         zone = { ZoneId.of("America/Los_Angeles") },
         locale = { Locale.US },
         ioDispatcher = dispatcher,
@@ -347,19 +349,18 @@ class WaysListViewModelTest {
         assertEquals("Jul 31, 2026 · 2.3 MB", WaysListModel.detail(resources, row))
     }
 
-    // Matched as shipped (pilgrim-ios #109): keyed on the media folder, not the expiry.
+    // pilgrim-ios #109: a file that hasn't arrived is not a voice that left.
     @Test
-    fun `a Way with voices and nothing in its media folder reads voices returned to the trail`() = runTest(dispatcher) {
-        val gathered = share("Gathered12", voices = 1)
+    fun `only an expired share's voices read as returned to the trail`() = runTest(dispatcher) {
+        val expired = share("Expired123", voices = 1).copy(expires = now)
         val never = share("NeverGot12", voices = 2)
         val quiet = share("QuietWay12")
-        saveInOrder(gathered, never, quiet)
-        giveMedia(gathered.id)
+        saveInOrder(expired, never, quiet)
 
-        val details = rows(list()).associate { it.wayId to WaysListModel.detail(resources, it) }
+        val details = rows(list(liveWayIds = setOf(expired.id))).associate { it.wayId to WaysListModel.detail(resources, it) }
 
-        assertEquals("Jul 31, 2026 · 0.0 MB", details[gathered.id])
-        assertEquals("Jul 31, 2026 · voices returned to the trail", details[never.id])
+        assertEquals("Jul 31, 2026 · voices returned to the trail", details[expired.id])
+        assertEquals("Jul 31, 2026 · 0.0 MB", details[never.id])
         assertEquals("a quiet way keeps its size", "Jul 31, 2026 · 0.0 MB", details[quiet.id])
     }
 

@@ -49,12 +49,12 @@ class StageFormatTest {
     }
 
     @Test
-    fun `climbs print as StatsHelper prints them, in metres and in hundredths of a foot`() {
+    fun `climbs print as StatsHelper prints them, in whole metres and whole feet`() {
         val table = listOf(
-            1_419.0 to ("1,419 m" to "4,655.51 ft"),
-            1_400.0 to ("1,400 m" to "4,593.18 ft"),
+            1_419.0 to ("1,419 m" to "4,656 ft"),
+            1_400.0 to ("1,400 m" to "4,593 ft"),
             0.0 to ("0 m" to "0 ft"),
-            0.015 to ("0.02 m" to "0.05 ft"),
+            0.015 to ("0 m" to "0 ft"),
         )
         table.forEach { (meters, expected) ->
             assertEquals("$meters m", expected.first, StageFormat.altitude(meters, UnitSystem.Metric))
@@ -65,16 +65,16 @@ class StageFormatTest {
     /** Probed here: Foundation rounds the shortest decimal half-even, past every place iOS's table shows. */
     @Test
     fun `half-even rounding of the shortest decimal, as Foundation rounds it`() {
-        assertEquals("2.68 m", StageFormat.altitude(2.675, UnitSystem.Metric))
-        assertEquals("0.12 m", StageFormat.altitude(0.125, UnitSystem.Metric))
-        assertEquals("0 m", StageFormat.altitude(0.005, UnitSystem.Metric))
-        assertEquals("0.02 ft", StageFormat.altitude(0.005, UnitSystem.Imperial))
+        assertEquals("2.68 km", StageFormat.distance(2_675.0, UnitSystem.Metric))
+        assertEquals("0.12 km", StageFormat.distance(125.0, UnitSystem.Metric))
+        assertEquals("0 km", StageFormat.distance(5.0, UnitSystem.Metric))
+        assertEquals("2 m", StageFormat.altitude(2.5, UnitSystem.Metric))
         assertEquals("1,000 km", StageFormat.distance(999_999.995, UnitSystem.Metric))
         assertEquals("621.37 mi", StageFormat.distance(999_999.995, UnitSystem.Imperial))
-        assertEquals("12,345,678.9 m", StageFormat.altitude(12_345_678.9, UnitSystem.Metric))
-        assertEquals("40,504,195.87 ft", StageFormat.altitude(12_345_678.9, UnitSystem.Imperial))
+        assertEquals("12,345,679 m", StageFormat.altitude(12_345_678.9, UnitSystem.Metric))
+        assertEquals("40,504,196 ft", StageFormat.altitude(12_345_678.9, UnitSystem.Imperial))
         assertEquals("10,000 km", StageFormat.distance(10_000_000.0, UnitSystem.Metric))
-        assertEquals("32,808,398.95 ft", StageFormat.altitude(10_000_000.0, UnitSystem.Imperial))
+        assertEquals("32,808,399 ft", StageFormat.altitude(10_000_000.0, UnitSystem.Imperial))
     }
 
     /** Probed here: Foundation spells a non-finite figure rather than failing. */
@@ -107,7 +107,7 @@ class StageFormatTest {
             facts(24.2, 1_419.0, WayStageHours(7.0, 9.0), "hard"),
         )
         assertEquals(
-            "15.04 mi · 4,655.51 ft up · 7 to 9 hours · hard",
+            "15.04 mi · 4,656 ft up · 7 to 9 hours · hard",
             facts(24.2, 1_419.0, WayStageHours(7.0, 9.0), "hard", UnitSystem.Imperial),
         )
     }
@@ -118,11 +118,11 @@ class StageFormatTest {
         assertEquals("28.3 km · 290 m up · 6 to 9 hours", facts(28.3, 290.0, WayStageHours(6.0, 9.0), ""))
     }
 
-    /** pilgrim-ios #122 item 7, matched: iOS's interpolation has no singular. */
     @Test
-    fun `equal hours read once, and never in the singular`() {
-        assertEquals("10 km · 40 m up · 1 hours · easy", facts(10.0, 40.0, WayStageHours(1.0, 1.0), "easy"))
-        assertEquals("10 km · 40 m up · 0 hours · easy", facts(10.0, 40.0, WayStageHours(0.2, 0.4), "easy"))
+    fun `equal hours read once, one in the singular, and less than one says so`() {
+        assertEquals("10 km · 40 m up · 1 hour · easy", facts(10.0, 40.0, WayStageHours(1.0, 1.0), "easy"))
+        assertEquals("10 km · 40 m up · 0 to 1 hour · easy", facts(10.0, 40.0, WayStageHours(0.3, 1.0), "easy"))
+        assertEquals("10 km · 40 m up · under an hour · easy", facts(10.0, 40.0, WayStageHours(0.2, 0.4), "easy"))
         assertEquals(
             "rounding first: 6.6 and 7.4 both read 7",
             "10 km · 40 m up · 7 hours · easy",

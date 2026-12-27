@@ -27,6 +27,7 @@ import org.walktalkmeditate.pilgrim.domain.honor.WayMoment
 import org.walktalkmeditate.pilgrim.domain.honor.WayMomentKind
 import org.walktalkmeditate.pilgrim.domain.honor.WayPoint
 import org.walktalkmeditate.pilgrim.domain.honor.WaySource
+import org.walktalkmeditate.pilgrim.honor.SuggestedSitting
 import org.walktalkmeditate.pilgrim.ui.walk.map.WayGlyph
 import org.walktalkmeditate.pilgrim.ui.walk.map.WayPinTint
 import org.walktalkmeditate.pilgrim.ui.walk.map.wayPins
@@ -398,7 +399,7 @@ class WayPlaceCardStateTest {
             arrivedAtMillis = T,
         )
 
-        assertEquals(HonorArrivalSummary("the long way", voicesHeard = 1, placesPassed = 1), summary)
+        assertEquals(HonorArrivalSummary("the long way", voicesHeard = 1, placesPassed = 1, isOwnWalk = true), summary)
     }
 
     // ---- A command's result, until Room answers ----------------------------
@@ -477,21 +478,31 @@ class WayPlaceCardStateTest {
     }
 
     @Test
-    fun `the soft-tap caption truncates to whole metres and caps at 999,999`() {
-        assertEquals(listOf(250L, 999_999L, 0L), listOf(250.9, 2e9, Double.POSITIVE_INFINITY).map(::softTapCaptionMeters))
+    fun `an own walk's arrival speaks of no one else`() {
+        val own = HonorArrivalSummary("a way", voicesHeard = 0, placesPassed = 0, isOwnWalk = true)
+
+        assertEquals("you walked this way again", HonorArrivalCopy.title(resources, own))
+        assertEquals("the whole way, in your own steps", HonorArrivalCopy.line(resources, own, UnitSystem.Metric))
     }
 
     @Test
-    fun `the soft-tap caption is always metres (pilgrim-ios #109, matched)`() {
-        assertEquals("off the way · 250 m", resources.getString(R.string.honor_soft_tap_caption, "250"))
+    fun `the soft-tap caption caps at 999,999 and is never non-finite`() {
+        assertEquals(listOf(250.9, 999_999.0, 0.0), listOf(250.9, 2e9, Double.POSITIVE_INFINITY).map(::softTapCaptionMeters))
     }
 
     @Test
-    fun `the meditation caption has its singular, unlike the card's kicker`() {
-        val one = resources.getString(R.string.honor_meditation_they_sat_one, "1")
-        val zero = resources.getString(R.string.honor_meditation_they_sat, "0")
+    fun `the meditation screen repeats what the card said`() {
+        val captions = listOf(
+            SuggestedSitting(12),
+            SuggestedSitting(1),
+            SuggestedSitting(12, isEstimate = true),
+            SuggestedSitting(5, isStage = true),
+        ).map { WayMomentCopy.sittingCaption(resources, it) }
 
-        assertEquals("they sat here 1 minute" to "they sat here 0 minutes", one to zero)
+        assertEquals(
+            listOf("they sat here 12 minutes", "they sat here 1 minute", "they sat here about 12 minutes", "a place to sit 5 minutes"),
+            captions,
+        )
     }
 
     @Test
@@ -519,8 +530,8 @@ class WayPlaceCardStateTest {
     }
 
     @Test
-    fun `a shared rest with no length reads 0 minutes`() {
-        assertEquals("they rested here 0 minutes", kicker(WayMomentKind.Rest(minutes = 0)))
+    fun `a shared rest with no length still reads a minute`() {
+        assertEquals("they rested here 1 minute", kicker(WayMomentKind.Rest(minutes = 0)))
     }
 
     @Test

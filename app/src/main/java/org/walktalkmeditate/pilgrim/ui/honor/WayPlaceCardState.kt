@@ -11,6 +11,7 @@ import org.walktalkmeditate.pilgrim.data.honor.HonorSessionEntity
 import org.walktalkmeditate.pilgrim.data.honor.dismissedAt
 import org.walktalkmeditate.pilgrim.data.honor.HonorVoiceEnd
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
+import org.walktalkmeditate.pilgrim.domain.honor.HonorWayKind
 import org.walktalkmeditate.pilgrim.domain.honor.Way
 import org.walktalkmeditate.pilgrim.domain.honor.WayCoordinate
 import org.walktalkmeditate.pilgrim.domain.honor.WayGeometry
@@ -250,6 +251,8 @@ data class HonorArrivalSummary(
     val distanceWalkedMeters: Double = 0.0,
     /** The stage's closing line; a Way that isn't a stage has none. */
     val closing: String? = null,
+    /** The walker's own earlier walk: "they" would be themselves. */
+    val isOwnWalk: Boolean = false,
 ) {
     val isStage: Boolean get() = stageName != null
 }
@@ -282,6 +285,7 @@ object HonorArrival {
             stageName = way.stage?.name,
             distanceWalkedMeters = walkedMeters,
             closing = way.stage?.closing,
+            isOwnWalk = way.kind == HonorWayKind.OWN,
         )
     }
 }
@@ -345,12 +349,8 @@ object WayRelation {
     private const val FEET_PER_METER = 3.28084
 }
 
-/**
- * iOS `showSoftTapCaption` (`ActiveWalkViewModel+Honor.swift:236-245@7c200bf`):
- * whole metres, truncated, capped at 999,999, always metres whatever the
- * walker's units (pilgrim-ios #109, matched).
- */
-fun softTapCaptionMeters(meters: Double): Long = (if (meters.isFinite()) meters else 0.0).coerceAtMost(999_999.0).toLong()
+/** iOS `showSoftTapCaption` (`ActiveWalkViewModel+Honor.swift:236-245@7c200bf`): capped at 999,999, and never non-finite. */
+fun softTapCaptionMeters(meters: Double): Double = (if (meters.isFinite()) meters else 0.0).coerceAtMost(999_999.0)
 
 /** The heading filter iOS's `HeadingProvider` sets (`headingFilter = 3`): a new value only once it has turned this far. */
 class HeadingFilter(private val minDegrees: Double = 3.0) {

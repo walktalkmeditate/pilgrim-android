@@ -172,7 +172,7 @@ data class HonorPlaceCard(
     val distanceMeters: Double?,
     /** Degrees from the walker's heading to the place; null without both a fix and a settled compass. */
     val tick: Double?,
-    /** Any focus, as iOS reads it, not this card's (pilgrim-ios #108, matched). */
+    /** The map shows this moment, so the header's tap brings it home. */
     val isFocused: Boolean,
     val isPlaying: Boolean,
     val isPaused: Boolean,
@@ -207,9 +207,9 @@ data class HonorListening(val elapsedSeconds: Double, val paused: Boolean)
  * rather than a string; the sheet writes the words when it draws them.
  */
 sealed interface HonorCaption {
-    /** The soft tap's "off the way · N m", always metres (pilgrim-ios #109, matched); dark while nothing sets the preference. */
+    /** The soft tap's "off the way · 250 m"; dark while nothing sets the preference. */
     @Immutable
-    data class OffWay(val meters: Long) : HonorCaption
+    data class OffWay(val meters: Double) : HonorCaption
 
     /** A stage's "water in <distance>", in the walker's unit, as the engine measured it along the line. */
     @Immutable
@@ -951,7 +951,7 @@ class HonorWalkViewModel internal constructor(
                 keepsEmptyKicker = way.source !is WaySource.OwnWalk,
                 distanceMeters = placement.here?.let { wgs84MidLatitudeMeters(it.lat, it.lon, there.lat, there.lon) },
                 tick = WayRelation.tick(placement.here, placement.heading, there),
-                isFocused = placement.focus != null,
+                isFocused = placement.focus == there,
                 isPlaying = playing,
                 isPaused = playing && shown?.paused == true,
                 elapsedSeconds = if (playing) voice?.elapsedSeconds ?: 0.0 else 0.0,
@@ -975,7 +975,7 @@ class HonorWalkViewModel internal constructor(
      * second tap's caption doesn't restart the first one's 20 s, as on iOS.
      * Nothing sets the preference, so this never shows (pilgrim-ios #109).
      */
-    private fun softTapMeters(): Flow<Long?> = channelFlow {
+    private fun softTapMeters(): Flow<Double?> = channelFlow {
         send(null)
         var watching: Long? = null
         var armed: Boolean? = null

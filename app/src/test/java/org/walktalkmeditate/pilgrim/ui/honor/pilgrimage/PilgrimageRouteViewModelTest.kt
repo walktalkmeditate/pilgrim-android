@@ -901,9 +901,9 @@ class PilgrimageRouteViewModelTest {
         waitUntil("the row goes with the route") { !pageOf(later).isInstalled && later.mapsRow.value == null }
     }
 
-    /** pilgrim-ios #122 item 5, matched: a full disk's line names voices, under the idle face. */
+    /** pilgrim-ios #122 item 5. */
     @Test
-    fun `a save stopped by a full disk reads the share importer's voices line`() {
+    fun `a save stopped by a full disk speaks of space, not of voices`() {
         world.install()
         world.answerStore()
         world.onTiles {
@@ -921,7 +921,7 @@ class PilgrimageRouteViewModelTest {
 
         waitUntil("the failure") { vm.tilesPhase.value == TilesPhase.Failed(PilgrimageError.DISK_FULL) }
         assertEquals(
-            "not enough space on this phone to save these voices",
+            "not enough space on this phone",
             resources.getString(PilgrimageCopy.line(PilgrimageError.DISK_FULL)),
         )
         assertEquals("the idle face stays over it", PilgrimageTilesManager.Status.None, vm.mapsRow.value?.status)

@@ -44,6 +44,7 @@ import org.walktalkmeditate.pilgrim.domain.honor.WayMomentKind
 import org.walktalkmeditate.pilgrim.domain.honor.WaySource
 import org.walktalkmeditate.pilgrim.domain.honor.WayStage
 import org.walktalkmeditate.pilgrim.domain.honor.digits
+import org.walktalkmeditate.pilgrim.honor.SuggestedSitting
 import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.STAGE_SEPARATOR
 import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.StageFormat
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
@@ -60,8 +61,7 @@ object WayMomentCopy {
     /**
      * Null for a waypoint the walker saved without a label, which shows no
      * kicker (owner decision 4); with [keepsEmpty], on any other Way, it is
-     * iOS's empty kicker line (shared spec S4 §10.2). Minutes always read
-     * "minutes", as iOS ships them (pilgrim-ios #109, matched).
+     * iOS's empty kicker line (shared spec S4 §10.2).
      */
     fun kicker(resources: Resources, moment: WayMoment, keepsEmpty: Boolean = false): String? = when (val kind = moment.kind) {
         is WayMomentKind.Voice -> resources.getString(
@@ -72,13 +72,34 @@ object WayMomentCopy {
             },
         )
         is WayMomentKind.Photo -> resources.getString(R.string.honor_moment_photo_kicker)
-        is WayMomentKind.Rest -> resources.getString(R.string.honor_moment_rest_kicker, count(kind.minutes))
+        is WayMomentKind.Rest -> resources.getString(R.string.honor_moment_rest_kicker, minutes(resources, kind.minutes))
         is WayMomentKind.Meditation -> resources.getString(
             if (kind.isEstimate) R.string.honor_moment_sit_estimate_kicker else R.string.honor_moment_sit_kicker,
-            count(kind.minutes),
+            minutes(resources, kind.minutes),
         )
         is WayMomentKind.Waypoint -> kind.label.takeIf { it.isNotEmpty() || keepsEmpty }
     }
+
+    /** "1 minute", "12 minutes". A stay too short to round to one is still one. */
+    fun minutes(resources: Resources, minutes: Int): String =
+        if (minutes <= 1) resources.getString(R.string.honor_minute_one) else resources.getString(R.string.honor_minutes, count(minutes))
+
+    /** A card's sitting as the meditation screen repeats it: what the card said, with nobody spoken of on a stage. */
+    fun sittingCaption(resources: Resources, sitting: SuggestedSitting): String = resources.getString(
+        when {
+            sitting.isStage -> R.string.honor_meditation_place_to_sit
+            sitting.isEstimate -> R.string.honor_moment_sit_estimate_kicker
+            else -> R.string.honor_meditation_they_sat
+        },
+        minutes(resources, sitting.minutes),
+    )
+
+    /** What TalkBack reads for a card's header, whose text its button would hide; null with nothing to say. */
+    fun spokenLabel(resources: Resources, moment: WayMoment, subline: String?): String? =
+        listOfNotNull(kicker(resources, moment), localName(resources, moment), subline)
+            .filter { it.isNotEmpty() }
+            .joinToString(", ")
+            .takeIf { it.isNotEmpty() }
 
     /**
      * `"1.2 km along their way · 8:41 AM"`, then the place when the Way

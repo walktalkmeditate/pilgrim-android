@@ -42,6 +42,7 @@ import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.WalkEventType
 import org.walktalkmeditate.pilgrim.domain.honor.HonorPersistence
 import org.walktalkmeditate.pilgrim.domain.honor.HonorPhase
+import org.walktalkmeditate.pilgrim.domain.honor.HonorWayKind
 import org.walktalkmeditate.pilgrim.domain.honor.VoiceKind
 import org.walktalkmeditate.pilgrim.domain.honor.Way
 import org.walktalkmeditate.pilgrim.domain.honor.WayCoordinate
@@ -145,7 +146,7 @@ class HonorSummaryModelTest {
     private fun HonorSummaryState.counts(): String? = HonorSummaryModel.countsLine(resources, data)
 
     private fun HonorSummaryState.delta(): String? =
-        data.arrivedBeforeTheirsSeconds?.let { HonorSummaryModel.deltaLine(resources, it) }
+        data.arrivedBeforeTheirsSeconds?.let { HonorSummaryModel.deltaLine(resources, it, data.isOwnWalk) }
 
     // --- An own walk ---
 
@@ -161,10 +162,10 @@ class HonorSummaryModelTest {
 
         val state = stateFor(walk)!!
 
-        assertEquals("in their steps", HonorSummaryModel.kicker(resources, state.data))
+        assertEquals("in your own steps", HonorSummaryModel.kicker(resources, state.data))
         assertEquals("Morning loop", state.title())
         assertEquals(300.0, state.data.arrivedBeforeTheirsSeconds!!, 1e-9)
-        assertEquals("they arrived 5 minutes after you", state.delta())
+        assertEquals("5 minutes shorter than before", state.delta())
         assertEquals("every voice the Way carries, not the heard ones", 3, state.data.voicesAlongTheWay)
         assertEquals("3 voices along the way · 2 replies", state.counts())
         assertEquals(way.id, state.ghost?.wayId)
@@ -232,7 +233,7 @@ class HonorSummaryModelTest {
                 item = awaitItem()
                 assertEquals("never placeholder copy on the way", "Morning loop", item.title())
             }
-            assertEquals("they arrived 5 minutes after you", item.delta())
+            assertEquals("5 minutes shorter than before", item.delta())
             assertEquals("3 voices along the way", item.counts())
             cancelAndIgnoreRemainingEvents()
         }
@@ -256,7 +257,7 @@ class HonorSummaryModelTest {
 
         blocker.delete()
         assertEquals(1, h.finalizer.finalizePending())
-        assertEquals("they arrived 5 minutes after you", stateFor(walk)!!.delta())
+        assertEquals("5 minutes shorter than before", stateFor(walk)!!.delta())
     }
 
     @Test
@@ -270,7 +271,7 @@ class HonorSummaryModelTest {
             HonorWalkMarkerEntity(walk.uuid, finishedAt = 9_000L, finishKind = HonorFinishKind.CLEAN),
         )
 
-        assertEquals("they arrived 5 minutes after you", stateFor(walk)!!.delta())
+        assertEquals("5 minutes shorter than before", stateFor(walk)!!.delta())
         records.observe(walk.id, walk.uuid).test(timeout = 10.seconds) {
             assertEquals(arrival, awaitItem().arrival)
             cancelAndIgnoreRemainingEvents()
@@ -320,7 +321,7 @@ class HonorSummaryModelTest {
         assertNotEquals(walk.id, tended.id)
 
         val state = stateFor(tended)!!
-        assertEquals("they arrived 5 minutes after you", state.delta())
+        assertEquals("5 minutes shorter than before", state.delta())
         assertEquals(way.id, state.ghost?.wayId)
     }
 
@@ -357,7 +358,7 @@ class HonorSummaryModelTest {
         val title = "a".repeat(80) + " → " + "b".repeat(80)
         assertEquals(163, title.length)
 
-        val label = HonorPersistence.arrivalWaypointLabel(resources, title)
+        val label = HonorPersistence.arrivalWaypointLabel(resources, title, HonorWayKind.SHARED)
         assertEquals("Walked their way: $title", label)
         assertEquals("stored whole; only a share cuts it", 181, label.length)
 
@@ -788,13 +789,22 @@ class HonorSummaryModelTest {
 
     @Test
     fun `the delta line truncates to whole minutes, under one either way is together`() {
-        assertEquals("you arrived together", HonorSummaryModel.deltaLine(resources, 59.9))
-        assertEquals("you arrived together", HonorSummaryModel.deltaLine(resources, -59.9))
-        assertEquals("you arrived together", HonorSummaryModel.deltaLine(resources, 0.0))
-        assertEquals("they arrived 1 minute after you", HonorSummaryModel.deltaLine(resources, 60.0))
-        assertEquals("they arrived 1 minute after you", HonorSummaryModel.deltaLine(resources, 119.9))
-        assertEquals("they arrived 2 minutes before you", HonorSummaryModel.deltaLine(resources, -150.0))
-        assertEquals("they arrived 1 minute before you", HonorSummaryModel.deltaLine(resources, -60.0))
+        assertEquals("you arrived together", HonorSummaryModel.deltaLine(resources, 59.9, isOwnWalk = false))
+        assertEquals("you arrived together", HonorSummaryModel.deltaLine(resources, -59.9, isOwnWalk = false))
+        assertEquals("you arrived together", HonorSummaryModel.deltaLine(resources, 0.0, isOwnWalk = false))
+        assertEquals("they arrived 1 minute after you", HonorSummaryModel.deltaLine(resources, 60.0, isOwnWalk = false))
+        assertEquals("they arrived 1 minute after you", HonorSummaryModel.deltaLine(resources, 119.9, isOwnWalk = false))
+        assertEquals("they arrived 2 minutes before you", HonorSummaryModel.deltaLine(resources, -150.0, isOwnWalk = false))
+        assertEquals("they arrived 1 minute before you", HonorSummaryModel.deltaLine(resources, -60.0, isOwnWalk = false))
+    }
+
+    @Test
+    fun `an own walk's delta measures it against itself`() {
+        fun line(seconds: Double) = HonorSummaryModel.deltaLine(resources, seconds, isOwnWalk = true)
+
+        assertEquals("3 minutes shorter than before", line(180.0))
+        assertEquals("1 minute longer than before", line(-60.0))
+        assertEquals("it took you as long as before", line(20.0))
     }
 
     @Test

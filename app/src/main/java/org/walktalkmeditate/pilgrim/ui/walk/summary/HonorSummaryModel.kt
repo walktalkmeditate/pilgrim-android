@@ -11,8 +11,10 @@ import org.walktalkmeditate.pilgrim.data.honor.pilgrimage.PilgrimageLedger
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.domain.WalkEventType
 import org.walktalkmeditate.pilgrim.domain.honor.HonorPersistence
+import org.walktalkmeditate.pilgrim.domain.honor.HonorWayKind
 import org.walktalkmeditate.pilgrim.domain.honor.WayStage
 import org.walktalkmeditate.pilgrim.honor.HonorWalkRecord
+import org.walktalkmeditate.pilgrim.ui.honor.WayMomentCopy
 import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.StageFormat
 import org.walktalkmeditate.pilgrim.ui.walk.map.HonorWayLine
 
@@ -60,6 +62,8 @@ data class HonorSummaryData(
      * closing is (pilgrim-ios #123 item 2, matched as shipped).
      */
     val replyRelativePath: String? = null,
+    /** The walker's own earlier walk: "they" would be themselves. False once that Way is gone. */
+    val isOwnWalk: Boolean = false,
 )
 
 /** The section's text and the summary map's ghost line, built together off Main. */
@@ -121,6 +125,7 @@ object HonorSummaryModel {
                 stageProgress = stage?.let { stageProgress(it, record.ledger) },
                 closing = if (arrived) stage?.closing else null,
                 replyRelativePath = replyRelativePath,
+                isOwnWalk = way?.kind == HonorWayKind.OWN,
             ),
             ghost = way?.let(HonorWayLine::of),
             replyFile = replyRelativePath?.let(recordingFile),
@@ -156,9 +161,12 @@ object HonorSummaryModel {
     fun replyTitle(isPlaying: Boolean): Int =
         if (isPlaying) R.string.honor_summary_reply_pause else R.string.honor_card_your_reply
 
-    /** "the stage you walked" for a stage; else "in their steps", even on the walker's own earlier walk (pilgrim-ios #109). */
     fun kicker(resources: Resources, data: HonorSummaryData): String = resources.getString(
-        if (data.isPilgrimageStage) R.string.honor_summary_stage_kicker else R.string.honor_summary_kicker,
+        when {
+            data.isPilgrimageStage -> R.string.honor_summary_stage_kicker
+            data.isOwnWalk -> R.string.honor_summary_own_kicker
+            else -> R.string.honor_summary_kicker
+        },
     )
 
     fun title(resources: Resources, data: HonorSummaryData): String =
@@ -167,18 +175,19 @@ object HonorSummaryModel {
     /**
      * Whole minutes of the delta, truncated (`Int(abs(delta) / 60)`):
      * under a minute either way is "you arrived together"; their longer
-     * time reads "after you". The word is "minute" only for exactly 1.
+     * time reads "after you". On an own walk it is this walk against that
+     * one: "shorter than before", "longer than before".
      */
-    fun deltaLine(resources: Resources, deltaSeconds: Double): String {
+    fun deltaLine(resources: Resources, deltaSeconds: Double, isOwnWalk: Boolean): String {
         val minutes = (abs(deltaSeconds) / 60).toInt()
-        if (minutes == 0) return resources.getString(R.string.honor_summary_arrived_together)
-        val text = minutes.toString()
-        return when {
-            deltaSeconds > 0 && minutes == 1 -> resources.getString(R.string.honor_summary_arrived_after_one, text)
-            deltaSeconds > 0 -> resources.getString(R.string.honor_summary_arrived_after, text)
-            minutes == 1 -> resources.getString(R.string.honor_summary_arrived_before_one, text)
-            else -> resources.getString(R.string.honor_summary_arrived_before, text)
+        if (minutes == 0) {
+            return resources.getString(if (isOwnWalk) R.string.honor_summary_own_same else R.string.honor_summary_arrived_together)
         }
+        val line = when {
+            isOwnWalk -> if (deltaSeconds > 0) R.string.honor_summary_own_shorter else R.string.honor_summary_own_longer
+            else -> if (deltaSeconds > 0) R.string.honor_summary_arrived_after else R.string.honor_summary_arrived_before
+        }
+        return resources.getString(line, WayMomentCopy.minutes(resources, minutes))
     }
 
     /** "N voice(s) along the way · N reply/replies", voices first; null when both are zero. */

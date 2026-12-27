@@ -95,6 +95,7 @@ import org.walktalkmeditate.pilgrim.honor.WayMediaDownloader
 import org.walktalkmeditate.pilgrim.location.FakeLocationSource
 import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.StageFormat
 import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.StageMorningCardModel
+import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.WayStageFacts
 import org.walktalkmeditate.pilgrim.ui.recordings.WaveformCache
 import org.walktalkmeditate.pilgrim.ui.walk.map.CameraFitDecision
 import org.walktalkmeditate.pilgrim.ui.walk.map.CameraFitPaddingDp
@@ -724,8 +725,8 @@ class HonorOverviewViewModelTest {
     fun `the weather line compares their weather with today's`() {
         val theirs = WayWeather(condition = "rain", temperatureC = 9.0)
 
-        assertEquals("they walked this in rain at 9°. Today is clear.", weather(theirs, today = "clear"))
-        assertEquals("they walked this in rain at 9°.", weather(theirs, today = null))
+        assertEquals("they walked this in rain at 9°C. Today is clear.", weather(theirs, today = "clear"))
+        assertEquals("they walked this in rain at 9°C.", weather(theirs, today = null))
         assertEquals(
             "they walked this in light rain. Today is partly cloudy.",
             weather(WayWeather("lightRain", null), today = "partlyCloudy"),
@@ -733,12 +734,10 @@ class HonorOverviewViewModelTest {
         assertNull(weather(null, today = "clear"))
     }
 
-    // pilgrim-ios #109, matched: rounded Celsius with a bare degree sign,
-    // whatever the walker's units; the line has no units input at all.
     @Test
-    fun `the temperature is rounded half away from zero, in Celsius`() {
-        assertEquals("they walked this in snow at -3°.", weather(WayWeather("snow", -2.5), today = null))
-        assertEquals("they walked this in clear at 9°.", weather(WayWeather("clear", 8.5), today = null))
+    fun `the temperature is in the walker's unit`() {
+        assertEquals("they walked this in snow at -3°C.", weather(WayWeather("snow", -2.6), today = null))
+        assertEquals("they walked this in clear at 48°F.", weather(WayWeather("clear", 9.0), today = null, UnitSystem.Imperial))
         assertEquals("they walked this in foggy.", weather(WayWeather("fog", Double.NaN), today = null))
     }
 
@@ -851,18 +850,19 @@ class HonorOverviewViewModelTest {
         assertEquals("stage 5 of 33 · 15.6 km · moderate", WayStageLine.line(resources, way, UnitSystem.Metric))
     }
 
-    // pilgrim-ios #122 item 6, matched: the stats row is Stage 21-1's, so a
-    // stage shows the build's clock and no counts, beside its line's own length.
+    // pilgrim-ios #122 item 6: not the build's clock, no counts, and no second length.
     @Test
-    fun `a stage's overview shows the dataset's synthesized clock and a quiet way, as iOS ships them`() =
+    fun `a stage's overview says its climb and hours`() =
         runTest(dispatcher) {
             store.save(HonorHarness.stage().copy(theirActiveSeconds = 28_800.0))
 
             val way = ready(overview(savedStateHandle = stageArgs())).way
 
-            assertEquals("8h 0m", HonorOverviewModel.durationText(way.theirActiveSeconds))
-            assertEquals("a quiet way", HonorOverviewModel.countsLine(resources, way))
-            assertEquals("the geometry's length, not the stage's 15.6", 1_113.0, way.totalDistanceMeters, 0.0)
+            val stage = way.stage!!
+            assertEquals(
+                WayStageFacts.climbAndHours(resources, stage.gainMeters, stage.hours, UnitSystem.Metric),
+                HonorOverviewModel.factsLine(resources, way, UnitSystem.Metric),
+            )
         }
 
     // P4 §6.5: the morning card reads the overview's own fetch, whole.
@@ -1212,8 +1212,8 @@ class HonorOverviewViewModelTest {
         spans = emptyList(),
     )
 
-    private fun weather(theirs: WayWeather?, today: String?) =
-        HonorOverviewModel.weatherLine(resources, theirs, today, Locale.US)
+    private fun weather(theirs: WayWeather?, today: String?, units: UnitSystem = UnitSystem.Metric) =
+        HonorOverviewModel.weatherLine(resources, theirs, today, units, Locale.US)
 
     private fun way(voices: Int, photos: Int) = Way(
         id = "walk:$sourceUuid",

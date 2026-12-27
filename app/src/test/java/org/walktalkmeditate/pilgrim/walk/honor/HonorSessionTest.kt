@@ -45,6 +45,7 @@ import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.WalkEventType
 import org.walktalkmeditate.pilgrim.domain.honor.HonorPersistence
 import org.walktalkmeditate.pilgrim.domain.honor.HonorPhase
+import org.walktalkmeditate.pilgrim.domain.honor.HonorWayKind
 import org.walktalkmeditate.pilgrim.domain.honor.WayGeometry
 import org.walktalkmeditate.pilgrim.honor.BeginHonorWalk
 import org.walktalkmeditate.pilgrim.honor.HonorWayChoice
@@ -128,7 +129,7 @@ class HonorSessionTest {
         assertEquals(0.0, session1.startFrac!!, 0.0)
         assertEquals("voice-1", session1.playingMomentId)
         assertFalse(session1.voicePaused)
-        assertEquals(HonorGlanceState(1_100, isOnWay = true, isArrived = false), session.glance.value)
+        assertEquals(HonorGlanceState(1_100, isOnWay = true, isArrived = false, way = HonorWayKind.OWN), session.glance.value)
     }
 
     @Test
@@ -624,7 +625,7 @@ class HonorSessionTest {
         assertEquals(1.0, fresh.voiceRate, 0.0)
         assertNull(fresh.startFrac)
         assertNull(fresh.playingMomentId)
-        assertEquals(HonorGlanceState(1_100, isOnWay = false, isArrived = false), session.glance.value)
+        assertEquals(HonorGlanceState(1_100, isOnWay = false, isArrived = false, way = HonorWayKind.OWN), session.glance.value)
 
         session.walkTo(0.0)
         assertEquals(listOf("rate 1.0", "duck", "play voice-1 1.0"), ports.voiceCalls())
@@ -647,7 +648,7 @@ class HonorSessionTest {
         assertEquals(1, events.count { it.eventType == WalkEventType.HONOR_ARRIVAL })
         val waypoint = h.repository.waypointsFor(walk.id).single()
         assertEquals(HonorPersistence.ARRIVAL_WAYPOINT_ICON, waypoint.icon)
-        assertEquals("Walked their way: Morning loop", waypoint.label)
+        assertEquals("Walked this way again: Morning loop", waypoint.label)
         assertEquals(0.01, waypoint.longitude, 0.0)
         assertEquals(1, ports.calls.count { it == "haptic arrival" })
         assertEquals(HonorPhase.ARRIVED, dao.getSession(walk.id)!!.phase)
@@ -1140,16 +1141,15 @@ class HonorSessionTest {
         assertEquals(arrived.walkedFrac * WayGeometry(stage.route).totalMeters, later.arrivalWalkedMeters!!, 0.0)
     }
 
-    /** iOS has no stage branch for the label, so a stage says "their" here (pilgrimage-stage spec P5 §9, pilgrim-ios #122, matched). */
     @Test
-    fun `a stage's arrival waypoint reads Walked their way and the stage's title, as iOS ships it`() = runBlocking {
+    fun `a stage's arrival waypoint names the stage and no one else`() = runBlocking {
         val walk = h.startHonorWalk(stage)
         val session = h.newSession(FakePorts())
         session.begin(walk, trailhead())
         session.walkTo(*(1..19).map { it * 0.0005 }.toDoubleArray())
         session.walkTo(0.0098, 0.0098, 0.0098)
 
-        assertEquals("Walked their way: Larrasoaña to Pamplona", h.repository.waypointsFor(walk.id).single().label)
+        assertEquals("Walked the stage: Larrasoaña to Pamplona", h.repository.waypointsFor(walk.id).single().label)
         session.stop()
     }
 

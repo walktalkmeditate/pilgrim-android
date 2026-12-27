@@ -64,6 +64,7 @@ import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.honor.HonorImportCopy
 import org.walktalkmeditate.pilgrim.honor.HonorImportState
 import org.walktalkmeditate.pilgrim.honor.HonorLink
+import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.STAGE_SEPARATOR
 import org.walktalkmeditate.pilgrim.ui.settings.SettingNavRow
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimCornerRadius
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
@@ -154,9 +155,8 @@ private fun SharedWays(shared: SharedWaysUiState, onChoose: (wayId: String) -> U
 }
 
 /**
- * One button: the title over the date, a "·", and the counts, three
- * texts of their own inside the label, as iOS's row reads them; no
- * chevron and no hint (S4 §13.3, pilgrim-ios #108, matched).
+ * One button: the title over the date and the counts; no chevron and no
+ * hint (S4 §13.3).
  */
 @Composable
 private fun SharedWayRowView(row: SharedWayRow, onClick: () -> Unit) {
@@ -170,16 +170,12 @@ private fun SharedWayRowView(row: SharedWayRow, onClick: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(text = row.title, style = pilgrimType.body, color = pilgrimColors.ink)
-        Row(horizontalArrangement = Arrangement.spacedBy(PilgrimSpacing.small)) {
-            val detail = if (row.voicesReturned) {
-                stringResource(R.string.honor_ways_voices_returned)
-            } else {
-                HonorOverviewModel.countsLine(resources, row.voiceCount, row.photoCount)
-            }
-            listOf(row.date, ROW_SEPARATOR, detail).forEach {
-                Text(text = it, style = pilgrimType.caption, color = pilgrimColors.fog)
-            }
+        val detail = if (row.voicesReturned) {
+            stringResource(R.string.honor_ways_voices_returned)
+        } else {
+            HonorOverviewModel.countsLine(resources, row.voiceCount, row.photoCount)
         }
+        Text(text = row.date + STAGE_SEPARATOR + detail, style = pilgrimType.caption, color = pilgrimColors.fog)
     }
 }
 
@@ -238,7 +234,6 @@ private fun PasteField(importState: HonorImportState, onOpen: (text: String) -> 
     }
 }
 
-private const val ROW_SEPARATOR = "·"
 
 /** The system's dimming of a disabled button. */
 internal const val DISABLED_ALPHA = 0.38f

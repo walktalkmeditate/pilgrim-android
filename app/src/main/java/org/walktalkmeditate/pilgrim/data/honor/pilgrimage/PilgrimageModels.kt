@@ -20,17 +20,14 @@ class PilgrimageException(val error: PilgrimageError) : Exception()
 
 /**
  * iOS `PilgrimageCopy` (`PilgrimageWayImporter.swift:15-26@7c200bf`): the
- * one line each error speaks, on every screen that shows one. Disk full
- * borrows the share importer's line, voices and all, as iOS ships it
- * (pilgrim-ios #122 item 5, matched); iOS's `?? "not enough space on this phone"`
- * fallback can never run, so it has no string here.
+ * one line each error speaks, on every screen that shows one.
  */
 object PilgrimageCopy {
     @StringRes
     fun line(error: PilgrimageError): Int = when (error) {
         PilgrimageError.NOT_WALKABLE -> R.string.pilgrimage_error_not_walkable
         PilgrimageError.INCOMPLETE -> R.string.pilgrimage_error_incomplete
-        PilgrimageError.DISK_FULL -> R.string.honor_import_disk_full
+        PilgrimageError.DISK_FULL -> R.string.pilgrimage_error_disk_full
         PilgrimageError.WALK_IN_PROGRESS -> R.string.pilgrimage_error_walk_in_progress
         PilgrimageError.CATALOG_UNREACHABLE -> R.string.pilgrimage_error_catalog_unreachable
         PilgrimageError.MAP_TOO_LARGE -> R.string.pilgrimage_error_map_too_large

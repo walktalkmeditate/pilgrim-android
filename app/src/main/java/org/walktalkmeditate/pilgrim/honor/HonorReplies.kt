@@ -12,6 +12,15 @@ import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.honor.WayStore
 import org.walktalkmeditate.pilgrim.walk.honor.voiceOriginIndex
 
+/** The sitting a card offers, as the meditation screen repeats it (iOS `SuggestedSitting`). */
+data class SuggestedSitting(
+    val minutes: Int,
+    /** Worked out from an old share's route rather than recorded. */
+    val isEstimate: Boolean = false,
+    /** The dataset's own suggestion: nobody sat here to speak of. */
+    val isStage: Boolean = false,
+)
+
 /** The voice a walk's next completed recording answers (iOS `pendingReplyOrigin`). */
 data class PendingReply(
     val walkId: Long,
@@ -104,13 +113,13 @@ class HonorReplies internal constructor(
 @Singleton
 class TheirSitting @Inject constructor() {
 
-    data class Offer(val walkId: Long, val minutes: Int, val offeredAtMillis: Long)
+    data class Offer(val walkId: Long, val sitting: SuggestedSitting, val offeredAtMillis: Long)
 
     private val _offer = MutableStateFlow<Offer?>(null)
     val offer: StateFlow<Offer?> = _offer.asStateFlow()
 
-    fun offer(walkId: Long, minutes: Int, nowMillis: Long) {
-        _offer.value = Offer(walkId, minutes, nowMillis)
+    fun offer(walkId: Long, sitting: SuggestedSitting, nowMillis: Long) {
+        _offer.value = Offer(walkId, sitting, nowMillis)
     }
 
     fun withdraw() {

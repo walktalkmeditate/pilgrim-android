@@ -290,13 +290,12 @@ class HonorOverviewSemanticsTest {
             )
         }
 
-        composeRule.onNodeWithText("a quiet way").assertIsDisplayed()
+        composeRule.onNodeWithText(" · a quiet way", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("walk with their voice").assertIsNotEnabled().assertIsOn()
     }
 
-    // pilgrim-ios #108, matched: no grouping, so each "·" is its own element.
     @Test
-    fun `the stats row's separators are their own elements`() {
+    fun `the stats read as one line`() {
         show {
             HonorOverviewCard(
                 overview = overview(voices = 2),
@@ -307,13 +306,29 @@ class HonorOverviewSemanticsTest {
             )
         }
 
-        composeRule.onAllNodesWithText("·").assertCountEquals(2)
-        composeRule.onNodeWithText("2 voices").assertIsDisplayed()
+        composeRule.onAllNodesWithText("·").assertCountEquals(0)
+        composeRule.onNodeWithText(" · 2 voices", substring = true).assertIsDisplayed()
     }
 
-    // pilgrim-ios #109, matched: an imperial walker still reads Celsius.
+    /** No one walked a stage to time or to leave voices, and the line above already gives its distance. */
     @Test
-    fun `the weather line prints Celsius with a bare degree for an imperial walker`() {
+    fun `a stage's stats are its climb and its hours`() {
+        show {
+            HonorOverviewCard(
+                overview = overview(voices = 0, way = stageWay(text = null)),
+                units = UnitSystem.Metric,
+                voicesEnabled = true,
+                onVoicesEnabledChange = {},
+                onBegin = {},
+            )
+        }
+
+        composeRule.onNodeWithText("1,419 m up · 7 to 9 hours").assertIsDisplayed()
+        composeRule.onAllNodesWithText("a quiet way", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `the weather line prints Fahrenheit for an imperial walker`() {
         show {
             HonorOverviewCard(
                 overview = overview(voices = 0, weather = WayWeather("lightRain", 9.0)),
@@ -324,7 +339,7 @@ class HonorOverviewSemanticsTest {
             )
         }
 
-        composeRule.onNodeWithText("they walked this in light rain at 9°.").assertIsDisplayed()
+        composeRule.onNodeWithText("they walked this in light rain at 48°F.").assertIsDisplayed()
     }
 
     // Shared-walk spec S4 §8.3: the import line, and Begin held only while something could still land.
@@ -455,7 +470,7 @@ class HonorOverviewSemanticsTest {
         }
 
         composeRule.onNodeWithText("Rúa do Franco → Obradoiro").assertIsDisplayed()
-        composeRule.onNodeWithText("1 voice · 1 photo").assertIsDisplayed()
+        composeRule.onNodeWithText(" · 1 voice · 1 photo", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("walk with their voice").assertIsEnabled()
         composeRule.onNodeWithContentDescription("Begin honoring this way").assertIsEnabled()
     }

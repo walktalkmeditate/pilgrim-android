@@ -334,4 +334,21 @@ data class Way(
     val photoCount: Int get() = moments.count { it.kind is WayMomentKind.Photo }
 
     val isPilgrimageStage: Boolean get() = stage != null
+
+    val kind: HonorWayKind
+        get() = when {
+            isPilgrimageStage -> HonorWayKind.STAGE
+            source is WaySource.OwnWalk -> HonorWayKind.OWN
+            else -> HonorWayKind.SHARED
+        }
+
+    /** Only a share's voices leave: a walker's own stay in their recordings. */
+    fun hasReturnedToTrail(now: Instant): Boolean =
+        voiceCount + photoCount > 0 && expires != null && !expires.isAfter(now)
 }
+
+/**
+ * Whose Way it is, which decides who the words speak of: another walker,
+ * the walker's own earlier self, or, on a stage, no one.
+ */
+enum class HonorWayKind { SHARED, OWN, STAGE }

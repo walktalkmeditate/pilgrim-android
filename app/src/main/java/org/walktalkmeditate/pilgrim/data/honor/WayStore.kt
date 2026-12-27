@@ -236,11 +236,7 @@ class WayStore(
         return file.takeIf { it.canonicalPath.startsWith(root.canonicalPath + File.separator) }
     }
 
-    /**
-     * Any entry in `media/`, folders included, without recursing: iOS's
-     * test, which reads a share never gathered as returned to the trail
-     * (pilgrim-ios #109, matched as shipped).
-     */
+    /** Any entry in `media/`, folders included, without recursing, as iOS tests it. */
     fun hasMedia(id: String): Boolean {
         if (!isValidId(id)) return false
         return !mediaDirectory(id).list().isNullOrEmpty()

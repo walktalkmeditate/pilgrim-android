@@ -52,6 +52,7 @@ import org.walktalkmeditate.pilgrim.domain.honor.WayMomentKind
 import org.walktalkmeditate.pilgrim.domain.honor.WayPoint
 import org.walktalkmeditate.pilgrim.domain.honor.WaySource
 import org.walktalkmeditate.pilgrim.honor.HonorReplies
+import org.walktalkmeditate.pilgrim.honor.SuggestedSitting
 import org.walktalkmeditate.pilgrim.honor.TheirSitting
 import java.time.Instant
 
@@ -441,13 +442,13 @@ class WalkLifecycleObserverTest {
     fun `a sitting ended from the notification withdraws the card's offer, as every end does on iOS`() = runBlocking {
         val walk = WalkAccumulator(walkId = 7L, startedAt = 0L)
         transitionTo(WalkState.Active(walk))
-        theirSitting.offer(walkId = 7L, minutes = 5, nowMillis = 1_000L)
+        theirSitting.offer(walkId = 7L, sitting = SuggestedSitting(5), nowMillis = 1_000L)
 
         transitionTo(WalkState.Meditating(walk, meditationStartedAt = 2_000L))
         val duringTheSitting = theirSitting.offer.value
         transitionTo(WalkState.Active(walk))
 
-        assertEquals(5 to null, duringTheSitting?.minutes to theirSitting.offer.value)
+        assertEquals(5 to null, duringTheSitting?.sitting?.minutes to theirSitting.offer.value)
     }
 
     @Test
