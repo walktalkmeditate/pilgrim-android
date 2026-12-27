@@ -6,6 +6,7 @@ import android.media.AudioManager
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -15,6 +16,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.walktalkmeditate.pilgrim.data.sounds.FakeSoundsPreferencesRepository
 
 /**
  * Smoke tests for [ExoPlayerVoiceGuidePlayer]. Per CLAUDE.md, the
@@ -32,11 +34,12 @@ class ExoPlayerVoiceGuidePlayerTest {
     private lateinit var audioManager: AudioManager
     private lateinit var player: ExoPlayerVoiceGuidePlayer
     private lateinit var tempFile: File
+    private val sounds = FakeSoundsPreferencesRepository()
 
     @Before fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         audioManager = context.getSystemService(AudioManager::class.java)
-        player = ExoPlayerVoiceGuidePlayer(context = context, audioManager = audioManager)
+        player = ExoPlayerVoiceGuidePlayer(context = context, audioManager = audioManager, soundsPreferences = sounds)
         tempFile = File(context.cacheDir, "voiceguide-test.aac").apply {
             writeBytes(ByteArray(128))
         }
@@ -89,6 +92,17 @@ class ExoPlayerVoiceGuidePlayerTest {
             "expected play to go ahead, got $state",
             state !is VoiceGuidePlayer.State.Error || state.reason !in setOf("file missing", "audio focus denied"),
         )
+    }
+
+    @Test fun `each prompt starts at the walker's guide volume`() = runBlocking {
+        player.play(tempFile) { }
+        runMainQueueUntilIdle()
+        assertEquals(0.8f, player.volumeForTest)
+
+        sounds.setVoiceGuideVolume(0.35f)
+        player.play(tempFile) { }
+        runMainQueueUntilIdle()
+        assertEquals(0.35f, player.volumeForTest)
     }
 
     @Test fun `play with missing file transitions to Error and fires onFinished`() {

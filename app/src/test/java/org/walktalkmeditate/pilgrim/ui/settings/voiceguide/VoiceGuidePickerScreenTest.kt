@@ -4,11 +4,16 @@ package org.walktalkmeditate.pilgrim.ui.settings.voiceguide
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,11 +38,51 @@ class VoiceGuidePickerScreenTest {
         prompts = emptyList(),
     )
 
+    private var guideVolume: Float? = null
+    private var duckLevel: Float? = null
+
+    @Composable
+    private fun Picker(packs: List<VoiceGuidePackState>) = VoiceGuidePickerContent(
+        packs = packs,
+        guideVolume = 0.8f,
+        duckLevel = 0.15f,
+        onOpenPack = {},
+        onSetGuideVolume = { guideVolume = it },
+        onSetDuckLevel = { duckLevel = it },
+    )
+
+    private fun show(packs: List<VoiceGuidePackState>) = composeRule.setContent {
+        PilgrimTheme { Box(Modifier.size(400.dp, 800.dp)) { Picker(packs) } }
+    }
+
+    private fun onePack() = listOf(VoiceGuidePackState.Downloaded(pack = pack("p"), isSelected = true))
+
+    @Test fun `the guide's levels sit under the packs, at what is saved`() {
+        show(onePack())
+        listOf("Volume", "Guide Volume", "80%", "Soundscape during guide", "15%").forEach {
+            composeRule.onNodeWithText(it).assertIsDisplayed()
+        }
+    }
+
+    @Test fun `each slider sets its own level`() {
+        show(onePack())
+        composeRule.onNodeWithTag(VOICE_GUIDE_VOLUME_SLIDER_TAG).performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        composeRule.onNodeWithTag(VOICE_GUIDE_DUCK_SLIDER_TAG).performSemanticsAction(SemanticsActions.SetProgress) { it(0.3f) }
+        composeRule.waitForIdle()
+        assertEquals(0.5f, guideVolume!!, 0.001f)
+        assertEquals(0.3f, duckLevel!!, 0.001f)
+    }
+
+    @Test fun `with no packs there are no levels to set`() {
+        show(emptyList())
+        composeRule.onNodeWithText("Guide Volume").assertDoesNotExist()
+    }
+
     @Test fun `empty state shows placeholder copy`() {
         composeRule.setContent {
             PilgrimTheme {
                 Box(Modifier.size(400.dp, 800.dp)) {
-                    VoiceGuidePickerContent(packs = emptyList(), onOpenPack = {})
+                    Picker(emptyList())
                 }
             }
         }
@@ -54,7 +99,7 @@ class VoiceGuidePickerScreenTest {
         composeRule.setContent {
             PilgrimTheme {
                 Box(Modifier.size(400.dp, 800.dp)) {
-                    VoiceGuidePickerContent(packs = listOf(state), onOpenPack = {})
+                    Picker(listOf(state))
                 }
             }
         }
@@ -73,7 +118,7 @@ class VoiceGuidePickerScreenTest {
         composeRule.setContent {
             PilgrimTheme {
                 Box(Modifier.size(400.dp, 800.dp)) {
-                    VoiceGuidePickerContent(packs = listOf(state), onOpenPack = {})
+                    Picker(listOf(state))
                 }
             }
         }
@@ -88,7 +133,7 @@ class VoiceGuidePickerScreenTest {
         composeRule.setContent {
             PilgrimTheme {
                 Box(Modifier.size(400.dp, 800.dp)) {
-                    VoiceGuidePickerContent(packs = listOf(state), onOpenPack = {})
+                    Picker(listOf(state))
                 }
             }
         }
@@ -106,7 +151,7 @@ class VoiceGuidePickerScreenTest {
         composeRule.setContent {
             PilgrimTheme {
                 Box(Modifier.size(400.dp, 800.dp)) {
-                    VoiceGuidePickerContent(packs = listOf(state), onOpenPack = {})
+                    Picker(listOf(state))
                 }
             }
         }

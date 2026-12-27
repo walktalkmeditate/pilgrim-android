@@ -19,6 +19,7 @@ import org.robolectric.annotation.Config
 import org.walktalkmeditate.pilgrim.audio.walk.UiAudioGateKind.PROMPT
 import org.walktalkmeditate.pilgrim.audio.walk.UiAudioGateKind.RECORDING
 import org.walktalkmeditate.pilgrim.audio.walk.UiAudioGateKind.WHISPER
+import org.walktalkmeditate.pilgrim.data.sounds.FakeSoundsPreferencesRepository
 import org.walktalkmeditate.pilgrim.walk.honor.HonorExternalGates
 
 /**
@@ -50,6 +51,7 @@ class UiAudioGateTest {
             FakeWayVoiceSoundscape(log),
             AudibleWhisperPlayer(log),
             gate,
+            FakeSoundsPreferencesRepository(),
             backgroundScope,
         )
 

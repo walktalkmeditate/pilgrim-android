@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.audio.honor.WayVoicePlaybackListener
 import org.walktalkmeditate.pilgrim.audio.honor.WayVoicePlayer
 import org.walktalkmeditate.pilgrim.audio.soundscape.WayVoiceSoundscapeDuck
+import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesRepository
 import org.walktalkmeditate.pilgrim.data.whisper.WhisperDefinition
 import org.walktalkmeditate.pilgrim.data.whisper.WhisperPlayer
 import org.walktalkmeditate.pilgrim.walk.honor.HonorExternalGates
@@ -69,10 +70,10 @@ interface UiAudioGateSource {
  * | When | The Way voice | A whisper | The soundscape |
  * |---|---|---|---|
  * | a voice is played while a prompt sounds | parked in one slot, newest wins | — | untouched |
- * | a voice starts | — | an audible one is cut, a parked one stays | ducked to 0.15 over 0.5 s, unless the run holds it already |
+ * | a voice starts | — | an audible one is cut, a parked one stays | ducked to the walker's level for it over 0.5 s, unless the run holds it already |
  * | a whisper comes while a prompt sounds or a voice is loaded | — | parked in one slot, newest wins, no expiry, no distance | — |
- * | a prompt starts | a sounding voice pauses, held by the guide; its duck is handed over | an audible one is cut, a parked one dropped | stays ducked |
- * | a prompt ends | the parked voice starts, else a guide-held voice resumes, unless it was paused meanwhile | then a parked one plays, if no voice is loaded | the handed-over duck is restored, and re-taken by a voice that starts or resumes |
+ * | a prompt starts | a sounding voice pauses, held by the guide; its duck is handed over | an audible one is cut, a parked one dropped | ducked as under a voice |
+ * | a prompt ends | the parked voice starts, else a guide-held voice resumes, unless it was paused meanwhile | then a parked one plays, if no voice is loaded | restored over 0.5 s, and ducked again by a voice that starts or resumes |
  * | a voice resumes | waits for the end of a prompt still sounding | — | re-ducked if its duck was given away |
  * | a run of voices ends | — | a parked one plays | restored over 0.5 s to the level captured at the run's start |
  *
@@ -90,6 +91,10 @@ interface UiAudioGateSource {
  * every step, whether the voice handed over is held silent without a
  * pause, so the session can stop its clock.
  *
+ * Both the voice's volume and the duck are the walker's, set in Voice
+ * Guide settings and read as each voice or prompt starts (iOS
+ * `voiceGuideVolume` and `voiceGuideDuckLevel`).
+ *
  * A whisper reaches the slot only once its file is on disk, and a cut
  * stops only the audible one: a whisper still downloading when a voice or
  * a prompt starts parks when its download lands, as iOS's does
@@ -104,7 +109,8 @@ class WalkAudioArbiter internal constructor(
     private val voicePlayer: WayVoicePlayer,
     private val soundscape: WayVoiceSoundscapeDuck,
     private val whisperPlayer: WhisperPlayer,
-    uiGates: UiAudioGateSource,
+    private val uiGates: UiAudioGateSource,
+    private val soundsPreferences: SoundsPreferencesRepository,
     private val scope: CoroutineScope,
 ) : WayVoicePort, SoundscapeDuckPort, HonorGatePort {
 
@@ -114,11 +120,13 @@ class WalkAudioArbiter internal constructor(
         soundscape: WayVoiceSoundscapeDuck,
         whisperPlayer: WhisperPlayer,
         uiGates: UiAudioGateSource,
+        soundsPreferences: SoundsPreferencesRepository,
     ) : this(
         voicePlayer = voicePlayer,
         soundscape = soundscape,
         whisperPlayer = whisperPlayer,
         uiGates = uiGates,
+        soundsPreferences = soundsPreferences,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     )
 
@@ -146,7 +154,7 @@ class WalkAudioArbiter internal constructor(
     /** iOS `WayVoicePlayer.preDuckVolume`: the voice owns the duck, ducked from this level. */
     private var voiceBefore: Float? = null
 
-    /** What a voice handed a starting prompt (iOS `pauseForGuide()`'s return): the guide owns the duck. */
+    /** iOS `VoiceGuidePlayer.preDuckVolume`: the guide owns the duck, taken from this level or from a voice's. */
     private var guideBefore: Float? = null
 
     private var runEnding: Job? = null
@@ -161,13 +169,13 @@ class WalkAudioArbiter internal constructor(
 
     /** [gain] is the session's, 1 or ambience's 0.5, of the voice level (iOS `voiceVolume(for:)`). */
     override fun play(file: File, gain: Float, listener: WayVoiceListener) = onArbiter {
-        playVoice(Request(file, WAY_VOICE_VOLUME * gain, listener))
+        playVoice(Request(file, soundsPreferences.voiceGuideVolume.value * gain, listener))
     }
 
     /** iOS `playReply(url:)` (`ActiveWalkViewModel+Replies.swift:65-75@7c200bf`): the voice is given up, the reply at full level. */
     override fun playReply(file: File, listener: WayVoiceListener) = onArbiter {
         stopVoice()
-        playVoice(Request(file, WAY_VOICE_VOLUME, listener))
+        playVoice(Request(file, soundsPreferences.voiceGuideVolume.value, listener))
     }
 
     /**
@@ -264,7 +272,7 @@ class WalkAudioArbiter internal constructor(
 
     private fun takeDuck() {
         voiceBefore = soundscape.targetVolume
-        soundscape.holdDuck(WAY_VOICE_DUCK_LEVEL)
+        soundscape.holdDuck(soundsPreferences.voiceGuideDuckLevel.value)
     }
 
     /** iOS `sound()`. A prompt that took the duck over has since given the soundscape its level back. */
@@ -329,21 +337,25 @@ class WalkAudioArbiter internal constructor(
         // `interruptForVoiceGuide()` (`AudioPriorityQueue.swift:66-73@7c200bf`).
         parkedWhisper = null
         whisperPlayer.cut()
-        handOverToGuide()
-    }
-
-    /** iOS `pauseForGuide()` (`WayVoicePlayer.swift:89-107@7c200bf`). */
-    private fun handOverToGuide() {
-        if (loaded == null || pausedByGuide) return
-        if (voicePlayer.isPlaying) {
+        // iOS `pauseForGuide()` (`WayVoicePlayer.swift:89-107@7c200bf`).
+        if (loaded != null && voicePlayer.isPlaying) {
             voicePlayer.pause()
             pausedByGuide = true
         }
-        // Both ducks are the same level, so the soundscape stays where it is.
-        voiceBefore?.let { before ->
-            voiceBefore = null
-            guideBefore = before
-        }
+        takeGuideDuck()
+    }
+
+    /**
+     * The guide's own duck, from the level a voice ducked from if one still
+     * holds it, a run just ending included. A prompt only presumed until the
+     * UI answers takes none of its own.
+     */
+    private fun takeGuideDuck() {
+        val inherited = voiceBefore
+        voiceBefore = null
+        if (inherited == null && uiGates.unanswered.value) return
+        guideBefore = inherited ?: soundscape.targetVolume
+        soundscape.holdDuck(soundsPreferences.voiceGuideDuckLevel.value)
     }
 
     /**
@@ -437,12 +449,6 @@ class WalkAudioArbiter internal constructor(
     }
 
     companion object {
-        /** iOS `voiceGuideVolume`'s default (`UserPreferences.swift:57@7c200bf`); a constant until pilgrim-android #258. */
-        const val WAY_VOICE_VOLUME = 0.8f
-
-        /** iOS `voiceGuideDuckLevel`'s default (`UserPreferences.swift:58@7c200bf`); a constant until pilgrim-android #258. */
-        const val WAY_VOICE_DUCK_LEVEL = 0.15f
-
         /** Long enough for the session's next play in the same turn, short enough to go unheard. */
         const val RUN_SETTLE_MILLIS = 250L
     }

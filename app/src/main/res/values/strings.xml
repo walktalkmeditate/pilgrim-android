@@ -398,6 +398,8 @@
 
     <string name="voice_guide_picker_title">Voice guides</string>
     <string name="voice_guide_picker_empty">No voice guides yet. Check your connection — the catalog will load when you\'re online.</string>
+    <string name="voice_guide_volume_title">Guide Volume</string>
+    <string name="voice_guide_duck_title">Soundscape during guide</string>
     <string name="voice_guide_picker_loading">Loading voice guides&#8230;</string>
     <string name="voice_guide_status_downloaded">Downloaded</string>
     <string name="voice_guide_status_downloading">Downloading %1$d of %2$d</string>

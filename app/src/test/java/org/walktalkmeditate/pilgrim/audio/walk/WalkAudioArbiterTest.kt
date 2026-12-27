@@ -18,6 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.walktalkmeditate.pilgrim.data.sounds.FakeSoundsPreferencesRepository
 import org.walktalkmeditate.pilgrim.walk.honor.HonorExternalGates
 
 /**
@@ -37,11 +38,12 @@ class WalkAudioArbiterTest {
     private val whispers = AudibleWhisperPlayer(log)
     private val gateSource = FakeUiAudioGates()
     private val ui = gateSource.value
+    private val sounds = FakeSoundsPreferencesRepository()
     private val voiceA = File("voice-a.wav")
     private val voiceB = File("voice-b.wav")
 
     private fun TestScope.arbiter(scope: CoroutineScope = backgroundScope) =
-        WalkAudioArbiter(player, soundscape, whispers, gateSource, scope)
+        WalkAudioArbiter(player, soundscape, whispers, gateSource, sounds, scope)
 
     private fun TestScope.settleRun() {
         advanceTimeBy(WalkAudioArbiter.RUN_SETTLE_MILLIS + 1)
@@ -67,7 +69,7 @@ class WalkAudioArbiterTest {
             assertEquals("a parked voice neither sounds nor ducks", emptyList<String>(), log)
 
             ui.value = UiAudioGates()
-            assertEquals(listOf("stop whisper", "hold 0.15", "play voice-a 0.8"), log)
+            assertEquals(listOf("release 0.4", "stop whisper", "hold 0.15", "play voice-a 0.8"), log)
         }
 
     @Test
@@ -78,8 +80,7 @@ class WalkAudioArbiterTest {
             log.clear()
 
             ui.value = UiAudioGates(prompt = true)
-            assertEquals(listOf("stop whisper", "pause"), log)
-            assertTrue("the voice hands its duck to the prompt", soundscape.held)
+            assertEquals(listOf("stop whisper", "pause", "hold 0.15"), log)
 
             log.clear()
             ui.value = UiAudioGates()
@@ -242,6 +243,58 @@ class WalkAudioArbiterTest {
 
             assertEquals("the stale level captured when the voice ducked", listOf("release 0.4"), log.filter { it.startsWith("release") })
         }
+
+    @Test
+    fun `a guide prompt ducks the soundscape for as long as it sounds`() = runTest(UnconfinedTestDispatcher()) {
+        arbiter()
+
+        ui.value = UiAudioGates(prompt = true)
+        assertEquals(listOf("stop whisper", "hold 0.15"), log)
+
+        ui.value = UiAudioGates()
+        assertEquals("release 0.4", log.last())
+    }
+
+    @Test
+    fun `a voice or a prompt takes the walker's levels as it starts`() = runTest(UnconfinedTestDispatcher()) {
+        val arbiter = arbiter()
+        sounds.setVoiceGuideVolume(0.5f)
+        sounds.setVoiceGuideDuckLevel(0.3f)
+
+        arbiter.play(voiceA, 1f, RecordingVoiceListener())
+        assertEquals(listOf("hold 0.3", "play voice-a 0.5"), log.filter { it != "stop whisper" })
+
+        log.clear()
+        sounds.setVoiceGuideDuckLevel(0.2f)
+        ui.value = UiAudioGates(prompt = true)
+        assertEquals("hold 0.2", log.last())
+    }
+
+    @Test
+    fun `a prompt just after a voice's end takes its duck over, and gives back the walker's level`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val arbiter = arbiter()
+            arbiter.play(voiceA, 1f, RecordingVoiceListener())
+            arbiter.endNaturally(player.plays.last())
+
+            ui.value = UiAudioGates(prompt = true)
+            settleRun()
+            assertTrue("the voice's run ending leaves the prompt its duck", soundscape.held)
+
+            ui.value = UiAudioGates()
+            assertEquals(listOf("release 0.4"), log.filter { it.startsWith("release") })
+        }
+
+    @Test
+    fun `a prompt only presumed, until the UI answers, leaves the soundscape alone`() = runTest(UnconfinedTestDispatcher()) {
+        arbiter()
+        gateSource.unanswered.value = true
+
+        ui.value = UiAudioGates(prompt = true)
+        ui.value = UiAudioGates()
+
+        assertEquals(listOf("stop whisper"), log)
+    }
 
     // Guide hand-overs (iOS WayVoicePlayerTests B3)
 

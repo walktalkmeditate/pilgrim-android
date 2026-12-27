@@ -20,6 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags
+import org.walktalkmeditate.pilgrim.data.sounds.FakeSoundsPreferencesRepository
 import org.walktalkmeditate.pilgrim.walk.honor.HonorHapticsPort
 import org.walktalkmeditate.pilgrim.walk.honor.HonorHarness
 import org.walktalkmeditate.pilgrim.walk.honor.HonorHarness.Companion.fix
@@ -53,7 +54,7 @@ class WalkAudioArbiterSessionTest {
         h.writeRecordings(way)
         whispers = AudibleWhisperPlayer(log)
         arbiterScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        arbiter = WalkAudioArbiter(player, FakeWayVoiceSoundscape(log), whispers, uiGates, arbiterScope)
+        arbiter = WalkAudioArbiter(player, FakeWayVoiceSoundscape(log), whispers, uiGates, FakeSoundsPreferencesRepository(), arbiterScope)
     }
 
     @After
