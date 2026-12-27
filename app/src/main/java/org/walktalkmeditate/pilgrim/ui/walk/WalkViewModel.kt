@@ -1964,14 +1964,18 @@ class WalkViewModel @Inject constructor(
      * cap-check-then-suspend-then-increment had a TOCTOU window —
      * `Mutex.withLock` closes it).
      */
-    fun placeWhisper(category: org.walktalkmeditate.pilgrim.data.whisper.WhisperCategory) {
+    fun placeWhisper(
+        category: org.walktalkmeditate.pilgrim.data.whisper.WhisperCategory,
+        expiry: org.walktalkmeditate.pilgrim.data.whisper.ExpiryDuration,
+    ) {
         viewModelScope.launch {
-            placementMutex.withLock { placeWhisperImpl(category) }
+            placementMutex.withLock { placeWhisperImpl(category, expiry) }
         }
     }
 
     private suspend fun placeWhisperImpl(
         category: org.walktalkmeditate.pilgrim.data.whisper.WhisperCategory,
+        expiry: org.walktalkmeditate.pilgrim.data.whisper.ExpiryDuration,
     ) {
         if (_whispersPlacedThisWalk.value >= WHISPER_PER_WALK_CAP) return
         if (whisperManifestService.manifest.value == null) {
@@ -2007,7 +2011,7 @@ class WalkViewModel @Inject constructor(
                 longitude = location.longitude,
                 whisperId = whisper.id,
                 category = category,
-                expiry = org.walktalkmeditate.pilgrim.data.whisper.ExpiryDuration.DEFAULT,
+                expiry = expiry,
             )
             // Walk-id guard: if the user ended/discarded the walk while
             // the HTTP call was in-flight, the cap reset has already
@@ -2036,7 +2040,6 @@ class WalkViewModel @Inject constructor(
                 // appears immediately (the next refetch is gated on a
                 // ~10km move, so without this the user never sees the
                 // whisper they just left).
-                val expiry = org.walktalkmeditate.pilgrim.data.whisper.ExpiryDuration.DEFAULT
                 geoCacheService.addPlacedWhisper(
                     org.walktalkmeditate.pilgrim.data.whisper.CachedWhisper(
                         id = placeResult.id,
@@ -2071,7 +2074,7 @@ class WalkViewModel @Inject constructor(
                         .PendingPlacement.PlacementType.Whisper,
                     latitude = location.latitude,
                     longitude = location.longitude,
-                    payload = buildWhisperPayload(whisper.id, category),
+                    payload = buildWhisperPayload(whisper.id, category, expiry),
                     timestampMs = clock.now(),
                 ),
             )
@@ -2092,6 +2095,7 @@ class WalkViewModel @Inject constructor(
     private fun buildWhisperPayload(
         whisperId: String,
         category: org.walktalkmeditate.pilgrim.data.whisper.WhisperCategory,
+        expiry: org.walktalkmeditate.pilgrim.data.whisper.ExpiryDuration,
     ): String {
         // Coordinates omitted — `GeoCacheService.injectCoords` adds
         // them at replay time from the stored lat/lon. Use the
@@ -2104,8 +2108,7 @@ class WalkViewModel @Inject constructor(
             WhisperReplayPayload(
                 whisperId = whisperId,
                 category = category.apiValue,
-                expiryOption = org.walktalkmeditate.pilgrim.data.whisper
-                    .ExpiryDuration.DEFAULT.apiValue,
+                expiryOption = expiry.apiValue,
             ),
         )
     }

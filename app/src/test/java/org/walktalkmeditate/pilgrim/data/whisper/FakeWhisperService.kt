@@ -19,7 +19,9 @@ open class FakeWhisperService : WhisperService(
     },
     json = Json,
 ) {
-    var placeCalls: Int = 0
+    val placedExpiries = mutableListOf<ExpiryDuration>()
+    val placeCalls: Int get() = placedExpiries.size
+    var failure: WhisperError? = null
 
     override suspend fun placeWhisper(
         latitude: Double,
@@ -28,7 +30,8 @@ open class FakeWhisperService : WhisperService(
         category: WhisperCategory,
         expiry: ExpiryDuration,
     ): PlaceWhisperResult {
-        placeCalls += 1
+        failure?.let { throw it }
+        placedExpiries += expiry
         return PlaceWhisperResult(id = "fake-whisper-id")
     }
 }

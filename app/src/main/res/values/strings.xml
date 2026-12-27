@@ -730,7 +730,7 @@
     <string name="whisper_category_stillness">Stillness</string>
     <string name="whisper_category_play">Play</string>
     <string name="whisper_expiry_one_day">1 day</string>
-    <string name="whisper_expiry_seven_days">7 days</string>
+    <string name="whisper_expiry_seven_days">1 week</string>
     <string name="whisper_expiry_one_month">1 month</string>
 
     <!-- StonePlacementSheet -->
