@@ -45,7 +45,7 @@ class UiWhisperQueueTest {
     private val log = audioLog()
     private val whispers = AudibleWhisperPlayer(log)
     private val prompt = MutableStateFlow(false)
-    private val wayVoice = MutableStateFlow(false)
+    private val wayVoice = MutableStateFlow<Boolean?>(false)
 
     private fun TestScope.queue(honorEnabled: Boolean = true) = UiWhisperQueue(
         whisperPlayer = whispers,
@@ -126,6 +126,23 @@ class UiWhisperQueueTest {
         wayVoice.value = false
         assertEquals(listOf("w1"), whispers.played)
     }
+
+    @Test
+    fun `the walk's end silences the whisper sounding, the one waiting, and the one downloading (pilgrim-ios #103)`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val queue = queue()
+            wayVoice.value = true
+            queue.play(whisper("w1"))
+            whispers.holdFetches = true
+            queue.play(whisper("w2"))
+            whispers.audible.value = true
+
+            // One row tells both: the walk is finished, and so is its voice.
+            wayVoice.value = null
+            whispers.landHeldFetches()
+
+            assertEquals(emptyList<String>() to false, whispers.played to whispers.audible.value)
+        }
 
     @Test
     fun `with the release flag off a whisper plays at once, over anything`() = runTest(UnconfinedTestDispatcher()) {

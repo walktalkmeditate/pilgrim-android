@@ -150,15 +150,30 @@ class HonorEngine(
         meditating: Boolean,
         recording: Boolean,
         externalAudio: Boolean,
+        onCall: Boolean = false,
     ): List<HonorEngineEvent> {
         gates = HonorMomentTracker.Gates(
             paused = paused,
             meditating = meditating,
             recording = recording,
             externalAudio = externalAudio,
+            onCall = onCall,
         )
         return moments.gatesDidChange(gates).map { it.toEvent() }
     }
+
+    /**
+     * The walker put a voice on the player themselves: a replay, or their
+     * own reply. It answers to the same gates as the Way's own voices.
+     */
+    fun walkerDidPlay() = moments.walkerDidPlay()
+
+    fun walkerDidPause() = moments.walkerDidPause()
+
+    /** The headphones cut the walker's reply off. */
+    fun replyWasCutOff() = moments.replyWasCutOff()
+
+    fun walkerDidResume() = moments.walkerDidResume()
 
     fun voiceDidFinish(): List<HonorEngineEvent> = moments.voiceDidFinish(gates).map { it.toEvent() }
 
@@ -255,8 +270,31 @@ class HonorEngine(
     /** Never negative, even if a re-anchor races a stale clock value. */
     private val sinceAnchorSeconds: Double get() = max(0.0, activeDuration - anchorActiveDuration)
 
+    /** How far one fix may look ahead, as a share of the Way. */
+    private val lookAheadFrac: Double =
+        if (geometry.totalMeters > 0) {
+            min(HonorTuning.WINDOW_MAX_FRAC, HonorTuning.WINDOW_METERS / geometry.totalMeters)
+        } else {
+            1.0
+        }
+
+    /** A loop, or an out-and-back. */
+    private val endsWhereItBegins: Boolean by lazy(LazyThreadSafetyMode.NONE) {
+        val end = geometry.points.lastOrNull() ?: return@lazy false
+        val first = geometry.lowestFrac(HonorTuning.ON_WAY_METERS, WayCoordinate(lat = end.lat, lon = end.lon))
+        first != null && first.frac < HonorTuning.WINDOW_MAX_FRAC
+    }
+
+    /**
+     * Where a walker standing here takes the Way up. Beside the last stretch
+     * of a loop they are coming to its start, not finishing it.
+     */
+    private fun entry(coordinate: WayCoordinate): WayGeometry.Projection? =
+        geometry.lowestFrac(withinMeters = HonorTuning.ON_WAY_METERS, of = coordinate)
+            ?.takeUnless { endsWhereItBegins && it.frac > 1 - lookAheadFrac }
+
     private fun anchor(coordinate: WayCoordinate) {
-        val hit = geometry.lowestFrac(withinMeters = HonorTuning.ON_WAY_METERS, of = coordinate)?.frac
+        val hit = entry(coordinate)?.frac
         anchoredByFallback = hit == null
         val frac = hit ?: 0.0
         startFrac = frac
@@ -280,9 +318,16 @@ class HonorEngine(
     }
 
     private fun track(coordinate: WayCoordinate) {
-        val windowSpan = if (geometry.totalMeters > 0) HonorTuning.WINDOW_METERS / geometry.totalMeters else 1.0
+        // The first 300 m are joined at once, however short the Way. Farther
+        // along, a crossing looks the same, so the re-acquire's wait decides.
+        if (anchoredByFallback) {
+            entry(coordinate)?.takeIf { it.frac * geometry.totalMeters <= HonorTuning.WINDOW_METERS }?.let { join ->
+                progressFrac = join.frac
+                reanchor(join.frac)
+            }
+        }
         val lower = max(0.0, progressFrac - HonorTuning.BACKWARD_TOLERANCE)
-        val upper = min(1.0, progressFrac + windowSpan)
+        val upper = min(1.0, progressFrac + lookAheadFrac)
         val local = geometry.nearest(to = coordinate, within = lower..upper)
         offWayMeters = clampedMeters(local.meters)
         if (local.meters <= HonorTuning.ON_WAY_METERS) {
@@ -313,7 +358,11 @@ class HonorEngine(
             // outbound leg's pavement, and the global lowest frac would drag
             // progress back to the outbound leg (HonorEngine.swift:221-225@7c200bf).
             val ahead = geometry.lowestFrac(withinMeters = HonorTuning.ON_WAY_METERS, of = coordinate, fromFrac = lower)
-            val found = ahead ?: geometry.lowestFrac(withinMeters = HonorTuning.ON_WAY_METERS, of = coordinate)
+            val found = if (anchoredByFallback) {
+                entry(coordinate)
+            } else {
+                ahead ?: geometry.lowestFrac(withinMeters = HonorTuning.ON_WAY_METERS, of = coordinate)
+            }
             if (found != null) {
                 // Credit the jump no faster than the Way was walked, on walking
                 // time rather than wall time (HonorEngine.swift:226-238@7c200bf).
@@ -367,8 +416,8 @@ class HonorEngine(
         val last = geometry.points.lastOrNull() ?: return null
         val start = startFrac ?: return null
         // Half of what lay ahead at the anchor, as along-Way credit. There is
-        // no ends-coincide check: on a loop inside the 300 m window this can
-        // pass at Begin, as iOS ships it (pilgrim-ios #100, spec B §11.3).
+        // no ends-coincide check: on a loop the look-ahead's cap keeps the
+        // closing leg out of reach at Begin (pilgrim-ios #100).
         val aheadAtBegin = max(0.0, 1 - start)
         if (!(progressFrac >= HonorTuning.ARRIVAL_MIN_FRAC &&
                 walkedFrac >= HonorTuning.ARRIVAL_MIN_DISTANCE_RATIO * aheadAtBegin)

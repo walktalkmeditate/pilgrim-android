@@ -32,28 +32,19 @@ import org.walktalkmeditate.pilgrim.domain.WalkState
  */
 interface SittingMuteRepository {
 
-    /** The sitting whose soundscape is muted, or null. */
-    val mutedSoundscape: StateFlow<Long?>
+    /** The sitting whose soundscape is muted and whose voice guide is paused with it, or null. */
+    val mutedSitting: StateFlow<Long?>
 
-    /**
-     * The sitting whose voice guide is paused, or null. Separate, because
-     * picking another soundscape lifts only the soundscape's mute, as on
-     * iOS (pilgrim-ios #136).
-     */
-    val pausedGuide: StateFlow<Long?>
-
-    /** Mute the sitting's soundscape and pause its guide, or bring both back. */
     suspend fun toggle(sittingStartedAt: Long)
 
-    /** The walker picked another soundscape, which plays aloud. */
-    suspend fun unmuteSoundscape()
+    /** The walker picked another soundscape, which plays aloud, or none. */
+    suspend fun unmute()
 
     /** For tests that don't mute. */
     object NoOp : SittingMuteRepository {
-        override val mutedSoundscape: StateFlow<Long?> = MutableStateFlow(null)
-        override val pausedGuide: StateFlow<Long?> = MutableStateFlow(null)
+        override val mutedSitting: StateFlow<Long?> = MutableStateFlow(null)
         override suspend fun toggle(sittingStartedAt: Long) = Unit
-        override suspend fun unmuteSoundscape() = Unit
+        override suspend fun unmute() = Unit
     }
 }
 
@@ -67,20 +58,25 @@ class DataStoreSittingMuteRepository @Inject constructor(
     @SoundsPreferencesScope private val scope: CoroutineScope,
 ) : SittingMuteRepository {
 
-    override val mutedSoundscape: StateFlow<Long?> = sittingFlow(KEY_MUTED_SOUNDSCAPE)
-    override val pausedGuide: StateFlow<Long?> = sittingFlow(KEY_PAUSED_GUIDE)
+    override val mutedSitting: StateFlow<Long?> =
+        dataStore.data
+            .catch { t ->
+                Log.w(TAG, "sitting mute read failed; emitting empty", t)
+                emit(emptyPreferences())
+            }
+            .map { it[KEY_MUTED_SITTING] }
+            .distinctUntilChanged()
+            .stateIn(scope, SharingStarted.Eagerly, null)
 
     override suspend fun toggle(sittingStartedAt: Long) = edit { prefs ->
-        if (prefs[KEY_MUTED_SOUNDSCAPE] == sittingStartedAt) {
-            prefs.remove(KEY_MUTED_SOUNDSCAPE)
-            prefs.remove(KEY_PAUSED_GUIDE)
+        if (prefs[KEY_MUTED_SITTING] == sittingStartedAt) {
+            prefs.remove(KEY_MUTED_SITTING)
         } else {
-            prefs[KEY_MUTED_SOUNDSCAPE] = sittingStartedAt
-            prefs[KEY_PAUSED_GUIDE] = sittingStartedAt
+            prefs[KEY_MUTED_SITTING] = sittingStartedAt
         }
     }
 
-    override suspend fun unmuteSoundscape() = edit { it.remove(KEY_MUTED_SOUNDSCAPE) }
+    override suspend fun unmute() = edit { it.remove(KEY_MUTED_SITTING) }
 
     private suspend fun edit(change: (MutablePreferences) -> Unit) {
         try {
@@ -90,19 +86,8 @@ class DataStoreSittingMuteRepository @Inject constructor(
         }
     }
 
-    private fun sittingFlow(key: Preferences.Key<Long>): StateFlow<Long?> =
-        dataStore.data
-            .catch { t ->
-                Log.w(TAG, "sitting mute read failed; emitting empty", t)
-                emit(emptyPreferences())
-            }
-            .map { it[key] }
-            .distinctUntilChanged()
-            .stateIn(scope, SharingStarted.Eagerly, null)
-
     private companion object {
         const val TAG = "SittingMute"
-        val KEY_MUTED_SOUNDSCAPE = longPreferencesKey("mutedSoundscapeSitting")
-        val KEY_PAUSED_GUIDE = longPreferencesKey("pausedGuideSitting")
+        val KEY_MUTED_SITTING = longPreferencesKey("mutedSoundscapeSitting")
     }
 }

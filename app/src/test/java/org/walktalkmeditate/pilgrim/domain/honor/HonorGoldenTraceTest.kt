@@ -76,8 +76,10 @@ class HonorGoldenTraceTest {
     }
 
     @Test
-    fun `a short loop arrives at Begin, as iOS ships it (pilgrim-ios #100)`() = golden("loop-short-60n") { ios ->
-        assertEquals(2, ios.records[ios.single("arrived")].fix)
+    fun `a short loop arrives only once it is walked (pilgrim-ios #100)`() = golden("loop-short-60n") { ios ->
+        val arrival = ios.single("arrived")
+        assertTrue("walked half of it and more", ios.records[arrival].state!!.distanceWalkedMeters >= 140)
+        assertTrue("after its moments", ios.eventInput("momentReached", "photo-1") < arrival)
         assertEquals(listOf("waypoint-1", "photo-1"), ios.events().filter { it.type == "momentReached" }.map { it.id })
     }
 

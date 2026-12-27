@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Regenerates ../corpus/ and ../expected/ with iOS's own HonorEngine at the
-# parity pin, and ../expected/cl-distance-pairs.txt with CoreLocation's
+# Regenerates ../corpus/ and ../expected/ with iOS's own HonorEngine at
+# PIN, and ../expected/cl-distance-pairs.txt with CoreLocation's
 # own CLLocation.distance. Needs macOS with swiftc and a pilgrim-ios
 # checkout (default: a sibling of this repo; override IOS_REPO).
 set -euo pipefail
 
-PIN=7c200bf
+PIN=02dd245
 here="$(cd "$(dirname "$0")" && pwd)"
 golden="$(cd "$here/.." && pwd)"
 repo_root="$(cd "$here/../../../../../../.." && pwd)"

@@ -1,4 +1,4 @@
-{"about":"pilgrim-ios #100 as shipped: on a 280 m loop the Begin fix, 3 m north of the start on the closing side, projects onto the closing leg, and three fixes arrive at Begin.","inputs":[
+{"about":"pilgrim-ios #100: on a 280 m loop the Begin fix, 3 m north of the start on the closing side, stays on the opening leg, and the loop arrives once walked.","inputs":[
 {"accuracy":12.5,"kind":"fix","lat":60.1700307,"lon":24.9400114,"speed":0.375,"t":0},
 {"activeSeconds":0,"kind":"tick","t":0},
 {"externalAudio":false,"kind":"gates","meditating":false,"paused":true,"recording":false,"t":0},

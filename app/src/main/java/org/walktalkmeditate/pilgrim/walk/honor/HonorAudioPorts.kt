@@ -66,8 +66,7 @@ interface WayVoicePort {
 
     /**
      * Applies to the current play and every later one for the life of the
-     * process: the session never resets it between walks, as iOS doesn't
-     * (pilgrim-ios #105).
+     * process, so the session sets its own rate at each walk's start.
      */
     fun setRate(rate: Float)
 }
@@ -121,11 +120,16 @@ interface HonorHapticsPort {
  * clock stops where the voice stands while the chip still reads
  * "listening", as iOS's player clock stops in `pause()` and a parked voice
  * reads 0:00 (`WayVoicePlayer.swift:58-73@7c200bf`).
+ *
+ * [onCall] says a call, not a prompt, is what holds it. A call can last a
+ * mile, so voices left far behind meanwhile are dropped, as on iOS. No gate
+ * either: the player itself waits for the audio back.
  */
 data class HonorExternalGates(
     val recording: Boolean = false,
     val externalAudio: Boolean = false,
     val wayVoiceHeld: Boolean = false,
+    val onCall: Boolean = false,
 )
 
 /**

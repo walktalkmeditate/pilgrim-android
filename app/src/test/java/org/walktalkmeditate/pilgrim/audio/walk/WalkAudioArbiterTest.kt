@@ -309,10 +309,10 @@ class WalkAudioArbiterTest {
             assertEquals("the replaced voice never reports", 0, first.ends)
         }
 
-    // iOS defects, matched as shipped
+    // Gates, prompts, and the walk's end
 
     @Test
-    fun `a voice parked behind a prompt starts when it ends, inside the sitting that paused it (iOS C-D1, pilgrim-ios #101)`() =
+    fun `a voice parked behind a prompt waits out the sitting that paused it (pilgrim-ios #101)`() =
         runTest(UnconfinedTestDispatcher()) {
             val arbiter = arbiter()
             ui.value = UiAudioGates(prompt = true)
@@ -321,13 +321,28 @@ class WalkAudioArbiterTest {
             // The engine's voicePause as the sitting closes its gate.
             arbiter.pause()
             ui.value = UiAudioGates()
+            assertTrue(player.plays.isEmpty())
 
+            arbiter.resume()
             assertEquals(1, player.plays.size)
             assertTrue(player.isPlaying)
         }
 
     @Test
-    fun `a recording that stops the prompt releases the parked voice before its gate closes (iOS C-D1 as corrected, pilgrim-ios #101)`() =
+    fun `a newer voice forgets the pause of the one parked before it`() = runTest(UnconfinedTestDispatcher()) {
+        val arbiter = arbiter()
+        ui.value = UiAudioGates(prompt = true)
+        arbiter.play(voiceA, 1f, RecordingVoiceListener())
+        arbiter.pause()
+        arbiter.play(voiceB, 1f, RecordingVoiceListener())
+
+        ui.value = UiAudioGates()
+
+        assertEquals(listOf("voice-b"), player.plays.map { it.file.nameWithoutExtension })
+    }
+
+    @Test
+    fun `a recording that stops the prompt releases the parked voice before its gate closes (pilgrim-ios #101)`() =
         runTest(UnconfinedTestDispatcher()) {
             val arbiter = arbiter()
             backgroundScope.launch { arbiter.gates.collect { if (it.recording) log += "gate recording" } }
@@ -342,22 +357,37 @@ class WalkAudioArbiterTest {
         }
 
     @Test
-    fun `a whisper parked at Finish plays after the walk's voice is torn down (iOS C-D2, pilgrim-ios #103)`() =
+    fun `a whisper parked or downloading at Finish never plays (pilgrim-ios #103)`() =
         runTest(UnconfinedTestDispatcher()) {
             val arbiter = arbiter()
             arbiter.play(voiceA, 1f, RecordingVoiceListener())
             arbiter.requestWhisper(whisper("w1"))
+            whispers.holdFetches = true
+            arbiter.requestWhisper(whisper("w2"))
 
-            // HonorSession.stop()'s teardown: the voice stops, the duck is given back.
+            // HonorSession.stop()'s teardown and the whisper autoplay's, in the order they come.
             arbiter.stop()
             arbiter.restoreAfterWayVoice()
+            arbiter.endWhispers()
+            whispers.landHeldFetches()
             settleRun()
 
-            assertEquals(listOf("w1"), whispers.played)
+            assertEquals(emptyList<String>(), whispers.played)
         }
 
     @Test
-    fun `a voice resumed during the prompt speaks over it and finishes unducked (iOS C-D3, pilgrim-ios #101)`() =
+    fun `a whisper sounding at Finish stops`() = runTest(UnconfinedTestDispatcher()) {
+        val arbiter = arbiter()
+        arbiter.requestWhisper(whisper("w1"))
+        whispers.audible.value = true
+
+        arbiter.endWhispers()
+
+        assertFalse(whispers.audible.value)
+    }
+
+    @Test
+    fun `a voice resumed during the prompt waits for its end and is ducked again (pilgrim-ios #101)`() =
         runTest(UnconfinedTestDispatcher()) {
             val arbiter = arbiter()
             arbiter.play(voiceA, 1f, RecordingVoiceListener())
@@ -366,24 +396,11 @@ class WalkAudioArbiterTest {
             log.clear()
 
             arbiter.resume()
-            assertEquals("no duck while the guide owns it", listOf("resume"), log)
-            assertTrue(player.isPlaying)
+            assertEquals(emptyList<String>(), log)
+            assertTrue("held, not paused", arbiter.gates.value.wayVoiceHeld)
 
             ui.value = UiAudioGates()
-            assertEquals(listOf("resume", "release 0.4"), log)
-            assertTrue(player.isPlaying)
-            assertFalse("nothing re-ducks", soundscape.held)
-        }
-
-    @Test
-    fun `a gate reopening resumes a voice the walker paused (iOS C-D6, pilgrim-ios #101)`() =
-        runTest(UnconfinedTestDispatcher()) {
-            val arbiter = arbiter()
-            arbiter.play(voiceA, 1f, RecordingVoiceListener())
-            arbiter.pause()
-            arbiter.pause()
-            arbiter.resume()
-
+            assertEquals(listOf("release 0.4", "hold 0.15", "resume"), log)
             assertTrue(player.isPlaying)
         }
 
@@ -512,6 +529,7 @@ class WalkAudioArbiterTest {
 
             ui.value = UiAudioGates(prompt = true)
             val duringPrompt = arbiter.gates.value.wayVoiceHeld
+            assertFalse("a prompt is no call", arbiter.gates.value.onCall)
             ui.value = UiAudioGates()
 
             assertEquals(listOf(false, true, false), listOf(beforePrompt, duringPrompt, arbiter.gates.value.wayVoiceHeld))
@@ -530,7 +548,7 @@ class WalkAudioArbiterTest {
     }
 
     @Test
-    fun `a voice the walker resumes over the prompt, or pauses during it, is no longer held`() =
+    fun `a voice resumed during a prompt is held behind it, and one paused is not`() =
         runTest(UnconfinedTestDispatcher()) {
             val arbiter = arbiter()
             arbiter.play(voiceA, 1f, RecordingVoiceListener())
@@ -540,7 +558,7 @@ class WalkAudioArbiterTest {
             val resumed = arbiter.gates.value.wayVoiceHeld
             arbiter.pause()
 
-            assertEquals(false to false, resumed to arbiter.gates.value.wayVoiceHeld)
+            assertEquals(true to false, resumed to arbiter.gates.value.wayVoiceHeld)
         }
 
     @Test
@@ -551,11 +569,12 @@ class WalkAudioArbiterTest {
 
         player.isPlaying = false
         play.onHeld(true)
-        val duringCall = arbiter.gates.value.wayVoiceHeld
+        val duringCall = arbiter.gates.value
         player.isPlaying = true
         play.onHeld(false)
 
-        assertEquals(true to false, duringCall to arbiter.gates.value.wayVoiceHeld)
+        assertEquals(HonorExternalGates(wayVoiceHeld = true, onCall = true), duringCall)
+        assertEquals(HonorExternalGates(), arbiter.gates.value)
     }
 
     @Test

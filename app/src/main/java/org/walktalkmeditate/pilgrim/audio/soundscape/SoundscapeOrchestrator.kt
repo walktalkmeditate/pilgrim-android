@@ -199,7 +199,7 @@ class SoundscapeOrchestrator @Inject constructor(
         // The mute keeps the loop running, so it stays out of the spawn
         // decision in `observe()` for the same reason as the volume.
         scope.launch {
-            combine(walkState, sittingMute.mutedSoundscape) { state, sitting -> state.isSittingFrom(sitting) }
+            combine(walkState, sittingMute.mutedSitting) { state, sitting -> state.isSittingFrom(sitting) }
                 .distinctUntilChanged()
                 .collect(player::setMuted)
         }

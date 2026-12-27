@@ -17,9 +17,9 @@ import org.walktalkmeditate.pilgrim.data.honor.HonorDao
 import org.walktalkmeditate.pilgrim.data.whisper.WhisperDefinition
 import org.walktalkmeditate.pilgrim.data.whisper.WhisperPlayer
 
-/** Whether `:tracker`'s player holds a Way voice, as the session last persisted it. */
-internal fun HonorDao.wayVoiceLoaded(): Flow<Boolean> =
-    observeWalkInProgressAudio().map { it?.playingMomentId != null }.distinctUntilChanged()
+/** Whether `:tracker`'s player holds a Way voice, as the session last persisted it; null with no walk in progress. */
+internal fun HonorDao.wayVoiceLoaded(): Flow<Boolean?> =
+    observeWalkInProgressAudio().map { audio -> audio?.let { it.playingMomentId != null } }.distinctUntilChanged()
 
 /**
  * The UI process's whisper slot, the counterpart of the one in
@@ -34,6 +34,8 @@ internal fun HonorDao.wayVoiceLoaded(): Flow<Boolean> =
  * - A prompt starting cuts the audible whisper and drops the parked one;
  *   a Way voice starting cuts the audible one and keeps the parked one.
  * - A whisper still downloading lands in the slot when its file arrives.
+ * - The walk's end silences all of them: sounding, parked, and downloading
+ *   (pilgrim-ios #103).
  *
  * The placement sheet's preview never comes here: iOS plays it on its own
  * channel, unqueued. With the release flag off every play goes straight to
@@ -48,7 +50,7 @@ class UiWhisperQueue internal constructor(
     private val whisperPlayer: WhisperPlayer,
     private val releaseFlags: ReleaseFlags,
     promptSounding: Flow<Boolean>,
-    wayVoiceLoaded: Flow<Boolean>,
+    wayVoiceLoaded: Flow<Boolean?>,
     private val scope: CoroutineScope,
 ) {
 
@@ -73,7 +75,7 @@ class UiWhisperQueue internal constructor(
     init {
         if (releaseFlags.honor) {
             scope.launch { promptSounding.collect { onPrompt(it) } }
-            scope.launch { wayVoiceLoaded.collect { onWayVoice(it) } }
+            scope.launch { wayVoiceLoaded.collect { if (it == null) onWalkOver() else onWayVoice(it) } }
         }
     }
 
@@ -109,6 +111,13 @@ class UiWhisperQueue internal constructor(
         wayVoice = loaded
         if (!before && loaded) whisperPlayer.cut()
         if (before && !loaded) release()
+    }
+
+    /** Heard from the row that told of its voice, so a whisper parked behind that never slips out first. */
+    private fun onWalkOver() {
+        wayVoice = false
+        parked = null
+        whisperPlayer.stopPlaying()
     }
 
     private fun release() {

@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,7 +39,7 @@ import org.walktalkmeditate.pilgrim.walk.WalkActionPublisher
 class SoundscapePickerViewModelTest {
 
     private val context: Application = ApplicationProvider.getApplicationContext()
-    private val sittingMute = FakeSittingMuteRepository(muted = SITTING, paused = SITTING)
+    private val sittingMute = FakeSittingMuteRepository(muted = SITTING)
     private val viewModel = SoundscapePickerViewModel(idleCatalog(), WalkActionPublisher(context), sittingMute)
 
     @After
@@ -52,18 +51,17 @@ class SoundscapePickerViewModelTest {
     }
 
     @Test
-    fun `picking a soundscape lifts its mute and not the guide's pause`() {
+    fun `picking a soundscape lifts the mute, and the guide comes back with it (pilgrim-ios #136)`() {
         tap(isSelected = false)
 
-        assertNull(sittingMute.mutedSoundscape.value)
-        assertEquals(SITTING, sittingMute.pausedGuide.value)
+        assertNull(sittingMute.mutedSitting.value)
     }
 
     @Test
     fun `turning the soundscape off lifts its mute`() {
         tap(isSelected = true)
 
-        assertNull(sittingMute.mutedSoundscape.value)
+        assertNull(sittingMute.mutedSitting.value)
     }
 
     private val rain

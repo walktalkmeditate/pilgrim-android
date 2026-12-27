@@ -130,6 +130,100 @@ class WayVoicePlayerTest {
         assertEquals("the hold ends with the caller's pause", listOf(true, false), reports.held)
     }
 
+    /** A reply cut short by a call reopens the recording gate while the walker is still on the phone. */
+    @Test
+    fun `a voice resumed during a call waits for its end`() {
+        val reports = Reports()
+        player.play(file, 0.8f, reports)
+        player.pause()
+        focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        shadowOf(audioManager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+
+        player.resume()
+        assertTrue(tracks.single().paused)
+        assertEquals(listOf(true), reports.held)
+
+        focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertFalse(tracks.single().paused)
+        assertEquals(listOf(true, false), reports.held)
+    }
+
+    /**
+     * Only the newest holder of the focus hears a regain. A soundscape turned
+     * on after the voice is newer, and keeps the focus as long as it plays.
+     */
+    @Test
+    fun `a voice whose regain another player got sounds again when resumed`() {
+        val reports = Reports()
+        player.play(file, 0.8f, reports)
+        val lost = focus()
+        lost.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        player.pause()
+
+        player.resume()
+
+        assertTrue(player.isPlaying)
+        assertNotSame("asked for anew", lost.audioFocusRequest, focus().audioFocusRequest)
+        assertEquals(listOf(true, false), reports.held)
+    }
+
+    @Test
+    fun `a scrub before a call lets the voice start is where it starts`() {
+        shadowOf(audioManager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        player.play(file, 0.8f, Reports())
+        player.seek(0.5)
+
+        focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+
+        assertEquals(0.5, tracks.single().seekedTo!!, 0.0)
+    }
+
+    @Test
+    fun `a voice played while a call holds the one before waits for the call's end`() {
+        player.play(file, 0.8f, Reports())
+        focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        shadowOf(audioManager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        val reports = Reports()
+
+        player.play(file, 0.8f, reports)
+        assertEquals("only the one before", 1, tracks.size)
+        assertEquals(listOf(true), reports.held)
+
+        focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(2, tracks.size)
+        assertTrue(player.isPlaying)
+        assertEquals(listOf(true, false), reports.held)
+    }
+
+    @Test
+    fun `a voice reached during a call starts when the call ends`() {
+        shadowOf(audioManager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        val reports = Reports()
+
+        player.play(file, 0.8f, reports)
+        idle()
+        assertTrue(tracks.isEmpty())
+        assertEquals(0 to listOf(true), reports.failed to reports.held)
+
+        player.setRate(1.5f)
+        focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(1.5f, tracks.single().speed, 0f)
+        assertTrue(player.isPlaying)
+    }
+
+    @Test
+    fun `a voice paused before a call lets it start is still paused after it`() {
+        shadowOf(audioManager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_DELAYED)
+        player.play(file, 0.8f, Reports())
+        player.pause()
+
+        focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(tracks.isEmpty())
+
+        player.resume()
+        assertTrue(player.isPlaying)
+    }
+
     @Test
     fun `a permanent focus loss stops the voice, reports it ended, and the next play asks for focus again`() {
         val reports = Reports()
@@ -266,7 +360,7 @@ class WayVoicePlayerTest {
     }
 
     @Test
-    fun `the rate outlives the walk, so the next walk's first voice starts at the last one (iOS C-D5, pilgrim-ios #105)`() {
+    fun `the rate carries from one voice to the next`() {
         player.play(file, 0.8f, Reports())
         player.setRate(2f)
         assertEquals(2f, tracks.single().speed, 0f)

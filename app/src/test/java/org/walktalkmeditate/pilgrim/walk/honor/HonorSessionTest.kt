@@ -117,7 +117,7 @@ class HonorSessionTest {
 
         // The golden traces' straight-42n, inputs 0–3: start on the default open
         // gates, pause on bind's not-yet-recording status, resume when it lands.
-        assertEquals(listOf("duck", "play voice-1 1.0", "pause", "resume"), ports.voiceCalls())
+        assertEquals(listOf("rate 1.0", "duck", "play voice-1 1.0", "pause", "resume"), ports.voiceCalls())
         val voice = row(walk, "voice-1")
         assertTrue(voice.heard)
         assertNotNull(voice.reachedAt)
@@ -159,14 +159,14 @@ class HonorSessionTest {
 
         session.begin(walk, trailhead())
 
-        assertEquals(emptyList<String>(), ports.voiceCalls())
+        assertEquals(listOf("rate 1.0"), ports.voiceCalls())
         val voice = row(walk, "voice-1")
         assertNotNull(voice.reachedAt)
         assertFalse(voice.heard)
         assertNull(voice.voiceStartedAt)
 
         session.walkTo(0.001, 0.002, 0.003, 0.004, 0.005)
-        assertEquals("the next voice plays at its spot", listOf("duck", "play voice-2 1.0"), ports.voiceCalls())
+        assertEquals("the next voice plays at its spot", listOf("rate 1.0", "duck", "play voice-2 1.0"), ports.voiceCalls())
     }
 
     @Test
@@ -295,6 +295,158 @@ class HonorSessionTest {
         session.awaitIdle()
 
         assertEquals(listOf("pause", "resume"), ports.voiceCalls())
+    }
+
+    @Test
+    fun `a voice the walker paused stays paused after a sitting (pilgrim-ios #101)`() = runBlocking {
+        val walk = h.startHonorWalk(way)
+        val ports = FakePorts()
+        val session = h.newSession(ports)
+        session.begin(walk, trailhead())
+        session.send(1, HonorCommand.PauseResume("voice-1"))
+        ports.clear()
+
+        h.controller.startMeditation()
+        session.awaitIdle()
+        h.controller.endMeditation()
+        session.awaitIdle()
+
+        assertEquals(emptyList<String>() to true, ports.voiceCalls() to dao.getSession(walk.id)!!.voicePaused)
+    }
+
+    @Test
+    fun `a voice the headphones paused stays paused after a recording`() = runBlocking {
+        val walk = h.startHonorWalk(way)
+        val ports = FakePorts()
+        val session = h.newSession(ports)
+        session.begin(walk, trailhead())
+        ports.pauseLatestForRoute()
+        session.awaitIdle()
+        ports.clear()
+
+        ports.gateFlow.value = HonorExternalGates(recording = true)
+        session.awaitIdle()
+        ports.gateFlow.value = HonorExternalGates()
+        session.awaitIdle()
+
+        assertEquals(emptyList<String>(), ports.voiceCalls())
+    }
+
+    /** Pulled out while the voice was already silent, the headphones still mean: not aloud. */
+    @Test
+    fun `a voice or a reply the headphones paused during a recording stays paused after it`() = runBlocking {
+        h.store.save(way)
+        h.store.setReply(way.id, originN = 1, relativePath = "recordings/replies/r1.wav")
+        h.writeRecording("recordings/replies/r1.wav")
+        val walk = h.startHonorWalk(way)
+        val ports = FakePorts()
+        val session = h.newSession(ports)
+        session.begin(walk, trailhead())
+
+        for (command in listOf(null, HonorCommand.PlayReply("voice-1"))) {
+            if (command != null) session.send(1, command)
+            ports.gateFlow.value = HonorExternalGates(recording = true)
+            session.awaitIdle()
+            ports.pauseLatestForRoute()
+            session.awaitIdle()
+            ports.clear()
+
+            ports.gateFlow.value = HonorExternalGates()
+            session.awaitIdle()
+
+            assertEquals("$command", emptyList<String>(), ports.voiceCalls())
+        }
+    }
+
+    /** 0.003 of a degree is 334 m, past the 300 m a voice is kept for. */
+    @Test
+    fun `a voice held by a call is let go once its place is far behind`() = runBlocking {
+        val walk = h.startHonorWalk(way)
+        val ports = FakePorts()
+        val session = h.newSession(ports)
+        session.begin(walk, trailhead())
+        ports.clear()
+
+        ports.gateFlow.value = HonorExternalGates(wayVoiceHeld = true, onCall = true)
+        session.awaitIdle()
+        session.walkTo(0.0, 0.001, 0.002, 0.003)
+
+        assertEquals(HonorVoiceEnd.DROPPED, row(walk, "voice-1").voiceEnd)
+        assertTrue("stop" in ports.voiceCalls())
+    }
+
+    /** It has no chip to bring it back, and the engine still counts the voice it cut off. */
+    @Test
+    fun `a reply the headphones cut off is over, so later voices still come`() = runBlocking {
+        h.store.save(way)
+        h.store.setReply(way.id, originN = 1, relativePath = "recordings/replies/r1.wav")
+        h.writeRecording("recordings/replies/r1.wav")
+        val walk = h.startHonorWalk(way)
+        val ports = FakePorts()
+        val session = h.newSession(ports)
+        session.begin(walk, trailhead())
+        session.send(1, HonorCommand.PlayReply("voice-1"))
+        ports.clear()
+
+        ports.pauseLatestForRoute()
+        session.awaitIdle()
+        assertEquals(listOf("stop", "restore"), ports.voiceCalls())
+        ports.clear()
+
+        session.walkTo(0.001, 0.002, 0.003, 0.004, 0.005)
+        assertEquals(listOf("duck", "play voice-2 1.0"), ports.voiceCalls())
+    }
+
+    /** The headphones just went: a voice passed meanwhile must not answer through the loudspeaker. */
+    @Test
+    fun `a voice waiting behind a reply stays quiet when the headphones cut it off`() = runBlocking {
+        h.store.save(way)
+        h.store.setReply(way.id, originN = 1, relativePath = "recordings/replies/r1.wav")
+        h.writeRecording("recordings/replies/r1.wav")
+        val walk = h.startHonorWalk(way)
+        val ports = FakePorts()
+        val session = h.newSession(ports)
+        session.begin(walk, trailhead())
+        session.send(1, HonorCommand.PlayReply("voice-1"))
+        session.walkTo(0.001, 0.002, 0.003, 0.004, 0.005)
+        assertEquals("precondition: voice-2 waits", 0, row(walk, "voice-2").queuePosition)
+        ports.clear()
+
+        ports.pauseLatestForRoute()
+        session.awaitIdle()
+        session.walkTo(0.0051)
+        assertEquals(listOf("stop", "restore"), ports.voiceCalls())
+
+        session.send(2, HonorCommand.TogglePlayback("voice-1"))
+        ports.finishLatest()
+        session.awaitIdle()
+        assertTrue("the walker chose to listen again", "play voice-2 1.0" in ports.voiceCalls())
+    }
+
+    @Test
+    fun `a replay and your reply answer to the gates with no voice of the engine's (pilgrim-ios #101)`() = runBlocking {
+        h.store.save(way)
+        h.store.setReply(way.id, originN = 1, relativePath = "recordings/replies/r1.wav")
+        h.writeRecording("recordings/replies/r1.wav")
+        val walk = h.startHonorWalk(way)
+        val ports = FakePorts()
+        val session = h.newSession(ports)
+        session.begin(walk, trailhead())
+        session.send(1, HonorCommand.Skip("voice-1"))
+
+        for ((seq, command) in listOf(
+            2L to HonorCommand.TogglePlayback("voice-1"),
+            3L to HonorCommand.PlayReply("voice-1"),
+        )) {
+            session.send(seq, command)
+            ports.clear()
+            ports.gateFlow.value = HonorExternalGates(recording = true)
+            session.awaitIdle()
+            ports.gateFlow.value = HonorExternalGates()
+            session.awaitIdle()
+            assertEquals("$command", listOf("pause", "resume"), ports.voiceCalls())
+        }
+        assertFalse("a reply is not the held voice", dao.getSession(walk.id)!!.voicePaused)
     }
 
     // The voice held still behind a prompt or a call (spec C §3.6–§3.7)
@@ -449,7 +601,7 @@ class HonorSessionTest {
     }
 
     @Test
-    fun `a cached process's next walk starts fresh, carrying nothing but the player's rate`() = runBlocking {
+    fun `a cached process's next walk starts fresh, at the rate its button reads (pilgrim-ios #105)`() = runBlocking {
         val ports = FakePorts()
         val session = h.newSession(ports)
         val first = h.startHonorWalk(way)
@@ -467,8 +619,7 @@ class HonorSessionTest {
         val second = h.startHonorWalk(way)
         assertEquals(HonorSessionStart.Started(revived = false), session.begin(second))
 
-        // The player keeps its rate across walks while the new walk reads 1x (pilgrim-ios #105).
-        assertEquals(emptyList<String>(), ports.voiceCalls())
+        assertEquals(listOf("rate 1.0"), ports.voiceCalls())
         val fresh = dao.getSession(second.id)!!
         assertEquals(1.0, fresh.voiceRate, 0.0)
         assertNull(fresh.startFrac)
@@ -476,7 +627,7 @@ class HonorSessionTest {
         assertEquals(HonorGlanceState(1_100, isOnWay = false, isArrived = false), session.glance.value)
 
         session.walkTo(0.0)
-        assertEquals(listOf("duck", "play voice-1 1.0"), ports.voiceCalls())
+        assertEquals(listOf("rate 1.0", "duck", "play voice-1 1.0"), ports.voiceCalls())
     }
 
     // Arrival
