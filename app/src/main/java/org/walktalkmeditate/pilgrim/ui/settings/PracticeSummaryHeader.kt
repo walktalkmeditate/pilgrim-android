@@ -57,6 +57,7 @@ import org.walktalkmeditate.pilgrim.ui.settings.about.AboutSeasonHelpers
 import org.walktalkmeditate.pilgrim.ui.settings.about.Season
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
+import org.walktalkmeditate.pilgrim.ui.util.currentLocale
 
 /**
  * iOS-faithful summary header at the top of Settings. Mirrors
@@ -325,7 +326,7 @@ private fun meditationStatLine(totalMeditationSeconds: Long): String {
 @Composable
 private fun walkingSinceLine(firstWalkInstant: Instant?): String? {
     val instant = firstWalkInstant ?: return null
-    val formatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault())
+    val formatter = DateTimeFormatter.ofPattern("MMM yyyy", currentLocale())
     val dateText = formatter.format(instant.atZone(ZoneId.systemDefault()))
     return stringResource(R.string.practice_summary_walking_since, dateText)
 }

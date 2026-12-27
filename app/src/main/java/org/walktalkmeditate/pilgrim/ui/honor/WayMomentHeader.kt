@@ -25,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,6 +49,7 @@ import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.StageFormat
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
+import org.walktalkmeditate.pilgrim.ui.util.currentLocale
 import org.walktalkmeditate.pilgrim.ui.walk.WalkFormat
 import org.walktalkmeditate.pilgrim.ui.walk.map.WayGlyph
 import org.walktalkmeditate.pilgrim.ui.walk.map.wayGlyphSymbolName
@@ -259,7 +259,7 @@ fun WayMomentHeader(
     modifier: Modifier = Modifier,
 ) {
     val resources = LocalResources.current
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = currentLocale()
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.Top,

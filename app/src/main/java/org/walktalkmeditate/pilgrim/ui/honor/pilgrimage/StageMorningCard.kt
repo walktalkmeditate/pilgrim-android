@@ -30,7 +30,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -49,6 +48,7 @@ import org.walktalkmeditate.pilgrim.ui.theme.PilgrimCornerRadius
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
+import org.walktalkmeditate.pilgrim.ui.util.currentLocale
 import org.walktalkmeditate.pilgrim.ui.walk.WalkFormat
 
 /** iOS `StageMorningCardModel` (`StageMorningCard.swift:3-27@7c200bf`, pilgrimage-stage spec P4 §7.1). */
@@ -157,7 +157,7 @@ internal fun StageMorningCardContent(
     modifier: Modifier = Modifier,
 ) {
     val resources = LocalResources.current
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = currentLocale()
     Column(modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
