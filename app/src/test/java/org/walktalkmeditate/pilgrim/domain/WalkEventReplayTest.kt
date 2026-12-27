@@ -128,6 +128,33 @@ class WalkEventReplayTest {
     }
 
     @Test
+    fun `a second PAUSED leaves the open pause counting from the first`() {
+        val totals = replayWalkEventTotals(
+            events = listOf(
+                Event(1_000L, WalkEventType.PAUSED),
+                Event(3_000L, WalkEventType.PAUSED),
+                Event(5_000L, WalkEventType.RESUMED),
+            ),
+            closeAt = null,
+        )
+
+        assertEquals(4_000L, totals.totalPausedMillis)
+    }
+
+    @Test
+    fun `a pause still open began at its first PAUSED`() {
+        val totals = replayWalkEventTotals(
+            events = listOf(
+                Event(1_000L, WalkEventType.PAUSED),
+                Event(3_000L, WalkEventType.PAUSED),
+            ),
+            closeAt = null,
+        )
+
+        assertEquals(1_000L, totals.pendingPauseAt)
+    }
+
+    @Test
     fun `negative delta coerced to zero for clock skew protection`() {
         val totals = replayWalkEventTotals(
             events = listOf(

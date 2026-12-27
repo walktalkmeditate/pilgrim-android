@@ -4,7 +4,8 @@ package org.walktalkmeditate.pilgrim.data.walk
 import org.walktalkmeditate.pilgrim.data.entity.SealNumbers
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
-import org.walktalkmeditate.pilgrim.domain.WalkEventType
+import org.walktalkmeditate.pilgrim.domain.ClosedPause
+import org.walktalkmeditate.pilgrim.domain.pairPauses
 
 /**
  * Pure math shared by the cache writer ([WalkMetricsCache]), the
@@ -76,39 +77,18 @@ internal object WalkMetricsMath {
     data class PauseSpan(val startMs: Long, val durationMillis: Long)
 
     /**
-     * The single PAUSED/RESUMED pairing automaton: the first PAUSED
-     * opens a span, its RESUMED closes it, an unmatched RESUMED is
-     * ignored, and an unpaired trailing PAUSED closes at the walk's
-     * `endTimestamp` — dropped entirely while the walk is still open
-     * (closed pairs are still returned for open walks). Shared by
+     * The walk's pauses, paired by [pairPauses]. One still open closes at
+     * the walk's `endTimestamp`, and is dropped while the walk is still
+     * open (closed pairs are still returned for open walks). Shared by
      * [activeDurationMillis], the share payload's pauses, and the prompt
      * pipeline's pause-context builder so they can never drift.
      */
     fun pauseSpans(walk: Walk, events: List<WalkEvent>): List<PauseSpan> {
-        val spans = mutableListOf<PauseSpan>()
-        var pausedSinceMs: Long? = null
-        for (event in events.sortedBy { it.timestamp }) {
-            when (event.eventType) {
-                WalkEventType.PAUSED -> if (pausedSinceMs == null) pausedSinceMs = event.timestamp
-                WalkEventType.RESUMED -> {
-                    val pausedAt = pausedSinceMs ?: continue
-                    spans += PauseSpan(
-                        startMs = pausedAt,
-                        durationMillis = (event.timestamp - pausedAt).coerceAtLeast(0L),
-                    )
-                    pausedSinceMs = null
-                }
-                else -> Unit
-            }
-        }
+        val pauses = pairPauses(events.sortedBy { it.timestamp })
         val end = walk.endTimestamp
-        val pausedAt = pausedSinceMs
-        if (end != null && pausedAt != null) {
-            spans += PauseSpan(
-                startMs = pausedAt,
-                durationMillis = (end - pausedAt).coerceAtLeast(0L),
-            )
+        val last = pauses.openSince?.let { start -> end?.let { ClosedPause(start, it) } }
+        return (pauses.closed + listOfNotNull(last)).map {
+            PauseSpan(startMs = it.start, durationMillis = (it.end - it.start).coerceAtLeast(0L))
         }
-        return spans
     }
 }
