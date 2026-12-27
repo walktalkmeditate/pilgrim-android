@@ -138,6 +138,74 @@ class SoundscapeLevelTest {
     }
 
     @Test
+    fun `muting fades to silence over a second and a half, and unmuting fades back to the walker's level (iOS toggleMute)`() {
+        walkerAt(0.4f)
+
+        level.setMuted(true)
+        idleFor(750)
+        assertTrue("halfway down, got ${knob.volume}", knob.volume!! in 0.1f..0.3f)
+        idleFor(800)
+        assertEquals(0f, knob.volume!!, 1e-6f)
+
+        level.setMuted(false)
+        idleFor(750)
+        assertTrue("halfway up, got ${knob.volume}", knob.volume!! in 0.1f..0.3f)
+        idleFor(800)
+        assertEquals(0.4f, knob.volume!!, 1e-6f)
+    }
+
+    @Test
+    fun `while muted no duck, restore or new walker level is heard, and unmuting lands on the latest level`() {
+        walkerAt(0.4f)
+        level.setMuted(true)
+        idleFor(1_600)
+
+        level.onMayDuck(true)
+        level.onMayDuck(false)
+        level.holdDuck(0.15f)
+        idleFor(600)
+        level.releaseDuck(0.4f)
+        idleFor(600)
+        walkerAt(0.6f)
+        assertEquals(0f, knob.volume!!, 0f)
+
+        level.setMuted(false)
+        idleFor(1_600)
+        assertEquals(0.6f, knob.volume!!, 1e-6f)
+    }
+
+    @Test
+    fun `the guide's dip ending as the mute pauses it neither lifts the sound nor cuts the fade short`() {
+        walkerAt(0.4f)
+        level.onMayDuck(true)
+
+        level.setMuted(true)
+        idleFor(100)
+        level.onMayDuck(false)
+        assertTrue("rose to ${knob.volume}", knob.volume!! <= 0.12f)
+        idleFor(700)
+        assertTrue("still fading, got ${knob.volume}", knob.volume!! > 0.03f)
+        idleFor(800)
+        assertEquals(0f, knob.volume!!, 1e-6f)
+    }
+
+    @Test
+    fun `a soundscape that starts while muted starts silent`() {
+        walkerAt(0.4f)
+        knob.player = false
+        level.setMuted(true)
+        idle()
+
+        knob.player = true
+        level.onPlay()
+        assertEquals(0f, knob.volume!!, 0f)
+
+        level.setMuted(false)
+        idleFor(1_600)
+        assertEquals(0.4f, knob.volume!!, 1e-6f)
+    }
+
+    @Test
     fun `the soundscape player's target follows a Way voice's duck, and a soundscape start overwrites it (iOS C-D4)`() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val player = ExoPlayerSoundscapePlayer(context, context.getSystemService(AudioManager::class.java))

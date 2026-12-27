@@ -6,10 +6,10 @@ import android.os.SystemClock
 
 /**
  * The soundscape's volume, decided on [handler]'s looper: the walker's
- * level, the dip under another consumer's may-duck request, and a Way
- * voice's duck ([WayVoiceSoundscapeDuck]). With no Way voice it does what
- * the player always did: the walker's level, dipped at once to
- * [DUCK_FRACTION] of it and restored at once.
+ * level, the dip under another consumer's may-duck request, a Way
+ * voice's duck ([WayVoiceSoundscapeDuck]), and the mute over them all.
+ * With no Way voice it does what the player always did: the walker's
+ * level, dipped at once to [DUCK_FRACTION] of it and restored at once.
  *
  * A Way voice's duck is iOS's: an absolute level ramped over
  * [DUCK_RAMP_MS] and held, while may-duck changes only record themselves
@@ -39,6 +39,7 @@ internal class SoundscapeLevel(
     var targetVolume: Float = FULL_VOLUME
         private set
 
+    private var muted = false
     private var mayDucked = false
     private var wayVoiceHold = false
     private var ramp: Ramp? = null
@@ -48,6 +49,7 @@ internal class SoundscapeLevel(
         userVolume = volume
         targetVolume = volume
         handler.post {
+            if (muted) return@post
             cancelRamp()
             knob.set(volume)
         }
@@ -62,7 +64,7 @@ internal class SoundscapeLevel(
         targetVolume = userVolume
         wayVoiceHold = false
         cancelRamp()
-        knob.set(userVolume)
+        knob.set(if (muted) 0f else userVolume)
     }
 
     /** The focus was granted afresh or given up: no other consumer's duck is in force. */
@@ -73,7 +75,7 @@ internal class SoundscapeLevel(
     /** Another consumer's may-duck request began, or ended with the regain. */
     fun onMayDuck(ducked: Boolean) {
         mayDucked = ducked
-        if (wayVoiceHold) return
+        if (muted || wayVoiceHold) return
         val level = levelFor(targetVolume)
         if (ramp != null) rampTo(level) else knob.set(level)
     }
@@ -83,7 +85,7 @@ internal class SoundscapeLevel(
         targetVolume = level
         handler.post {
             wayVoiceHold = true
-            rampTo(levelFor(level))
+            if (!muted) rampTo(levelFor(level))
         }
     }
 
@@ -92,7 +94,20 @@ internal class SoundscapeLevel(
         targetVolume = level
         handler.post {
             wayVoiceHold = false
-            rampTo(levelFor(level))
+            if (!muted) rampTo(levelFor(level))
+        }
+    }
+
+    /**
+     * Any thread. iOS `toggleMute`: fades to silence, or back to
+     * [targetVolume], over [MUTE_RAMP_MS]. While muted, levels and ducks
+     * only record themselves, as iOS's `setVolume` does.
+     */
+    fun setMuted(on: Boolean) {
+        handler.post {
+            if (muted == on) return@post
+            muted = on
+            rampTo(levelFor(targetVolume), MUTE_RAMP_MS)
         }
     }
 
@@ -101,22 +116,30 @@ internal class SoundscapeLevel(
         ramp = null
     }
 
-    private fun levelFor(target: Float): Float =
-        if (mayDucked && !wayVoiceHold) (target * DUCK_FRACTION).coerceIn(0f, 1f) else target
+    private fun levelFor(target: Float): Float = when {
+        muted -> 0f
+        mayDucked && !wayVoiceHold -> (target * DUCK_FRACTION).coerceIn(0f, 1f)
+        else -> target
+    }
 
     /** From wherever the volume is now, as iOS's `setVolume(_:fadeDuration:)` replacing a fade does. */
-    private fun rampTo(level: Float) {
+    private fun rampTo(level: Float, durationMs: Long = DUCK_RAMP_MS) {
         cancelRamp()
         val from = knob.get() ?: return
-        val next = Ramp(from = from, to = level, startedAt = SystemClock.uptimeMillis())
+        val next = Ramp(from = from, to = level, startedAt = SystemClock.uptimeMillis(), durationMs = durationMs)
         ramp = next
         handler.postDelayed(next, RAMP_STEP_MS)
     }
 
-    private inner class Ramp(val from: Float, val to: Float, val startedAt: Long) : Runnable {
+    private inner class Ramp(
+        val from: Float,
+        val to: Float,
+        val startedAt: Long,
+        val durationMs: Long,
+    ) : Runnable {
         override fun run() {
             if (ramp !== this) return
-            val progress = ((SystemClock.uptimeMillis() - startedAt).toFloat() / DUCK_RAMP_MS).coerceIn(0f, 1f)
+            val progress = ((SystemClock.uptimeMillis() - startedAt).toFloat() / durationMs).coerceIn(0f, 1f)
             knob.set(from + (to - from) * progress)
             if (progress < 1f) {
                 handler.postDelayed(this, RAMP_STEP_MS)
@@ -142,6 +165,9 @@ internal class SoundscapeLevel(
 
         /** iOS `setVolume(_, animated: true)` fades over 0.5 s (`SoundscapePlayer.swift:117-125@7c200bf`). */
         const val DUCK_RAMP_MS = 500L
+
+        /** iOS `toggleMute` fades over 1.5 s (`SoundscapePlayer.swift:127-135@09e1979`). */
+        const val MUTE_RAMP_MS = 1_500L
 
         const val RAMP_STEP_MS = 20L
     }
