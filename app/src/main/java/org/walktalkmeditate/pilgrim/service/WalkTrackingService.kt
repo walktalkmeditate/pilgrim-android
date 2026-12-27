@@ -125,6 +125,12 @@ class WalkTrackingService : Service() {
     private var notificationJob: Job? = null
     private var stepFlushJob: Job? = null
 
+    /** Starts delivered while [locationJob] runs, used only if the one it began with has no walk. Main thread only. */
+    private val startsBehind = ArrayDeque<TrackerStartExtras>()
+
+    /** The latest start of any kind: stopping by it leaves the service up for one still on its way. */
+    private var lastStartId = 0
+
     /**
      * Latch: true once the controller has emitted any in-progress state
      * (Active|Paused|Meditating) since the service started observing.
@@ -154,6 +160,7 @@ class WalkTrackingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (val action = intent?.action) {
             ACTION_START -> startTracking(intent, redelivered = flags and START_FLAG_REDELIVERY != 0)
             ACTION_PAUSE,
@@ -256,17 +263,21 @@ class WalkTrackingService : Service() {
     }
 
     private fun startTracking(startIntent: Intent?, redelivered: Boolean) {
-        // Re-entrant START intents are a no-op: if the pipeline is already
-        // live, cancelling and relaunching would race the old subscription's
-        // awaitClose cleanup against the new one's subscribe and produce
-        // duplicate route samples in the window between.
-        if (locationJob?.isActive == true) return
-
         // Absent (legacy intent, notification revival) or unknown mode
         // values collapse to Wander. Restored walks ignore the extras
         // entirely — their mode is re-derived from the persisted marker.
         val honorEnabled = releaseFlags.get().honor
         val extras = startExtrasFrom(startIntent, honorEnabled, redelivered)
+        // Re-entrant START intents never relaunch a live pipeline:
+        // cancelling and relaunching would race the old subscription's
+        // awaitClose cleanup against the new one's subscribe and produce
+        // duplicate route samples in the window between. They count only
+        // if the start being resolved turns out to have no walk.
+        if (locationJob?.isActive == true) {
+            startsBehind += extras
+            return
+        }
+        startsBehind.clear()
         // The gates hold before the session, and the arbiter it builds, read
         // them: what this process knew of the UI's gates is stale once a
         // pipeline (re)starts, until the UI answers the session's bumped
@@ -278,7 +289,6 @@ class WalkTrackingService : Service() {
         if (SeekPlacement.of(honorEnabled) == SeekPlacement.TRACKER) {
             seekSession = seekSessionProvider.get()
         }
-        honorGlanceUnits = extras.honorGlanceUnits
 
         // API 34+ rejects startForeground(type=location) with SecurityException
         // if FINE location isn't granted at that moment; API 33+ silently
@@ -334,10 +344,12 @@ class WalkTrackingService : Service() {
             // start carrying a Begin-minted uuid is resolved against
             // Room before anything is inserted (WalkTrackingStarter).
             val starter = WalkTrackingStarter(controller, repository, honorSession, seekSession, ::lastKnownFix)
-            if (!starter.resolve(extras)) {
-                stopSelf()
+            val tracked = starter.resolveInTurn(extras) { startsBehind.removeFirstOrNull() }
+            if (tracked == null) {
+                stopSelf(lastStartId)
                 return@launch
             }
+            honorGlanceUnits = tracked.honorGlanceUnits
             // After the restore and the start decision, as the whisper
             // auto-player is wired: the session replaces any session a
             // cached process still holds.
@@ -356,6 +368,9 @@ class WalkTrackingService : Service() {
             }
         }
 
+        // Still running when a start with no walk left the service up for the next one.
+        notificationJob?.cancel()
+        stepFlushJob?.cancel()
         notificationJob = scope.launch {
             // Observe controller state AND units preference: a Settings
             // toggle from Metric→Imperial mid-walk must re-render the

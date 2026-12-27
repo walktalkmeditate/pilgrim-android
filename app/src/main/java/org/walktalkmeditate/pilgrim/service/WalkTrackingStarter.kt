@@ -50,6 +50,19 @@ internal class WalkTrackingStarter(
     private val lastKnownFix: suspend () -> LocationPoint?,
 ) {
 
+    /**
+     * [resolve] for [first] and, while no walk comes of it, for each start
+     * that reached the service behind it. After a kill the OS delivers the
+     * replayed start just ahead of the one the walker has made since.
+     *
+     * @return the start whose walk is tracked; null when the service should stop.
+     */
+    suspend fun resolveInTurn(first: TrackerStartExtras, next: () -> TrackerStartExtras?): TrackerStartExtras? {
+        var start: TrackerStartExtras? = first
+        while (start != null && !resolve(start)) start = next()
+        return start
+    }
+
     /** @return false when no walk is left to track and the service should stop. */
     suspend fun resolve(extras: TrackerStartExtras): Boolean {
         val currentState = controller.state.value
@@ -119,7 +132,9 @@ internal class WalkTrackingStarter(
 
     private suspend fun startFresh(request: WalkStartRequest, redelivered: Boolean): Boolean {
         val uuid = request.walkUuid
-        val existing = uuid?.let { repository.walkByUuid(it) }
+        // The restore can fail as well as find nothing. A replay stops the
+        // service, so it asks Room itself before calling the walk over.
+        val existing = uuid?.let { repository.walkByUuid(it) } ?: if (redelivered) repository.getActiveWalk() else null
         val hasMarker = uuid != null && existing == null && repository.hasHonorMarker(uuid)
         return when (decideFreshStart(existing, hasMarker, redelivered)) {
             WalkTrackingService.FreshStartAction.Insert -> {
