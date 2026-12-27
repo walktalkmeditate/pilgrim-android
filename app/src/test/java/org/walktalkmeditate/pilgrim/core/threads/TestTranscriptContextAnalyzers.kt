@@ -17,13 +17,18 @@ import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
  * fake analysis behavior — construct one of these rather than a bespoke
  * fake per file (the U7 edit-path wiring's shared write path, BEH-59
  * carry, needed this in four separate ViewModel test files).
+ *
+ * A test that reads the store itself passes its own as [store], since
+ * the app has only one. A second store over the same directory sweeps
+ * the first one's temp file on its first access, and a save caught
+ * mid-write is lost.
  */
 fun realTranscriptContextAnalyzerForTests(
     context: Context,
     preferences: ThreadsPreferencesRepository = FakeThreadsPreferencesRepository(),
+    store: TranscriptContextStore = threadsStoreForTests(context),
 ): TranscriptContextAnalyzer {
-    val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
-    val store = TranscriptContextStore(context, json)
+    val json = threadsJsonForTests()
     val environment = ThreadsAnalysisEnvironment(context, WordNetLexicon(context, json))
     val languageClient = MlKitLanguageIdClient(
         object : LanguageIdentifierGateway {
@@ -48,9 +53,8 @@ fun realThreadsDossierBuilderForTests(
     db: PilgrimDatabase,
     preferences: ThreadsPreferencesRepository = FakeThreadsPreferencesRepository(),
 ): ThreadsDossierBuilder {
-    val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
-    val store = TranscriptContextStore(context, json)
-    val analyzer = realTranscriptContextAnalyzerForTests(context, preferences)
+    val store = threadsStoreForTests(context)
+    val analyzer = realTranscriptContextAnalyzerForTests(context, preferences, store)
     return ThreadsDossierBuilder(
         store = store,
         analyzer = analyzer,
@@ -62,3 +66,7 @@ fun realThreadsDossierBuilderForTests(
         altitudeSampleDao = db.altitudeSampleDao(),
     )
 }
+
+private fun threadsJsonForTests() = Json { ignoreUnknownKeys = true; explicitNulls = false }
+
+private fun threadsStoreForTests(context: Context) = TranscriptContextStore(context, threadsJsonForTests())
