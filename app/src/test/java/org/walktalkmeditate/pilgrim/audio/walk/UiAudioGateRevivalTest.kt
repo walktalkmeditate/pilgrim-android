@@ -31,6 +31,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags
 import org.walktalkmeditate.pilgrim.data.TestRealTimeDispatcher
+import org.walktalkmeditate.pilgrim.data.sounds.FakeSoundsPreferencesRepository
 import org.walktalkmeditate.pilgrim.service.WalkTrackingService
 import org.walktalkmeditate.pilgrim.walk.WalkActionPublisher
 import org.walktalkmeditate.pilgrim.walk.honor.HonorHapticsPort
@@ -71,7 +72,7 @@ class UiAudioGateRevivalTest {
     private inner class Tracker {
         val gate = UiAudioGate(CoroutineScope(StandardTestDispatcher(waits)), UiAudioGate.REFRESH_WAIT_MILLIS)
         val player = FakeWayVoicePlayer(audioLog())
-        val arbiter = WalkAudioArbiter(player, FakeWayVoiceSoundscape(audioLog()), AudibleWhisperPlayer(audioLog()), gate, arbiterScope)
+        val arbiter = WalkAudioArbiter(player, FakeWayVoiceSoundscape(audioLog()), AudibleWhisperPlayer(audioLog()), gate, FakeSoundsPreferencesRepository(), arbiterScope)
         val session = HonorSession(
             database = h.db,
             wayStore = h.store,

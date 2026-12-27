@@ -40,6 +40,8 @@ class DataStoreSoundsPreferencesRepository @Inject constructor(
     override val bellHapticEnabled: StateFlow<Boolean> = boolFlow(KEY_BELL_HAPTIC_ENABLED, DEFAULT_BELL_HAPTIC_ENABLED)
     override val bellVolume: StateFlow<Float> = floatFlow(KEY_BELL_VOLUME, DEFAULT_BELL_VOLUME)
     override val soundscapeVolume: StateFlow<Float> = floatFlow(KEY_SOUNDSCAPE_VOLUME, DEFAULT_SOUNDSCAPE_VOLUME)
+    override val voiceGuideVolume: StateFlow<Float> = floatFlow(KEY_VOICE_GUIDE_VOLUME, DEFAULT_VOICE_GUIDE_VOLUME)
+    override val voiceGuideDuckLevel: StateFlow<Float> = floatFlow(KEY_VOICE_GUIDE_DUCK_LEVEL, DEFAULT_VOICE_GUIDE_DUCK_LEVEL)
     override val walkStartBellId: StateFlow<String?> = nullableStringFlow(KEY_WALK_START_BELL_ID)
     override val walkEndBellId: StateFlow<String?> = nullableStringFlow(KEY_WALK_END_BELL_ID)
     override val meditationStartBellId: StateFlow<String?> = nullableStringFlow(KEY_MEDITATION_START_BELL_ID)
@@ -60,6 +62,14 @@ class DataStoreSoundsPreferencesRepository @Inject constructor(
 
     override suspend fun setSoundscapeVolume(value: Float) {
         dataStore.edit { it[KEY_SOUNDSCAPE_VOLUME] = value }
+    }
+
+    override suspend fun setVoiceGuideVolume(value: Float) {
+        dataStore.edit { it[KEY_VOICE_GUIDE_VOLUME] = value }
+    }
+
+    override suspend fun setVoiceGuideDuckLevel(value: Float) {
+        dataStore.edit { it[KEY_VOICE_GUIDE_DUCK_LEVEL] = value }
     }
 
     override suspend fun setWalkStartBellId(value: String?) {
@@ -139,6 +149,8 @@ class DataStoreSoundsPreferencesRepository @Inject constructor(
         val KEY_MEDITATION_START_BELL_ID = stringPreferencesKey("meditationStartBellId")
         val KEY_SOUNDS_ENABLED = booleanPreferencesKey("soundsEnabled")
         val KEY_SOUNDSCAPE_VOLUME = floatPreferencesKey("soundscapeVolume")
+        val KEY_VOICE_GUIDE_DUCK_LEVEL = floatPreferencesKey("voiceGuideDuckLevel")
+        val KEY_VOICE_GUIDE_VOLUME = floatPreferencesKey("voiceGuideVolume")
         val KEY_WALK_END_BELL_ID = stringPreferencesKey("walkEndBellId")
         val KEY_WALK_START_BELL_ID = stringPreferencesKey("walkStartBellId")
 
@@ -146,6 +158,8 @@ class DataStoreSoundsPreferencesRepository @Inject constructor(
         const val DEFAULT_BELL_HAPTIC_ENABLED = true
         const val DEFAULT_BELL_VOLUME = 0.7f
         const val DEFAULT_SOUNDSCAPE_VOLUME = 0.4f
+        const val DEFAULT_VOICE_GUIDE_VOLUME = 0.8f
+        const val DEFAULT_VOICE_GUIDE_DUCK_LEVEL = 0.15f
         const val DEFAULT_BREATH_RHYTHM = 0 // BreathRhythm.DEFAULT_ID
     }
 }

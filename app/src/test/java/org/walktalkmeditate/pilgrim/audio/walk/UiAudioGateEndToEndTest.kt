@@ -21,6 +21,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags
+import org.walktalkmeditate.pilgrim.data.sounds.FakeSoundsPreferencesRepository
 import org.walktalkmeditate.pilgrim.service.WalkTrackingService
 import org.walktalkmeditate.pilgrim.walk.WalkActionPublisher
 
@@ -69,7 +70,7 @@ class UiAudioGateEndToEndTest {
             scope = backgroundScope,
         )
         ui.start()
-        val arbiter = WalkAudioArbiter(player, soundscape, whispers, gate, backgroundScope)
+        val arbiter = WalkAudioArbiter(player, soundscape, whispers, gate, FakeSoundsPreferencesRepository(), backgroundScope)
         assertEquals(UiAudioGates(), gate.gates.value)
         log.clear()
         return ui to Tracker(gate, arbiter)
@@ -101,8 +102,7 @@ class UiAudioGateEndToEndTest {
             log.clear()
 
             ui.onPromptLevel(true)
-            assertEquals("paused before the prompt's first sound", listOf("stop whisper", "pause"), log)
-            assertTrue(soundscape.held)
+            assertEquals("paused before the prompt's first sound", listOf("stop whisper", "pause", "hold 0.15"), log)
 
             log.clear()
             ui.onPromptLevel(false)

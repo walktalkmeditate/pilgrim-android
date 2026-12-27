@@ -36,7 +36,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.data.voiceguide.VoiceGuidePackState
 import org.walktalkmeditate.pilgrim.ui.design.PilgrimDetailScaffold
+import org.walktalkmeditate.pilgrim.ui.settings.VolumeRow
+import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
+import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
 
 @Composable
 fun VoiceGuidePickerScreen(
@@ -45,6 +48,8 @@ fun VoiceGuidePickerScreen(
     viewModel: VoiceGuidePickerViewModel = hiltViewModel(),
 ) {
     val packs by viewModel.packStates.collectAsStateWithLifecycle()
+    val guideVolume by viewModel.guideVolume.collectAsStateWithLifecycle()
+    val duckLevel by viewModel.duckLevel.collectAsStateWithLifecycle()
 
     PilgrimDetailScaffold(
         title = stringResource(R.string.voice_guide_picker_title),
@@ -52,7 +57,11 @@ fun VoiceGuidePickerScreen(
     ) { padding ->
         VoiceGuidePickerContent(
             packs = packs,
+            guideVolume = guideVolume,
+            duckLevel = duckLevel,
             onOpenPack = onOpenPack,
+            onSetGuideVolume = viewModel::setGuideVolume,
+            onSetDuckLevel = viewModel::setDuckLevel,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
@@ -63,7 +72,11 @@ fun VoiceGuidePickerScreen(
 @Composable
 internal fun VoiceGuidePickerContent(
     packs: List<VoiceGuidePackState>,
+    guideVolume: Float,
+    duckLevel: Float,
     onOpenPack: (String) -> Unit,
+    onSetGuideVolume: (Float) -> Unit,
+    onSetDuckLevel: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (packs.isEmpty()) {
@@ -85,8 +98,47 @@ internal fun VoiceGuidePickerContent(
             VoiceGuidePackRow(state = state, onClick = { onOpenPack(state.pack.id) })
             HorizontalDivider(color = pilgrimColors.fog.copy(alpha = 0.25f))
         }
+        item(key = VOLUME_SECTION_KEY) {
+            VolumeSection(guideVolume, duckLevel, onSetGuideVolume, onSetDuckLevel)
+        }
     }
 }
+
+/** iOS `volumeSection` (`VoiceGuideSettingsView.swift:93-129@09e1979`). Honor's Way voices play by both levels too. */
+@Composable
+private fun VolumeSection(
+    guideVolume: Float,
+    duckLevel: Float,
+    onSetGuideVolume: (Float) -> Unit,
+    onSetDuckLevel: (Float) -> Unit,
+) {
+    Column(
+        modifier = Modifier.padding(PilgrimSpacing.normal),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.settings_section_volume),
+            style = pilgrimType.caption,
+            color = pilgrimColors.fog,
+        )
+        VolumeRow(
+            label = stringResource(R.string.voice_guide_volume_title),
+            volume = guideVolume,
+            onChange = onSetGuideVolume,
+            testTag = VOICE_GUIDE_VOLUME_SLIDER_TAG,
+        )
+        VolumeRow(
+            label = stringResource(R.string.voice_guide_duck_title),
+            volume = duckLevel,
+            onChange = onSetDuckLevel,
+            testTag = VOICE_GUIDE_DUCK_SLIDER_TAG,
+        )
+    }
+}
+
+private const val VOLUME_SECTION_KEY = "volume"
+internal const val VOICE_GUIDE_VOLUME_SLIDER_TAG = "VoiceGuide.volume"
+internal const val VOICE_GUIDE_DUCK_SLIDER_TAG = "VoiceGuide.duckLevel"
 
 @Composable
 private fun VoiceGuidePackRow(

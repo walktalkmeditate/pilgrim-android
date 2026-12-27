@@ -213,6 +213,10 @@ class SettingsViewModelSoundsTest {
         override suspend fun setBellVolume(value: Float) = Unit
         override val soundscapeVolume: StateFlow<Float> = MutableStateFlow(0.4f).asStateFlow()
         override suspend fun setSoundscapeVolume(value: Float) = Unit
+        override val voiceGuideVolume: StateFlow<Float> = MutableStateFlow(0.8f).asStateFlow()
+        override suspend fun setVoiceGuideVolume(value: Float) = Unit
+        override val voiceGuideDuckLevel: StateFlow<Float> = MutableStateFlow(0.15f).asStateFlow()
+        override suspend fun setVoiceGuideDuckLevel(value: Float) = Unit
         override val walkStartBellId: StateFlow<String?> = MutableStateFlow<String?>(null).asStateFlow()
         override suspend fun setWalkStartBellId(value: String?) = Unit
         override val walkEndBellId: StateFlow<String?> = MutableStateFlow<String?>(null).asStateFlow()

@@ -21,13 +21,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -45,6 +42,7 @@ import org.walktalkmeditate.pilgrim.ui.settings.SettingNavRow
 import org.walktalkmeditate.pilgrim.ui.settings.SettingToggle
 import org.walktalkmeditate.pilgrim.ui.settings.SettingsAction
 import org.walktalkmeditate.pilgrim.ui.settings.SettingsDivider
+import org.walktalkmeditate.pilgrim.ui.settings.VolumeRow
 import org.walktalkmeditate.pilgrim.ui.settings.settingsCard
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
@@ -464,59 +462,6 @@ private fun VolumeSection(
             volume = soundscapeVolume,
             onChange = onSetSoundscapeVolume,
             testTag = SOUNDS_SOUNDSCAPE_VOLUME_SLIDER_TAG,
-        )
-    }
-}
-
-@Composable
-private fun VolumeRow(
-    label: String,
-    volume: Float,
-    onChange: (Float) -> Unit,
-    testTag: String,
-) {
-    // Hold a local drag-state so onValueChange updates only Compose
-    // state. The DataStore write fires once on `onValueChangeFinished`
-    // — without this, every drag tick (dozens per gesture) would
-    // dispatch a `viewModelScope.launch { dataStore.edit { } }`,
-    // hammering the I/O bus and visually lagging the slider on
-    // low-end devices under battery saver. Re-sync local with the
-    // VM value when it changes externally (live re-emit on toggle
-    // OFF/ON, rotation, etc.).
-    var dragValue by remember(volume) { mutableStateOf(volume) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row {
-            Text(
-                text = label,
-                style = pilgrimType.body,
-                color = pilgrimColors.ink,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = stringResource(
-                    R.string.settings_volume_percent_format,
-                    (dragValue * 100f).toInt(),
-                ),
-                style = pilgrimType.caption,
-                color = pilgrimColors.fog,
-            )
-        }
-        // M3 Slider has no direct `tint(.stone)` equivalent; use
-        // SliderDefaults.colors with stone for the thumb + active
-        // track and parchmentTertiary for the inactive track to
-        // approximate iOS's flat stone tint on parchment.
-        Slider(
-            value = dragValue,
-            onValueChange = { dragValue = it },
-            onValueChangeFinished = { onChange(dragValue) },
-            valueRange = 0f..1f,
-            steps = 19,
-            colors = SliderDefaults.colors(
-                thumbColor = pilgrimColors.stone,
-                activeTrackColor = pilgrimColors.stone,
-                inactiveTrackColor = pilgrimColors.parchmentTertiary,
-            ),
-            modifier = Modifier.fillMaxWidth().testTag(testTag),
         )
     }
 }

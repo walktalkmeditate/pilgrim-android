@@ -28,13 +28,17 @@ import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesRepository
 
 /**
  * ExoPlayer-backed [VoiceGuidePlayer] with standalone
  * [AudioFocusRequest]. Per-play focus request using
  * `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` so the (future, Stage 5-F)
  * soundscape responds to the loss-listener by dipping its volume
- * — matches iOS's manual-ducking semantics.
+ * — matches iOS's manual-ducking semantics. In a walk the dip's level
+ * is the walker's own, taken by `:tracker`'s
+ * [org.walktalkmeditate.pilgrim.audio.walk.WalkAudioArbiter] as it hears
+ * the prompt start; the focus request still tells other apps.
  *
  * Standalone (not routed through [AudioFocusCoordinator]) because:
  *  1. The intent's spec calls for `GAIN_TRANSIENT_MAY_DUCK` while
@@ -64,6 +68,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class ExoPlayerVoiceGuidePlayer @Inject constructor(
     @ApplicationContext private val context: Context,
     private val audioManager: AudioManager,
+    private val soundsPreferences: SoundsPreferencesRepository,
 ) : VoiceGuidePlayer {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -75,6 +80,11 @@ class ExoPlayerVoiceGuidePlayer @Inject constructor(
     // focus request, and the current `onFinished` callback. All
     // writes and reads happen inside `mainHandler.post { ... }`.
     private var player: ExoPlayer? = null
+
+    /** Test-only: the volume the last prompt was started at. */
+    @androidx.annotation.VisibleForTesting
+    internal val volumeForTest: Float? get() = player?.volume
+
     private val activeFocusRequest = AtomicReference<AudioFocusRequest?>(null)
     private val pendingOnFinished = AtomicReference<(() -> Unit)?>(null)
     private val completionFired = AtomicBoolean(true) // "armed" only during a play
@@ -153,6 +163,7 @@ class ExoPlayerVoiceGuidePlayer @Inject constructor(
             }
 
             val p = player ?: createPlayer().also { player = it }
+            p.volume = soundsPreferences.voiceGuideVolume.value
             p.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
             p.prepare()
             p.play()

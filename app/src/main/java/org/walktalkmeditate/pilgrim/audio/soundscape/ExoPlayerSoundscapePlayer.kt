@@ -51,7 +51,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * SoundscapePlayer.swift:30-33 — crossfade keeps the session
  * active). When voice-guide fires `GAIN_TRANSIENT_MAY_DUCK`, the OS
  * sends `LOSS_TRANSIENT_CAN_DUCK` to our listener. **We manually
- * lower the player's volume** to [DUCK_VOLUME]; the OS does NOT
+ * lower the player's volume** to [SoundscapeLevel.DUCK_FRACTION]; the OS does NOT
  * auto-duck when we own focus via a standalone `AudioFocusRequest`
  * with `handleAudioFocus = false` on ExoPlayer — Stage 5-G
  * device-QA confirmed. `setWillPauseWhenDucked(false)` only
@@ -62,7 +62,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * Focus-loss handling:
  *  - `LOSS` → stop + abandon (another app took focus permanently).
  *  - `LOSS_TRANSIENT` → pause; next `GAIN` resumes.
- *  - `LOSS_TRANSIENT_CAN_DUCK` → dip volume to [DUCK_VOLUME].
+ *  - `LOSS_TRANSIENT_CAN_DUCK` → dip volume to [SoundscapeLevel.DUCK_FRACTION], unless a
+ *    guide prompt's or a Way voice's duck is held ([holdDuck]).
  *  - `GAIN` → restore volume AND resume if paused-on-transient-loss.
  *
  * `handleAudioFocus = false` on ExoPlayer — we own the focus path.

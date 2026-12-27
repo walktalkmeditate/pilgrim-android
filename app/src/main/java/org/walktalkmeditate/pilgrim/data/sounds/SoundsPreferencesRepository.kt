@@ -35,6 +35,17 @@ interface SoundsPreferencesRepository {
     val soundscapeVolume: StateFlow<Float>
     suspend fun setSoundscapeVolume(value: Float)
 
+    /** How loud a guide prompt and a Way voice play, in [0.0, 1.0]. iOS
+     *  default 0.8. Read as each one starts. */
+    val voiceGuideVolume: StateFlow<Float>
+    suspend fun setVoiceGuideVolume(value: Float)
+
+    /** The level the soundscape dips to under a guide prompt or a Way
+     *  voice, in [0.0, 1.0]: absolute, not a share of
+     *  [soundscapeVolume]. iOS default 0.15. */
+    val voiceGuideDuckLevel: StateFlow<Float>
+    suspend fun setVoiceGuideDuckLevel(value: Float)
+
     /** Asset id of the bell to play at walk-start. Nullable means
      *  "no bell selected." Currently NO consumer on Android (no
      *  walk-start/end bell ports yet); persisted for cross-platform

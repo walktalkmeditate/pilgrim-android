@@ -17,6 +17,8 @@ class FakeSoundsPreferencesRepository(
     initialBellHapticEnabled: Boolean = true,
     initialBellVolume: Float = 0.7f,
     initialSoundscapeVolume: Float = 0.4f,
+    initialVoiceGuideVolume: Float = 0.8f,
+    initialVoiceGuideDuckLevel: Float = 0.15f,
     // Defaults mirror production first-launch seeds from
     // [org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesSeeder].
     // Tests that exercise the "None" (`null`) suppression branch pass
@@ -49,6 +51,18 @@ class FakeSoundsPreferencesRepository(
     override val soundscapeVolume: StateFlow<Float> = _soundscapeVolume.asStateFlow()
     override suspend fun setSoundscapeVolume(value: Float) {
         _soundscapeVolume.value = value
+    }
+
+    private val _voiceGuideVolume = MutableStateFlow(initialVoiceGuideVolume)
+    override val voiceGuideVolume: StateFlow<Float> = _voiceGuideVolume.asStateFlow()
+    override suspend fun setVoiceGuideVolume(value: Float) {
+        _voiceGuideVolume.value = value
+    }
+
+    private val _voiceGuideDuckLevel = MutableStateFlow(initialVoiceGuideDuckLevel)
+    override val voiceGuideDuckLevel: StateFlow<Float> = _voiceGuideDuckLevel.asStateFlow()
+    override suspend fun setVoiceGuideDuckLevel(value: Float) {
+        _voiceGuideDuckLevel.value = value
     }
 
     private val _walkStartBellId = MutableStateFlow(initialWalkStartBellId)

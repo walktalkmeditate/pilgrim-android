@@ -69,7 +69,7 @@ interface SoundscapePlayer {
 }
 
 /**
- * The soundscape as a Way voice ducks it (parity spec C §6, correction 12):
+ * The soundscape as a Way voice or a guide prompt ducks it (parity spec C §6, correction 12):
  * iOS `SoundscapePlayer`'s `currentTargetVolume` and `setVolume(_, animated: true)`,
  * as `WayVoicePlayer` and the guide prompt it hands its duck to call them
  * (`WayVoicePlayer.swift:145-158,219-237@7c200bf`). Only the walk audio
@@ -87,7 +87,7 @@ interface WayVoiceSoundscapeDuck {
     /**
      * Ramps to the absolute [level] over 0.5 s and holds it there. The
      * soundscape's own may-duck dip stands aside until [releaseDuck], since
-     * the Way voice's own focus request sets one off. With no soundscape
+     * the speaker's own focus request sets one off. With no soundscape
      * playing, only [targetVolume] changes.
      */
     fun holdDuck(level: Float)

@@ -180,7 +180,7 @@ internal class FakeUiAudioGates : UiAudioGateSource {
 
     override val gates: StateFlow<UiAudioGates> = value
 
-    override val unanswered: StateFlow<Boolean> = MutableStateFlow(false)
+    override val unanswered = MutableStateFlow(false)
 }
 
 /** The session's side of one play. */

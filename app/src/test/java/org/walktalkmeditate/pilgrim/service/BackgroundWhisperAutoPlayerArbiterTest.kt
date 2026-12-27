@@ -56,7 +56,7 @@ class BackgroundWhisperAutoPlayerArbiterTest {
     private val ui = FakeUiAudioGates()
 
     private fun TestScope.arbiter() =
-        WalkAudioArbiter(voicePlayer, FakeWayVoiceSoundscape(log), whispers, ui, backgroundScope)
+        WalkAudioArbiter(voicePlayer, FakeWayVoiceSoundscape(log), whispers, ui, FakeSoundsPreferencesRepository(), backgroundScope)
 
     private fun TestScope.autoPlayer(honor: Boolean, arbiter: Provider<WalkAudioArbiter>) =
         BackgroundWhisperAutoPlayer(

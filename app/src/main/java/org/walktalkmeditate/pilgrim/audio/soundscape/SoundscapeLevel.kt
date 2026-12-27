@@ -6,16 +6,17 @@ import android.os.SystemClock
 
 /**
  * The soundscape's volume, decided on [handler]'s looper: the walker's
- * level, the dip under another consumer's may-duck request, a Way
- * voice's duck ([WayVoiceSoundscapeDuck]), and the mute over them all.
- * With no Way voice it does what the player always did: the walker's
- * level, dipped at once to [DUCK_FRACTION] of it and restored at once.
+ * level, the dip under another consumer's may-duck request, the duck
+ * under a Way voice or a guide prompt ([WayVoiceSoundscapeDuck]), and the
+ * mute over them all. With neither speaking it does what the player always
+ * did: the walker's level, dipped at once to [DUCK_FRACTION] of it and
+ * restored at once.
  *
- * A Way voice's duck is iOS's: an absolute level ramped over
+ * The voice's and the prompt's duck is iOS's: an absolute level ramped over
  * [DUCK_RAMP_MS] and held, while may-duck changes only record themselves
- * (the Way voice's own focus request causes one). A may-duck change during
+ * (the speaker's own focus request causes one). A may-duck change during
  * a ramp re-aims the ramp instead of jumping, so the regain that follows
- * the Way voice giving up its focus never cuts a restore short.
+ * the speaker giving up its focus never cuts a restore short.
  */
 internal class SoundscapeLevel(
     private val handler: Handler,
@@ -34,14 +35,14 @@ internal class SoundscapeLevel(
     var userVolume: Float = FULL_VOLUME
         private set
 
-    /** iOS `targetVolume`: the walker's level, or a Way voice's duck or restore. */
+    /** iOS `targetVolume`: the walker's level, or a held duck or its restore. */
     @Volatile
     var targetVolume: Float = FULL_VOLUME
         private set
 
     private var muted = false
     private var mayDucked = false
-    private var wayVoiceHold = false
+    private var duckHeld = false
     private var ramp: Ramp? = null
 
     /** Any thread. As before, it lands at once and ignores a may-duck dip in force. */
@@ -57,12 +58,12 @@ internal class SoundscapeLevel(
 
     /**
      * A soundscape starts, at the walker's level: iOS `play(_:volume:)`
-     * overwrites the target whatever duck a Way voice holds (iOS C-D4,
+     * overwrites the target whatever duck is held (iOS C-D4,
      * pilgrim-ios #104, `SoundscapePlayer.swift:68-70@7c200bf`).
      */
     fun onPlay() {
         targetVolume = userVolume
-        wayVoiceHold = false
+        duckHeld = false
         cancelRamp()
         knob.set(if (muted) 0f else userVolume)
     }
@@ -75,7 +76,7 @@ internal class SoundscapeLevel(
     /** Another consumer's may-duck request began, or ended with the regain. */
     fun onMayDuck(ducked: Boolean) {
         mayDucked = ducked
-        if (muted || wayVoiceHold) return
+        if (muted || duckHeld) return
         val level = levelFor(targetVolume)
         if (ramp != null) rampTo(level) else knob.set(level)
     }
@@ -84,7 +85,7 @@ internal class SoundscapeLevel(
     fun holdDuck(level: Float) {
         targetVolume = level
         handler.post {
-            wayVoiceHold = true
+            duckHeld = true
             if (!muted) rampTo(levelFor(level))
         }
     }
@@ -93,7 +94,7 @@ internal class SoundscapeLevel(
     fun releaseDuck(level: Float) {
         targetVolume = level
         handler.post {
-            wayVoiceHold = false
+            duckHeld = false
             if (!muted) rampTo(levelFor(level))
         }
     }
@@ -118,7 +119,7 @@ internal class SoundscapeLevel(
 
     private fun levelFor(target: Float): Float = when {
         muted -> 0f
-        mayDucked && !wayVoiceHold -> (target * DUCK_FRACTION).coerceIn(0f, 1f)
+        mayDucked && !duckHeld -> (target * DUCK_FRACTION).coerceIn(0f, 1f)
         else -> target
     }
 
@@ -157,9 +158,10 @@ internal class SoundscapeLevel(
         const val FULL_VOLUME = 1.0f
 
         /**
-         * The dip under another consumer's `GAIN_TRANSIENT_MAY_DUCK` (the
-         * voice guide, a whisper, another app), relative to the walker's
-         * level so a quiet soundscape isn't whip-sawed up first.
+         * The dip under another consumer's `GAIN_TRANSIENT_MAY_DUCK` (a
+         * whisper, another app, and with the release flag off the voice
+         * guide), relative to the walker's level so a quiet soundscape
+         * isn't whip-sawed up first.
          */
         const val DUCK_FRACTION = 0.3f
 
