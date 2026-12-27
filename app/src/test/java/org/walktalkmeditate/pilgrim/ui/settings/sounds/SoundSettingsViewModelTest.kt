@@ -7,6 +7,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStoreFile
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.util.UUID
@@ -16,6 +17,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -69,6 +71,7 @@ class SoundSettingsViewModelTest {
     private lateinit var soundsRepo: FakeSoundsPreferencesRepository
     private lateinit var seekRepo: FakeSeekPreferencesRepository
     private lateinit var manifestCacheFile: File
+    private val viewModels = mutableListOf<SoundSettingsViewModel>()
 
     @Before
     fun setUp() {
@@ -111,6 +114,8 @@ class SoundSettingsViewModelTest {
 
     @After
     fun tearDown() {
+        // Joined before the main dispatcher is swapped: a view model still finishing on it fails the next test's setUp.
+        runBlocking { viewModels.forEach { it.viewModelScope.coroutineContext[Job]?.cancelAndJoin() } }
         manifestScope.cancel()
         dataStoreScope.cancel()
         server.shutdown()
@@ -131,7 +136,7 @@ class SoundSettingsViewModelTest {
         fileStore = fileStore,
         downloadScheduler = scheduler,
         bellPlayer = NoOpBellPlayer,
-    )
+    ).also { viewModels += it }
 
     /** Reports every observed asset as RUNNING — drives downloadInProgress true. */
     private object RunningScheduler :

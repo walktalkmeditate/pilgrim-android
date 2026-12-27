@@ -70,6 +70,7 @@ import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
 import org.walktalkmeditate.pilgrim.ui.theme.LocalPilgrimDarkTheme
+import org.walktalkmeditate.pilgrim.ui.util.currentLocale
 import org.walktalkmeditate.pilgrim.ui.walk.WalkFormat
 import org.walktalkmeditate.pilgrim.ui.walk.summary.SealShareBitmapWriter
 
@@ -370,7 +371,7 @@ private fun GoshuinStatsHeader(
     units: UnitSystem,
 ) {
     val minutes = totalMeditationSeconds / 60L
-    val walksLabel = java.text.NumberFormat.getNumberInstance(java.util.Locale.getDefault())
+    val walksLabel = java.text.NumberFormat.getNumberInstance(currentLocale())
         .format(totalWalks)
     // Shared formatter so the header honours the user's distance-unit
     // preference (km vs mi) — was hardcoded "%.1f km" regardless.
