@@ -100,7 +100,9 @@ internal object GoshuinShareRenderer {
 
     // MARK: - Seal selection (iOS selectSeals)
 
-    private fun selectSeals(walks: List<GoshuinSeal>): List<GoshuinSeal> {
+    /** An archived walk is in the header's totals but gets no seal (iOS `GoshuinShareRenderer.swift:47-51@09e1979`). */
+    internal fun selectSeals(selected: List<GoshuinSeal>): List<GoshuinSeal> {
+        val walks = selected.filterNot { it.isArchived }
         val result = LinkedHashMap<String, GoshuinSeal>()
         fun key(s: GoshuinSeal) = s.uuid.ifEmpty { "id:${s.walkId}" }
 

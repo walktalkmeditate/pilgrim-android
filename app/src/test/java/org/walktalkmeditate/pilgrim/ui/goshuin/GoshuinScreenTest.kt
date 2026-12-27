@@ -196,6 +196,28 @@ class GoshuinScreenTest {
         composeRule.onNodeWithText("First Walk").assertIsDisplayed()
     }
 
+    @Test fun `an archived cell says so, and does not open`() {
+        var taps = 0
+        composeRule.setContent {
+            PilgrimTheme {
+                Box(Modifier.size(400.dp, 800.dp)) {
+                    GoshuinScreenContent(
+                        uiState = GoshuinUiState.Loaded(
+                            seals = listOf(seal(id = 7L).copy(shortDateLabel = "should-not-show", isArchived = true)),
+                            totalCount = 1,
+                        ),
+                        onBack = {},
+                        onSealTap = { taps++ },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("should-not-show").assertDoesNotExist()
+        composeRule.onNodeWithText("Archived").assertIsDisplayed().performClick()
+        assertEquals(0, taps)
+    }
+
     @Test fun `Loaded shows filter bar chips and Share button`() {
         composeRule.setContent {
             PilgrimTheme {

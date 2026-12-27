@@ -43,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -78,6 +79,8 @@ private val CELL_HALO_SIZE = 148.dp
 private val CELL_HALO_STROKE = 2.dp
 private const val CELL_HALO_ALPHA = 0.5f
 private const val SEAL_DISC_ALPHA = 0.04f
+private const val ARCHIVED_SEAL_ALPHA = 0.45f
+private const val ARCHIVED_CAPTION_ALPHA = 0.7f
 private const val PLACEHOLDER_UUID = "goshuin-empty-placeholder"
 private const val PLACEHOLDER_ALPHA = 0.10f
 
@@ -131,7 +134,7 @@ fun GoshuinScreen(
             if (!isSharing && selected.isNotEmpty()) {
                 isSharing = true
                 val total = (uiState as? GoshuinUiState.Loaded)
-                    ?.totalIncludingArchived ?: selected.size
+                    ?.totalCount ?: selected.size
                 scope.launch {
                     try {
                         val bmp = withContext(Dispatchers.Default) {
@@ -213,7 +216,7 @@ internal fun GoshuinScreenContent(
                     // counts (walks · distance · meditation min)
                     // that include archived walks.
                     GoshuinStatsHeader(
-                        totalWalks = uiState.totalIncludingArchived,
+                        totalWalks = uiState.totalCount,
                         totalDistanceMeters = uiState.totalDistanceMeters,
                         totalMeditationSeconds = uiState.totalMeditationSeconds,
                         units = if (isImperial) {
@@ -562,6 +565,7 @@ private fun GoshuinSealCell(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
+                enabled = !seal.isArchived,
                 onClick = onClick,
             )
             .padding(vertical = PilgrimSpacing.small),
@@ -595,17 +599,26 @@ private fun GoshuinSealCell(
             )
             SealRenderer(
                 spec = tintedSpec,
-                modifier = Modifier.size(CELL_SEAL_SIZE),
+                modifier = Modifier
+                    .size(CELL_SEAL_SIZE)
+                    .alpha(if (seal.isArchived) ARCHIVED_SEAL_ALPHA else 1f),
             )
         }
         Spacer(Modifier.height(PilgrimSpacing.small))
         Text(
             // Milestone label takes precedence over the date when the
             // walk crossed a threshold — the label IS the recognition.
-            text = seal.milestone?.let(GoshuinMilestones::label)
-                ?: seal.shortDateLabel,
+            text = if (seal.isArchived) {
+                stringResource(R.string.goshuin_archived)
+            } else {
+                seal.milestone?.let(GoshuinMilestones::label) ?: seal.shortDateLabel
+            },
             style = pilgrimType.caption,
-            color = if (seal.milestone != null) pilgrimColors.dawn else pilgrimColors.fog,
+            color = when {
+                seal.isArchived -> pilgrimColors.fog.copy(alpha = ARCHIVED_CAPTION_ALPHA)
+                seal.milestone != null -> pilgrimColors.dawn
+                else -> pilgrimColors.fog
+            },
         )
     }
 }

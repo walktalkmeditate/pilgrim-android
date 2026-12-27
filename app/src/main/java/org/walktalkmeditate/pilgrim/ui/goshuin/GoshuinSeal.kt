@@ -61,4 +61,6 @@ data class GoshuinSeal(
      * `GoshuinShareRenderer.deriveSeasonLabel` (`routePoints.first?.lat`).
      */
     val firstRouteLatitude: Double = 0.0,
+    /** Archived in the web editor: only its surface numbers are left, so there is no summary to open. */
+    val isArchived: Boolean = false,
 )
