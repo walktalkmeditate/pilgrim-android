@@ -1,10 +1,17 @@
 version: 2
+registries:
+  mapbox:
+    type: maven-repository
+    url: https://api.mapbox.com/downloads/v2/releases/maven
+    username: mapbox
+    password: ${{secrets.MAPBOX_DOWNLOADS_TOKEN}}
 updates:
   - package-ecosystem: gradle
     directory: "/"
+    registries:
+      - mapbox
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "09:00"
       timezone: "America/Los_Angeles"
     open-pull-requests-limit: 5
@@ -47,8 +54,7 @@ updates:
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "09:00"
       timezone: "America/Los_Angeles"
     open-pull-requests-limit: 3
