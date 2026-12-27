@@ -32,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.time.Instant
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.data.share.CachedShare
@@ -244,7 +245,7 @@ private fun ImageShareButton(
         )
         Text(
             text = subtitle,
-            style = pilgrimType.statLabel,
+            style = pilgrimType.micro,
             color = pilgrimColors.fog,
         )
     }
@@ -281,13 +282,14 @@ private fun JourneyFooter(
         }
         Text(
             text = stringResource(R.string.share_journey_create_web_page),
-            style = pilgrimType.statLabel,
+            style = pilgrimType.micro,
             color = pilgrimColors.fog,
         )
         Text(
             text = stringResource(R.string.share_journey_footer_url),
-            style = pilgrimType.statLabel,
+            style = pilgrimType.micro,
             color = pilgrimColors.fog,
+            letterSpacing = 1.sp,
         )
     }
 }

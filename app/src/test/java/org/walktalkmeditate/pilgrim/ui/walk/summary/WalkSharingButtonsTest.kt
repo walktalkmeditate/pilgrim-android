@@ -2,12 +2,16 @@
 package org.walktalkmeditate.pilgrim.ui.walk.summary
 
 import android.app.Application
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -143,6 +147,24 @@ class WalkSharingButtonsTest {
         }
         composeRule.onNodeWithTag("share-button-walk-journey").assertExists()
         composeRule.onNodeWithTag("share-active-block").assertDoesNotExist()
+    }
+
+    private fun textStyleOf(text: String): TextStyle {
+        val layouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+        return layouts.single().layoutInput.style
+    }
+
+    @Test
+    fun smallPrint_isSetInMicro_asOnIos() {
+        // `WalkSharingButtons.swift:140,175-182@7c200bf`.
+        setButtons(cachedShare = null)
+
+        for (text in listOf("Share as image", "Share as postcard", "Create a web page", "walk.pilgrimapp.org")) {
+            assertEquals(text, 9.sp, textStyleOf(text).fontSize)
+        }
+        assertEquals(1.sp, textStyleOf("walk.pilgrimapp.org").letterSpacing)
     }
 
     @Test
