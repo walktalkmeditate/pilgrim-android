@@ -26,23 +26,18 @@ class WalkTrackingServiceHonorDecisionTest {
     private val unfinished = Walk(id = 7L, uuid = uuid, startTimestamp = 1_000L)
     private val finished = unfinished.copy(endTimestamp = 2_000L)
 
-    // The walk-uuid replay guard
+    // The replay guard
 
     @Test
-    fun `a start with no uuid inserts, as every non-Honor start does`() {
-        assertEquals(FreshStartAction.Insert, WalkTrackingService.decideFreshStart(null, null, hasHonorMarker = false))
-    }
-
-    @Test
-    fun `a uuid Room has never seen inserts the walk`() {
-        assertEquals(FreshStartAction.Insert, WalkTrackingService.decideFreshStart(uuid, null, hasHonorMarker = false))
+    fun `a new start inserts the walk`() {
+        assertEquals(FreshStartAction.Insert, WalkTrackingService.decideFreshStart(null, hasHonorMarker = false, redelivered = false))
     }
 
     @Test
     fun `a redelivered start whose walk is unfinished adopts it`() {
         assertEquals(
             FreshStartAction.AdoptExisting,
-            WalkTrackingService.decideFreshStart(uuid, unfinished, hasHonorMarker = false),
+            WalkTrackingService.decideFreshStart(unfinished, hasHonorMarker = false, redelivered = true),
         )
     }
 
@@ -50,7 +45,7 @@ class WalkTrackingServiceHonorDecisionTest {
     fun `a redelivered start whose walk finished stops`() {
         assertEquals(
             FreshStartAction.StopFinished,
-            WalkTrackingService.decideFreshStart(uuid, finished, hasHonorMarker = false),
+            WalkTrackingService.decideFreshStart(finished, hasHonorMarker = false, redelivered = true),
         )
     }
 
@@ -58,7 +53,15 @@ class WalkTrackingServiceHonorDecisionTest {
     fun `a redelivered start whose walk survives only in its marker stops`() {
         assertEquals(
             FreshStartAction.StopFinished,
-            WalkTrackingService.decideFreshStart(uuid, null, hasHonorMarker = true),
+            WalkTrackingService.decideFreshStart(null, hasHonorMarker = true, redelivered = false),
+        )
+    }
+
+    @Test
+    fun `a redelivered start never inserts, as its walk may have been finished and deleted`() {
+        assertEquals(
+            FreshStartAction.StopFinished,
+            WalkTrackingService.decideFreshStart(null, hasHonorMarker = false, redelivered = true),
         )
     }
 

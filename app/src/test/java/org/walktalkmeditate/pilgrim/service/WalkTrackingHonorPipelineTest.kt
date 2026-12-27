@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -40,6 +41,7 @@ import org.walktalkmeditate.pilgrim.walk.HonorSettings
 import org.walktalkmeditate.pilgrim.walk.HonorStart
 import org.walktalkmeditate.pilgrim.walk.UiWalkController
 import org.walktalkmeditate.pilgrim.walk.WalkActionPublisher
+import org.walktalkmeditate.pilgrim.walk.WalkController
 import org.walktalkmeditate.pilgrim.walk.WalkControllerImpl
 import org.walktalkmeditate.pilgrim.walk.WalkStartRequest
 import org.walktalkmeditate.pilgrim.walk.WalkTrackingWatchdog
@@ -304,6 +306,85 @@ class WalkTrackingHonorPipelineTest {
         assertNull(session.walkId)
         assertNull("the Honor step ran", dao.getSession(walk.id))
         assertEquals(HonorFinishKind.RECOVERED, dao.getMarker(uuid)!!.finishKind)
+    }
+
+    /** The UI sends a wander start and `:tracker` begins the walk; what it read comes back for the replay. */
+    private suspend fun wanderFromUi(): Pair<Walk, TrackerStartExtras> = coroutineScope {
+        val ui = uiController()
+        val started = async(start = CoroutineStart.UNDISPATCHED) { ui.startWalk(intention = null, mode = WalkMode.Wander) }
+        val intent = shadowOf(app).nextStartedService
+        val sent = WalkTrackingService.startExtrasFrom(intent, honorEnabled = true, redelivered = false)
+        assertTrue(starter(session = null).resolve(sent))
+        started.await() to WalkTrackingService.startExtrasFrom(intent, honorEnabled = true, redelivered = true)
+    }
+
+    @Test
+    fun `UI recovery finishing a wander while its redelivered start is pending leaves no phantom walk`() = runBlocking {
+        val (walk, replayed) = wanderFromUi()
+        assertEquals(walk.id, uiController().recoverStaleWalks())
+
+        assertFalse(starter(session = null, controller = h.newController()).resolve(replayed))
+        assertEquals(listOf(walk.id), h.repository.allWalks().map { it.id })
+    }
+
+    @Test
+    fun `nor does one whose recovered walk the walker has deleted`() = runBlocking {
+        val (walk, replayed) = wanderFromUi()
+        uiController().recoverStaleWalks()
+        h.db.walkDao().deleteById(walk.id)
+
+        assertFalse(starter(session = null, controller = h.newController()).resolve(replayed))
+        assertEquals(emptyList<Walk>(), h.repository.allWalks())
+    }
+
+    @Test
+    fun `a wander still unfinished is taken up again by its redelivered start`() = runBlocking {
+        val (walk, replayed) = wanderFromUi()
+
+        val revived = h.newController()
+        assertTrue(starter(session = null, controller = revived).resolve(replayed))
+        assertEquals(walk.id, (revived.state.value as WalkState.Active).walk.walkId)
+        assertEquals(1, h.repository.allWalks().size)
+    }
+
+    @Test
+    fun `a wander whose restore fails once is still taken up by its redelivered start`() = runBlocking {
+        val (walk, replayed) = wanderFromUi()
+
+        val revived = h.newController()
+        var restores = 0
+        val flaky = object : WalkController by revived {
+            override suspend fun restoreActiveWalk(): Walk? {
+                check(++restores > 1) { "database is locked" }
+                return revived.restoreActiveWalk()
+            }
+        }
+        assertTrue(WalkTrackingStarter(flaky, h.repository, honorSession = null) { null }.resolve(replayed))
+        assertEquals(walk.id, (revived.state.value as WalkState.Active).walk.walkId)
+    }
+
+    @Test
+    fun `a new start that arrives behind the replay of a recovered walk begins its own walk`() = runBlocking {
+        val (walk, replayed) = wanderFromUi()
+        uiController().recoverStaleWalks()
+
+        val controller = h.newController()
+        val fresh = TrackerStartExtras(isFreshStart = true, request = WalkStartRequest(intention = "again"), honorGlanceUnits = null)
+        val behind = ArrayDeque(listOf(fresh))
+        val tracked = starter(session = null, controller = controller).resolveInTurn(replayed) { behind.removeFirstOrNull() }
+
+        assertSame(fresh, tracked)
+        val begun = h.repository.allWalks().single { it.id != walk.id }
+        assertEquals("again", begun.intention)
+        assertEquals(begun.id, (controller.state.value as WalkState.Active).walk.walkId)
+    }
+
+    @Test
+    fun `a replay with nothing behind it leaves no start to track`() = runBlocking {
+        val (_, replayed) = wanderFromUi()
+        uiController().recoverStaleWalks()
+
+        assertNull(starter(session = null, controller = h.newController()).resolveInTurn(replayed) { null })
     }
 
     // During the walk
