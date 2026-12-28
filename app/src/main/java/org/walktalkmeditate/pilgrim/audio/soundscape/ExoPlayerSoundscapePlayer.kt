@@ -313,6 +313,12 @@ class ExoPlayerSoundscapePlayer @Inject constructor(
         mainHandler.post { p.release() }
     }
 
+    override var onFocusBack: () -> Unit = {}
+
+    override fun focusIsBack() {
+        mainHandler.post { resumeFromTransientLoss() }
+    }
+
     override fun holdDuck(level: Float) = volumes.holdDuck(level.coerceIn(0f, 1f))
 
     override fun releaseDuck(level: Float) = volumes.releaseDuck(level.coerceIn(0f, 1f))
@@ -416,6 +422,7 @@ class ExoPlayerSoundscapePlayer @Inject constructor(
                         mainHandler.post {
                             volumes.onMayDuck(false)
                             resumeFromTransientLoss()
+                            onFocusBack()
                         }
                     }
                 }

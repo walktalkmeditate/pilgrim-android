@@ -3,6 +3,7 @@ package org.walktalkmeditate.pilgrim.audio.soundscape
 
 import java.io.File
 import kotlinx.coroutines.flow.StateFlow
+import org.walktalkmeditate.pilgrim.audio.SharedFocusPlayer
 
 /**
  * Plays a single looping ambient soundscape file in the background
@@ -75,7 +76,7 @@ interface SoundscapePlayer {
  * (`WayVoicePlayer.swift:145-158,219-237@7c200bf`). Only the walk audio
  * arbiter calls it, so with the release flag off nothing does.
  */
-interface WayVoiceSoundscapeDuck {
+interface WayVoiceSoundscapeDuck : SharedFocusPlayer {
 
     /**
      * The level the soundscape is heading to, which a duck records as its

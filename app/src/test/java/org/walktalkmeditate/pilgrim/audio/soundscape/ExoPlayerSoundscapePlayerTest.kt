@@ -183,6 +183,33 @@ class ExoPlayerSoundscapePlayerTest {
         )
     }
 
+    @Test fun `a soundscape a call silenced plays again when the voice gets the focus back`() {
+        holdPlayback()
+        player.play(tempFile)
+        runMainQueueUntilIdle()
+        shadowOf(audioManager).lastAudioFocusRequest.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        runMainQueueUntilIdle()
+        assertTrue(player.state.value is SoundscapePlayer.State.Paused)
+
+        player.focusIsBack()
+        runMainQueueUntilIdle()
+
+        assertTrue(player.state.value is SoundscapePlayer.State.Playing)
+    }
+
+    @Test fun `the soundscape passes its own regain on`() {
+        var passedOn = 0
+        player.onFocusBack = { passedOn++ }
+        holdPlayback()
+        player.play(tempFile)
+        runMainQueueUntilIdle()
+
+        shadowOf(audioManager).lastAudioFocusRequest.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        runMainQueueUntilIdle()
+
+        assertEquals(1, passedOn)
+    }
+
     @Test fun `stopForSwap stops playback but does NOT abandon focus (BUG A2)`() {
         // iOS parity SoundscapePlayer.swift:30-33 — a crossfade keeps
         // the audio session active. Abandoning focus on every swap

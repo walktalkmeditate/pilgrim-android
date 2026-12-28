@@ -163,6 +163,8 @@ class WalkAudioArbiter internal constructor(
     private var parkedWhisper: WhisperDefinition? = null
 
     init {
+        voicePlayer.onFocusBack = soundscape::focusIsBack
+        soundscape.onFocusBack = voicePlayer::focusIsBack
         scope.launch { uiGates.gates.collect { onUiGates(it) } }
         scope.launch { uiGates.unanswered.collect { if (ui.prompt && guideBefore == null) takeGuideDuck() } }
         scope.launch { whisperPlayer.isAnyChannelPlaying.collect { onWhisperAudible(it) } }
