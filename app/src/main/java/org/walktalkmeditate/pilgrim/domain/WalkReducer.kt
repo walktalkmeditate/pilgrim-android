@@ -79,7 +79,9 @@ object WalkReducer {
     ): Pair<WalkState, WalkEffect> =
         when (action) {
             is WalkAction.LocationSampled -> {
+                val resumedAt = state.walk.resumedAt
                 val delta = state.walk.lastLocation
+                    ?.takeIf { resumedAt == null || it.timestamp >= resumedAt }
                     ?.let { haversineMeters(it, action.point) } ?: 0.0
                 val next = state.walk.copy(
                     lastLocation = action.point,
@@ -121,6 +123,7 @@ object WalkReducer {
                 val pausedForMillis = (action.at - state.pausedAt).coerceAtLeast(0)
                 val next = state.walk.copy(
                     totalPausedMillis = state.walk.totalPausedMillis + pausedForMillis,
+                    resumedAt = action.at,
                 )
                 WalkState.Active(next) to WalkEffect.PersistEvent(
                     walkId = state.walk.walkId,

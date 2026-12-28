@@ -109,7 +109,7 @@ fun WalkStatsSheet(
     state: SheetState,
     onStateChange: (SheetState) -> Unit,
     walkState: WalkState,
-    totalElapsedMillis: Long,
+    activeMillis: Long,
     distanceMeters: Double,
     walkMillis: Long,
     talkMillis: Long,
@@ -287,7 +287,7 @@ fun WalkStatsSheet(
                     if (honor != null) {
                         HonorMinimizedContent(
                             honor = honor,
-                            totalElapsedMillis = totalElapsedMillis,
+                            activeMillis = activeMillis,
                             distanceMeters = distanceMeters,
                             units = units,
                             intention = intention,
@@ -297,7 +297,7 @@ fun WalkStatsSheet(
                         )
                     } else {
                         MinimizedContent(
-                            totalElapsedMillis = totalElapsedMillis,
+                            activeMillis = activeMillis,
                             distanceMeters = distanceMeters,
                             units = units,
                             steps = steps,
@@ -308,7 +308,7 @@ fun WalkStatsSheet(
                 expandedContent = {
                     ExpandedContent(
                         walkState = walkState,
-                        totalElapsedMillis = totalElapsedMillis,
+                        activeMillis = activeMillis,
                         distanceMeters = distanceMeters,
                         walkMillis = walkMillis,
                         talkMillis = talkMillis,
@@ -386,7 +386,7 @@ private fun DragHandle(canDrag: Boolean) {
 
 @Composable
 private fun MinimizedContent(
-    totalElapsedMillis: Long,
+    activeMillis: Long,
     distanceMeters: Double,
     units: UnitSystem,
     steps: Int?,
@@ -405,7 +405,7 @@ private fun MinimizedContent(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StatColumn(
-            value = WalkFormat.duration(totalElapsedMillis),
+            value = WalkFormat.duration(activeMillis),
             label = stringResource(R.string.walk_stat_time),
         )
         StatColumn(
@@ -464,7 +464,7 @@ internal object HonorCaptionCopy {
 @Composable
 private fun HonorMinimizedContent(
     honor: HonorSheetStats,
-    totalElapsedMillis: Long,
+    activeMillis: Long,
     distanceMeters: Double,
     units: UnitSystem,
     intention: String?,
@@ -472,7 +472,7 @@ private fun HonorMinimizedContent(
     onSkip: () -> Unit,
     onTap: () -> Unit,
 ) {
-    val duration = WalkFormat.duration(totalElapsedMillis)
+    val duration = WalkFormat.duration(activeMillis)
     val distance = WalkFormat.distance(distanceMeters, units)
     val remaining = honor.remainingMeters?.let { WalkFormat.distance(it, units) }
         ?: stringResource(R.string.honor_stat_remaining_unknown)
@@ -566,7 +566,7 @@ private fun StatColumn(
 @Composable
 private fun ExpandedContent(
     walkState: WalkState,
-    totalElapsedMillis: Long,
+    activeMillis: Long,
     distanceMeters: Double,
     walkMillis: Long,
     talkMillis: Long,
@@ -595,7 +595,7 @@ private fun ExpandedContent(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = WalkFormat.duration(totalElapsedMillis),
+                text = WalkFormat.duration(activeMillis),
                 style = pilgrimType.timer,
                 color = pilgrimColors.ink,
             )

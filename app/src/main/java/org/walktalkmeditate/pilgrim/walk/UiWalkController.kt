@@ -242,7 +242,7 @@ class UiWalkController @Inject constructor(
         samples: List<RouteDataSample>,
     ): WalkState.Finished {
         val points = samples.map { it.toLocationPoint() }
-        val distance = walkDistanceMeters(points)
+        val distance = walkDistanceMeters(points, events)
         val totals = replayWalkEventTotals(events = events, closeAt = walk.endTimestamp)
         val accumulator = WalkAccumulator(
             walkId = walk.id,
@@ -351,7 +351,7 @@ class UiWalkController @Inject constructor(
         samples: List<RouteDataSample>,
     ): WalkState {
         val points = samples.map { it.toLocationPoint() }
-        val distance = walkDistanceMeters(points)
+        val distance = walkDistanceMeters(points, events)
         val totals = replayWalkEventTotals(events = events, closeAt = null)
         val accumulator = WalkAccumulator(
             walkId = walk.id,

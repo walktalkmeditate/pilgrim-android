@@ -1393,7 +1393,7 @@ class PilgrimDatabaseMigrationTest {
         RouteDataSample(uuid = "rs-2", walkId = IOS_MEDITATION_WALK, timestamp = 60_000L, latitude = 42.881, longitude = -8.54),
     )
 
-    private fun iosRouteDistance(): Double = WalkDistanceCalculator.computeDistanceMeters(iosRouteSamples())
+    private fun iosRouteDistance(): Double = WalkDistanceCalculator.computeDistanceMeters(iosRouteSamples(), emptyList())
 
     /**
      * Drains stale walks exactly as [org.walktalkmeditate.pilgrim.data.walk.WalkMetricsBackfillCoordinator]

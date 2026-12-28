@@ -1240,7 +1240,7 @@ fun ActiveWalkScreen(
             // (e.g., End Meditation when the controller is already Active).
             // navWalkState is the hot Singleton passthrough — always fresh.
             walkState = navWalkState,
-            totalElapsedMillis = if (isPreWalk) 0L else ui.totalElapsedMillis,
+            activeMillis = if (isPreWalk) 0L else ui.activeMillis,
             distanceMeters = if (isPreWalk) 0.0 else ui.distanceMeters,
             walkMillis = if (isPreWalk) 0L else ui.activeWalkingMillis,
             talkMillis = if (isPreWalk) 0L else talkMillis,

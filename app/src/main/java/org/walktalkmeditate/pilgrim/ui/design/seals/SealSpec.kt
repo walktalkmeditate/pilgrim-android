@@ -91,7 +91,7 @@ internal fun sealSpec(
         "sealSpec called on an unfinished walk (uuid=${walk.uuid}); filter before calling."
     }
     val (distance, active, meditate, talk) = WalkMetricsMath.sealNumbers(
-        walk, events, distanceMeters = walk.distanceMeters ?: walkDistanceMeters(route), talkMillis = talkMillis,
+        walk, events, distanceMeters = walk.distanceMeters ?: walkDistanceMeters(route, events), talkMillis = talkMillis,
     )
     val latitude = route.firstOrNull()?.latitude ?: 0.0
     val hash = sealHash(

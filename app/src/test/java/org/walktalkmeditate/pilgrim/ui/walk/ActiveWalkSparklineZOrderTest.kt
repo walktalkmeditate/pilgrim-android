@@ -53,7 +53,7 @@ class ActiveWalkSparklineZOrderTest {
                     state = SheetState.Minimized,
                     onStateChange = {},
                     walkState = WalkState.Active(WalkAccumulator(1L, 0L)),
-                    totalElapsedMillis = 0L,
+                    activeMillis = 0L,
                     distanceMeters = 0.0,
                     walkMillis = 0L,
                     talkMillis = 0L,

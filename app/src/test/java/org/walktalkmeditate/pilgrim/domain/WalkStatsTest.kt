@@ -9,23 +9,40 @@ import org.junit.Test
 class WalkStatsTest {
 
     @Test
-    fun `totalElapsedMillis is zero for idle`() {
-        assertEquals(0L, WalkStats.totalElapsedMillis(WalkState.Idle, now = 10_000L))
+    fun `activeMillis is zero for idle`() {
+        assertEquals(0L, WalkStats.activeMillis(WalkState.Idle, now = 10_000L))
     }
 
     @Test
-    fun `totalElapsedMillis for active is wall clock difference`() {
+    fun `activeMillis for active is wall clock difference`() {
         val state = WalkState.Active(WalkAccumulator(walkId = 1L, startedAt = 1_000L))
-        assertEquals(4_000L, WalkStats.totalElapsedMillis(state, now = 5_000L))
+        assertEquals(4_000L, WalkStats.activeMillis(state, now = 5_000L))
     }
 
     @Test
-    fun `totalElapsedMillis for finished uses endedAt not now`() {
+    fun `activeMillis for finished uses endedAt not now`() {
         val state = WalkState.Finished(
             walk = WalkAccumulator(walkId = 1L, startedAt = 1_000L),
             endedAt = 4_000L,
         )
-        assertEquals(3_000L, WalkStats.totalElapsedMillis(state, now = 9_999L))
+        assertEquals(3_000L, WalkStats.activeMillis(state, now = 9_999L))
+    }
+
+    @Test
+    fun `activeMillis leaves out pauses and stands still during one`() {
+        val walk = WalkAccumulator(walkId = 1L, startedAt = 0L, totalPausedMillis = 1_000L)
+        val paused = WalkState.Paused(walk, pausedAt = 5_000L)
+        assertEquals(4_000L, WalkStats.activeMillis(paused, now = 6_000L))
+        assertEquals(4_000L, WalkStats.activeMillis(paused, now = 60_000L))
+        assertEquals(9_000L, WalkStats.activeMillis(WalkState.Active(walk), now = 10_000L))
+        assertEquals(9_000L, WalkStats.activeMillis(WalkState.Finished(walk, endedAt = 10_000L), now = 60_000L))
+    }
+
+    @Test
+    fun `activeMillis counts sitting`() {
+        val walk = WalkAccumulator(walkId = 1L, startedAt = 0L, totalMeditatedMillis = 2_000L)
+        assertEquals(10_000L, WalkStats.activeMillis(WalkState.Meditating(walk, meditationStartedAt = 4_000L), now = 10_000L))
+        assertEquals(10_000L, WalkStats.activeMillis(WalkState.Active(walk), now = 10_000L))
     }
 
     @Test

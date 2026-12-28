@@ -13,6 +13,8 @@ data class WalkAccumulator(
     val lastLocation: LocationPoint? = null,
     val distanceMeters: Double = 0.0,
     val totalPausedMillis: Long = 0,
+    /** When the latest pause ended. A leg from a fix before it is ground covered while paused. */
+    val resumedAt: Long? = null,
     val totalMeditatedMillis: Long = 0,
     /**
      * The contemplative posture this walk was started with (iOS

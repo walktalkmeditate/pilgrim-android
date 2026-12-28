@@ -109,6 +109,7 @@ fun Walk.toStrokeSpec(samples: List<RouteDataSample>, ink: Color): CalligraphySt
     }
     val distance = walkDistanceMeters(
         samples.map { LocationPoint(timestamp = it.timestamp, latitude = it.latitude, longitude = it.longitude) },
+        events = emptyList(),
     )
     val durationSec = (endMs - startTimestamp) / 1000.0
     val pace = if (distance > 0.0 && durationSec > 0.0) durationSec / (distance / 1000.0) else 0.0

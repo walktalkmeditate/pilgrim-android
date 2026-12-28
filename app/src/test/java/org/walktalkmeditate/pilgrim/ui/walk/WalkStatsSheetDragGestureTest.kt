@@ -45,7 +45,7 @@ class WalkStatsSheetDragGestureTest {
                     captureState(it)
                 },
                 walkState = walkState,
-                totalElapsedMillis = 0L, distanceMeters = 0.0,
+                activeMillis = 0L, distanceMeters = 0.0,
                 walkMillis = 0L, talkMillis = 0L, meditateMillis = 0L,
                 recorderState = VoiceRecorderUiState.Idle, audioLevelFlow = MutableStateFlow(0f),
                 recordingsCount = 0,

@@ -714,7 +714,7 @@ class HonorOnWalkSemanticsTest {
             state = SheetState.Minimized,
             onStateChange = {},
             walkState = WalkState.Active(WalkAccumulator(1L, 0L, distanceMeters = 250.0)),
-            totalElapsedMillis = 90_000L,
+            activeMillis = 90_000L,
             distanceMeters = 250.0,
             walkMillis = 90_000L,
             talkMillis = 0L,

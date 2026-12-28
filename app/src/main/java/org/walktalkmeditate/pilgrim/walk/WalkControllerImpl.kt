@@ -32,6 +32,7 @@ import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.domain.WalkReducer
 import org.walktalkmeditate.pilgrim.domain.WalkState
 import org.walktalkmeditate.pilgrim.domain.honor.HonorPersistence
+import org.walktalkmeditate.pilgrim.domain.pairPauses
 import org.walktalkmeditate.pilgrim.domain.replayWalkEventTotals
 import org.walktalkmeditate.pilgrim.domain.walkDistanceMeters
 import org.walktalkmeditate.pilgrim.domain.walkModeFromEvents
@@ -553,7 +554,7 @@ class WalkControllerImpl @Inject constructor(
                 verticalAccuracyMeters = sample.verticalAccuracyMeters,
             )
         }
-        val distance = walkDistanceMeters(points)
+        val distance = walkDistanceMeters(points, events)
         val lastPoint = points.lastOrNull()
         val totals = replayWalkEventTotals(events = events, closeAt = null)
 
@@ -563,6 +564,7 @@ class WalkControllerImpl @Inject constructor(
             lastLocation = lastPoint,
             distanceMeters = distance,
             totalPausedMillis = totals.totalPausedMillis,
+            resumedAt = pairPauses(events).closed.lastOrNull()?.end,
             totalMeditatedMillis = totals.totalMeditatedMillis,
             // Walks stay ordinary Room rows; the mode is re-derived from
             // the SEEK_MODE or HONOR_MODE marker persisted at start. A

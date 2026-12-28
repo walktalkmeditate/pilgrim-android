@@ -1418,7 +1418,7 @@ class WalkShareViewModel @Inject constructor(
         // meditate − talk and rejects meditate + talk > active, so
         // meditation must not be subtracted here too.
         val activeMs = WalkMetricsMath.activeDurationMillis(walk, pauses)
-        val distance = walkDistanceMeters(points)
+        val distance = walk.distanceMeters ?: walkDistanceMeters(points, events)
 
         // Elevation: sum of positive deltas on the timestamp-sorted
         // altitude series (mirrors Stage 7-C composeEtegamiSpec). The

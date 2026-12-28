@@ -94,7 +94,7 @@ object PilgrimPackageConverter {
             walk = walk,
             events = bundle.walkEvents,
             distanceMeters = walk.distanceMeters
-                ?: WalkDistanceCalculator.computeDistanceMeters(bundle.routeSamples),
+                ?: WalkDistanceCalculator.computeDistanceMeters(bundle.routeSamples, bundle.walkEvents),
             talkMillis = bundle.voiceRecordings.sumOf { it.durationMillis },
         )
         // MEDITATING rows left in `activity_intervals` (pre-9 iOS imports,
