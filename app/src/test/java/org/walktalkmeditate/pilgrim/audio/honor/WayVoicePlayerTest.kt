@@ -141,10 +141,14 @@ class WayVoicePlayerTest {
     }
 
     @Test
-    fun `the voice passes its own regain on, and no other change`() {
+    fun `the voice passes on the regain after a call, and not the one after a dip`() {
         var passedOn = 0
         player.onFocusBack = { passedOn++ }
         player.play(file, 0.8f, Reports())
+
+        focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(0, passedOn)
 
         focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
         assertEquals(0, passedOn)

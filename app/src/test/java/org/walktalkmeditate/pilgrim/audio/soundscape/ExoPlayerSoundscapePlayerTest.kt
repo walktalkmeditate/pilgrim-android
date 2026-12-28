@@ -197,17 +197,22 @@ class ExoPlayerSoundscapePlayerTest {
         assertTrue(player.state.value is SoundscapePlayer.State.Playing)
     }
 
-    @Test fun `the soundscape passes its own regain on`() {
+    /** A bell's dip ends with the same regain a call does, and says nothing about a voice still held by another app. */
+    @Test fun `the soundscape passes on the regain after a call, and not the one after a dip`() {
         var passedOn = 0
         player.onFocusBack = { passedOn++ }
         holdPlayback()
         player.play(tempFile)
         runMainQueueUntilIdle()
+        val focus = shadowOf(audioManager).lastAudioFocusRequest.listener
 
-        shadowOf(audioManager).lastAudioFocusRequest.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
-        runMainQueueUntilIdle()
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(0, passedOn)
 
-        assertEquals(1, passedOn)
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals("at once, so a call beginning right after is heard after it", 1, passedOn)
     }
 
     @Test fun `stopForSwap stops playback but does NOT abandon focus (BUG A2)`() {

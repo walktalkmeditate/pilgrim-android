@@ -8,7 +8,7 @@ package org.walktalkmeditate.pilgrim.audio
  */
 interface SharedFocusPlayer {
 
-    /** Called on the main thread when Android gives this player its focus back. */
+    /** Called on the main thread when a call or another app is done and Android gives this player its focus back, not after a mere dip. */
     var onFocusBack: () -> Unit
 
     /** Android gave the focus back to the other player: whatever a call silenced here sounds again. */

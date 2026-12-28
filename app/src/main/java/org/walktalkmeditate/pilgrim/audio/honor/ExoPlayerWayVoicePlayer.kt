@@ -263,8 +263,9 @@ class ExoPlayerWayVoicePlayer internal constructor(
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
+                val wasAway = focusAway
                 focusIsBack()
-                onFocusBack()
+                if (wasAway) onFocusBack()
             }
             AudioManager.AUDIOFOCUS_LOSS -> current?.let { play -> end(play) { it.onEnded() } }
         }
