@@ -60,6 +60,8 @@ import org.walktalkmeditate.pilgrim.ui.honor.HonorOverviewViewModel
 import org.walktalkmeditate.pilgrim.ui.honor.LocalHonorLinkToast
 import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.PilgrimageRouteViewModel
 import org.walktalkmeditate.pilgrim.ui.home.HomeScreen
+import org.walktalkmeditate.pilgrim.ui.ink.InkJournalScreen
+import org.walktalkmeditate.pilgrim.ui.ink.InkSwitchViewModel
 import org.walktalkmeditate.pilgrim.ui.meditation.MeditationScreen
 import org.walktalkmeditate.pilgrim.ui.onboarding.PermissionsScreen
 import org.walktalkmeditate.pilgrim.ui.path.RecoveryBanner
@@ -340,26 +342,27 @@ fun PilgrimNavHost(
             )
         }
         composable(Routes.HOME) {
-            HomeScreen(
-                permissionsViewModel = permissionsViewModel,
-                onEnterWalkSummary = { walkId ->
-                    // launchSingleTop: if the user double-taps a row
-                    // faster than the first nav visually commits, the
-                    // same walkId-routed entry is reused instead of
-                    // stacking. A different walkId still pushes a new
-                    // entry, so Home → Summary(1) → Home → Summary(2)
-                    // behaves normally.
-                    navController.navigate(Routes.walkSummary(walkId, walkAgainDoor = honorEnabled)) {
-                        launchSingleTop = true
-                    }
-                },
-                onEnterGoshuin = {
-                    // Same double-tap guard as onEnterWalkSummary.
-                    navController.navigate(Routes.GOSHUIN) {
-                        launchSingleTop = true
-                    }
-                },
-            )
+            // launchSingleTop: if the user double-taps a row faster than
+            // the first nav visually commits, the same walkId-routed entry
+            // is reused instead of stacking. A different walkId still pushes
+            // a new entry, so Home → Summary(1) → Home → Summary(2) behaves
+            // normally.
+            val onEnterWalkSummary = { walkId: Long ->
+                navController.navigate(Routes.walkSummary(walkId, walkAgainDoor = honorEnabled)) { launchSingleTop = true }
+            }
+            // Same double-tap guard as onEnterWalkSummary.
+            val onEnterGoshuin = { navController.navigate(Routes.GOSHUIN) { launchSingleTop = true } }
+            val isInk by hiltViewModel<InkSwitchViewModel>().isOn.collectAsState()
+            when (isInk) {
+                // Not read yet. Showing one Journal and then the other would flash.
+                null -> Unit
+                true -> InkJournalScreen(onEnterWalkSummary = onEnterWalkSummary, onEnterGoshuin = onEnterGoshuin)
+                false -> HomeScreen(
+                    permissionsViewModel = permissionsViewModel,
+                    onEnterWalkSummary = onEnterWalkSummary,
+                    onEnterGoshuin = onEnterGoshuin,
+                )
+            }
         }
         composable(Routes.SETTINGS) {
             // Stage 9.5-A: Settings is now a tab destination. The

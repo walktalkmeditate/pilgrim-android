@@ -55,26 +55,29 @@ internal fun EmakiStage.paintLake(
     val paper = canvas.paper
     val water = ground.water
     val bank = ground.land
-    val top = line.rows.first
-    val tall = line.rows.count().toDouble()
+    val start = canvas.top
+    val margin = 30 * scale + 8
+    // From the lake itself and not from the rows on this sheet, which may show only half of it.
+    val first = if (canvas.isWindow) frame.y0 - margin else line.rows.first.toDouble()
+    val tall = if (canvas.isWindow) frame.y1 - frame.y0 + 2 * margin else line.rows.count().toDouble()
     canvas.rows(line.rows) { row ->
         val py = row.toDouble()
-        val nearness = (row - top) / tall
+        val nearness = (row - first) / tall
         for (column in line.columns) {
             val place = line.place(column, row)
             val index = row * EmakiCanvas.WIDTH + column
             val px = column.toDouble()
             val signed = line.distance[place].toDouble() * (if (line.isWater[place]) -1 else 1)
-            val edge = signed / scale + (EmakiNoise.fractal(px * 0.03, py * 0.08, 3) - 0.5) * 9
+            val edge = signed / scale + (EmakiNoise.fractal(px * 0.03, (py + start) * 0.08, 3) - 0.5) * 9
             if (edge > 22) continue
             val inside = 1 - smoothstep(-1.2, 1.2, edge)
             if (inside < 1) {
-                val broken = smoothstep(0.3, 0.75, EmakiNoise(px * 0.04 + 7, py * 0.12))
+                val broken = smoothstep(0.3, 0.75, EmakiNoise(px * 0.04 + 7, (py + start) * 0.12))
                 val stroke = 0.16 * exp(-edge / 7) + 0.42 * exp(-edge / 1.6) * broken
                 canvas.ink(index, (1 - inside) * tone * stroke, bank)
             }
             if (inside > 0) {
-                val ripple = smoothstep(0.58, 0.76, EmakiNoise.fractal(px * 0.007, py * 0.15, 3))
+                val ripple = smoothstep(0.58, 0.76, EmakiNoise.fractal(px * 0.007, (py + start) * 0.15, 3))
                 val calm = ripple * smoothstep(4.0, 16.0, -edge) * 0.2 * (0.5 + depth)
                 val body = 0.4 * exp(edge / 15) + mix(0.12, 0.34, clamp(nearness)) * depth * 1.6
                 canvas.lift(index, inside * 0.9, paper)

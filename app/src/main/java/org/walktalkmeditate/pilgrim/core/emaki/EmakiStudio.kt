@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.core.emaki
 
+import android.graphics.Bitmap
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineDispatcher
@@ -13,6 +14,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.walktalkmeditate.pilgrim.core.ink.InkPage
+import org.walktalkmeditate.pilgrim.core.ink.InkPainter
 
 /**
  * Reads, decides and paints, one thing at a time and away from the main
@@ -40,6 +43,7 @@ internal class EmakiStudio(
         val colors: (String) -> List<List<Double>>?,
         val paint: (EmakiComposition, () -> Boolean) -> EmakiPainting?,
         val resting: StateFlow<Boolean>,
+        val paintPage: (InkPage, () -> Boolean) -> Bitmap? = InkPainter::paint,
     )
 
     private class Interrupted : Exception()
@@ -107,6 +111,20 @@ internal class EmakiStudio(
             ?: sources.paint(composition, isWanted)?.also { shelf.keep(it, leaf.moon, key, roll.edition) }
         // A walk may have been archived in the meantime, and this would still show its route.
         painting.takeIf { roll.edition == shelf.edition }
+    }
+
+    /** Null when it cannot be painted, or when it is from before something was forgotten. */
+    suspend fun image(page: InkPage, edition: Int): Bitmap? = atWork { isWanted ->
+        if (!isWanted() || edition != shelf.edition) return@atWork null
+        val key = EmakiShelf.key(page) ?: return@atWork null
+        val image = shelf.image(page, key) ?: sources.paintPage(page, isWanted)?.also { shelf.keep(it, page, key, edition) }
+        image.takeIf { edition == shelf.edition }
+    }
+
+    /** Paints a page for later, unless it is kept already. */
+    suspend fun prepare(page: InkPage, edition: Int) {
+        val isKept = withContext(dispatcher) { EmakiShelf.key(page)?.let { shelf.hasPage(page, it) } ?: true }
+        if (!isKept) image(page, edition)
     }
 
     /** Looks at the sky of a whole month, too slow for the main thread. */

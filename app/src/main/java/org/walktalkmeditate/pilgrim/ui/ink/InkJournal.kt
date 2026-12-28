@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.walktalkmeditate.pilgrim.ui.ink
+
+import android.graphics.Bitmap
+import android.util.Log
+import java.time.Instant
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiRoll
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
+import org.walktalkmeditate.pilgrim.core.ink.InkLand
+import org.walktalkmeditate.pilgrim.core.ink.InkPaper
+
+/**
+ * What the painted Journal shows. Keeps the pages near the screen, and paints
+ * the others while nobody waits for one. Call it from the main thread.
+ *
+ * Ported from `Pilgrim/Models/Ink/InkJournal.swift`.
+ */
+internal class InkJournal(private val studio: EmakiStudio, private val scope: CoroutineScope) {
+    enum class Phase { OPENING, OPEN, EMPTY, FAILED }
+
+    data class State(
+        val phase: Phase = Phase.OPENING,
+        val land: InkLand? = null,
+        val images: Map<Int, Bitmap> = emptyMap(),
+        val paper: InkPaper = InkPaper.LIGHT,
+    )
+
+    private val mutable = MutableStateFlow(State())
+    val state: StateFlow<State> = mutable.asStateFlow()
+
+    private var stretch = 1.0
+    private var readings = 0
+    private var roll: EmakiRoll? = null
+
+    /** Null until the screen has said what it shows. Before that the wrong end of the land would be painted first. */
+    private var shown: IntRange? = null
+    private var work: Job? = null
+
+    init {
+        scope.launch {
+            // A page may still show the walk that is gone.
+            studio.shelf.forgotten.drop(1).collect {
+                mutable.update { it.copy(images = emptyMap()) }
+                open()
+            }
+        }
+    }
+
+    suspend fun open(now: Instant = Instant.now()) {
+        readings += 1
+        val reading = readings
+        try {
+            val roll = studio.open(now)
+            // Another reading began after this one and knows more, even when it finished first.
+            if (reading == readings) layOut(roll)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not read the walks", e)
+            if (reading == readings) mutable.update { it.copy(phase = Phase.FAILED) }
+        }
+    }
+
+    private suspend fun layOut(roll: EmakiRoll) {
+        val reading = readings
+        val old = state.value
+        val (land, same) = withContext(Dispatchers.Default) {
+            val land = InkLand.of(roll.book, stretch)
+            // Pages that look the same stay on screen while the new ones are painted.
+            land to old.images.filterKeys { number ->
+                old.land != null && number < min(old.land.pageCount, land.pageCount) &&
+                    old.land.page(number, old.paper) == land.page(number, old.paper)
+            }
+        }
+        // Laid out on another thread, and a newer reading may be there by now.
+        if (reading != readings) return
+        this.roll = roll
+        mutable.update {
+            it.copy(
+                phase = if (land.places.isEmpty()) Phase.EMPTY else Phase.OPEN, land = land,
+                images = if (it.paper == old.paper) same else emptyMap(),
+            )
+        }
+        withContext(Dispatchers.IO) { studio.shelf.removePages(from = land.pageCount) }
+        restart()
+    }
+
+    fun use(paper: InkPaper, stretch: Double = 1.0) {
+        if (paper != state.value.paper) {
+            mutable.update { it.copy(paper = paper, images = emptyMap()) }
+            restart()
+        }
+        if (stretch != this.stretch) {
+            this.stretch = stretch
+            val roll = roll ?: return
+            scope.launch { layOut(roll) }
+        }
+    }
+
+    /**
+     * Called while scrolling, with the pages that can be seen. Whatever is
+     * under way is finished first, because a page thrown away with every step
+     * would leave the land bare for as long as the scrolling lasts.
+     */
+    fun show(pages: IntRange) {
+        if (pages == shown && work != null) return
+        shown = pages
+        val near = wanted().toSet()
+        mutable.update { state -> state.copy(images = state.images.filterKeys { it in near }) }
+        if (work == null) restart()
+    }
+
+    fun resume() {
+        if (work == null) restart()
+    }
+
+    fun rest() {
+        work?.cancel()
+        work = null
+    }
+
+    private fun wanted(): List<Int> {
+        val count = state.value.land?.pageCount ?: 0
+        val shown = shown
+        if (count == 0 || shown == null) return emptyList()
+        val middle = (shown.first + shown.last) / 2
+        return (max(0, shown.first - MARGIN)..min(count - 1, max(0, shown.last + MARGIN)))
+            .sortedWith(compareBy({ if (it in shown) 0 else 1 }, { abs(it - middle) }, { it }))
+    }
+
+    private fun restart() {
+        work?.cancel()
+        work = if (shown == null) null else scope.launch { paint() }
+    }
+
+    private suspend fun paint() {
+        val land = state.value.land ?: return
+        val paper = state.value.paper
+        val edition = roll?.edition ?: return
+        // Oldest last, because the Journal opens at the newest.
+        val later = (0 until land.pageCount).toMutableList()
+        val failed = mutableSetOf<Int>()
+        while (true) {
+            val number = wanted().firstOrNull { it !in state.value.images && it !in failed }
+            if (number != null) {
+                val image = studio.image(land.page(number, paper), edition)
+                if (image == null) failed += number
+                else if (number in wanted()) mutable.update { it.copy(images = it.images + (number to image)) }
+            } else {
+                studio.prepare(land.page(later.removeLastOrNull() ?: break, paper), edition)
+            }
+        }
+        work = null
+    }
+
+    companion object {
+        private const val TAG = "Ink"
+
+        /** Pages kept on each side of those on screen, so that none comes into view unpainted. */
+        const val MARGIN = 2
+    }
+}

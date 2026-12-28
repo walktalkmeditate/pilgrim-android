@@ -97,6 +97,7 @@ internal fun EmakiStage.paintFlow(points: List<EmakiRiverPoint>, tone: Double = 
     val paper = canvas.paper
     val water = ground.water
     val bank = ground.land
+    val start = canvas.top
     canvas.rows(y0 until y1) { row ->
         val y = row.toDouble()
         for (column in 0 until width) {
@@ -104,17 +105,17 @@ internal fun EmakiStage.paintFlow(points: List<EmakiRiverPoint>, tone: Double = 
             val index = row * width + column
             val x = column.toDouble()
             val distance = shore[place].toDouble() / scale[place]
-            val edge = distance + (EmakiNoise.fractal(x * 0.03, y * 0.08, 3) - 0.5) * 9
+            val edge = distance + (EmakiNoise.fractal(x * 0.03, (y + start) * 0.08, 3) - 0.5) * 9
             if (edge > 24) continue
             val inside = 1 - smoothstep(-1.2, 1.2, edge)
             if (inside < 1) {
-                val broken = smoothstep(0.3, 0.75, EmakiNoise(x * 0.04 + 7, y * 0.12))
+                val broken = smoothstep(0.3, 0.75, EmakiNoise(x * 0.04 + 7, (y + start) * 0.12))
                 val line = 0.15 * exp(-edge / 7) + 0.4 * exp(-edge / 1.6) * broken
                 canvas.ink(index, (1 - inside) * tone * line, bank)
             }
             if (inside > 0) {
                 val deep = smoothstep(0.0, 16.0, -edge)
-                val ripple = smoothstep(0.57, 0.74, EmakiNoise.fractal(x * 0.008, y * 0.16, 3))
+                val ripple = smoothstep(0.57, 0.74, EmakiNoise.fractal(x * 0.008, (y + start) * 0.16, 3))
                 val body = mix(0.5, 0.24, deep) + ripple * smoothstep(2.0, 7.0, -edge) * 0.26
                 canvas.lift(index, inside * 0.86, paper)
                 canvas.ink(index, inside * tone * body, water)

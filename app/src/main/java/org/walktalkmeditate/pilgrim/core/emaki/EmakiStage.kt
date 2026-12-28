@@ -12,6 +12,7 @@ import kotlin.math.sqrt
  * Ported from `Pilgrim/Models/Emaki/EmakiStage.swift:4-15@6b112a5`.
  *
  * @property land replaces the season's own where a scene has its own; so do [foot] and [water].
+ * @property isBare paper only. Where a sheet is part of a longer painting its sky is painted by whoever knows the whole.
  */
 internal data class EmakiSetting(
     val horizon: Double,
@@ -26,6 +27,7 @@ internal data class EmakiSetting(
     val moonY: Double = 0.15,
     val moonRadius: Double = 0.085,
     val paleMoon: Boolean = false,
+    val isBare: Boolean = false,
     val land: EmakiPigment? = null,
     val foot: EmakiPigment? = null,
     val water: EmakiPigment? = null,
@@ -42,7 +44,7 @@ internal data class EmakiHat(val x: Double, val y: Double, val reach: Double)
  */
 internal class EmakiStage(val month: EmakiMonth, original: EmakiSetting, isWanted: () -> Boolean) {
     val canvas: EmakiCanvas
-    val ground: EmakiGround
+    var ground: EmakiGround
     val marks = EmakiMarks(month.walks)
     val moon: EmakiMoonDisc
     val horizon: Double
@@ -103,9 +105,11 @@ internal class EmakiStage(val month: EmakiMonth, original: EmakiSetting, isWante
         horizon = setting.horizon
         val isWindy = month.walks.any { it.condition == EmakiWeather.WIND }
         lean = if (!isWindy) 0.0 else if (isLeft) 0.35 else -0.35
-        canvas.paintSky(sky, moon)
-        if (light.stars > 0) paintStars(light.stars * setting.stars)
-        paintSign()
+        if (!setting.isBare) {
+            canvas.paintSky(sky, moon)
+            if (light.stars > 0) paintStars(light.stars * setting.stars)
+            paintSign()
+        }
     }
 
     /** A place across the page, mirrored when the moon hangs on the right. */

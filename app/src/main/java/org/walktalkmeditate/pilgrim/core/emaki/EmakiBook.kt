@@ -213,7 +213,7 @@ internal class EmakiBook(unordered: List<EmakiWalk>, ledger: EmakiLedger, privat
         )
     }
 
-    private fun painted(walk: EmakiWalk, index: Int, sun: Double, colors: (String) -> List<List<Double>>?) = EmakiMonth.Walk(
+    internal fun painted(walk: EmakiWalk, index: Int, sun: Double, colors: (String) -> List<List<Double>>?) = EmakiMonth.Walk(
         index = index,
         km = walk.km,
         climb = walk.climb,

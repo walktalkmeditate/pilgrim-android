@@ -57,6 +57,7 @@ import org.walktalkmeditate.pilgrim.ui.settings.practice.PracticeCard
 import org.walktalkmeditate.pilgrim.ui.settings.voice.VoiceCard
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
+import org.walktalkmeditate.pilgrim.ui.ink.InkSwitchViewModel
 import org.walktalkmeditate.pilgrim.ui.walk.ModelDownloadSheet
 import org.walktalkmeditate.pilgrim.ui.walk.ModelDownloadViewModel
 import org.walktalkmeditate.pilgrim.ui.walk.reliquary.isPhotosPermissionGranted
@@ -82,7 +83,9 @@ fun SettingsScreen(
     modelDownloadViewModel: ModelDownloadViewModel = hiltViewModel(),
     waysRowViewModel: WaysRowViewModel = hiltViewModel(),
     mapsRowViewModel: MapsRowViewModel = hiltViewModel(),
+    inkSwitchViewModel: InkSwitchViewModel = hiltViewModel(),
 ) {
+    val inkEnabled by inkSwitchViewModel.isOn.collectAsStateWithLifecycle()
     val showsWays by waysRowViewModel.shown.collectAsStateWithLifecycle()
     val waysTotals by waysRowViewModel.totals.collectAsStateWithLifecycle()
     val mapsDetail by mapsRowViewModel.detail.collectAsStateWithLifecycle()
@@ -217,6 +220,8 @@ fun SettingsScreen(
                     soundsEnabled = soundsEnabled,
                     onSetSoundsEnabled = viewModel::setSoundsEnabled,
                     onAction = onAction,
+                    inkEnabled = inkEnabled ?: false,
+                    onSetInkEnabled = inkSwitchViewModel::set,
                 )
             }
             item {

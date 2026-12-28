@@ -6,6 +6,7 @@ import android.graphics.Color
 import java.io.File
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -46,11 +47,15 @@ internal class EmakiStudioFakes(root: File) {
     /** The phone has no memory for a painting. */
     var fails = false
     var whileReading: () -> Unit = {}
+
+    /** How long each reading takes in milliseconds, by its number. The database lets another begin in the meantime. */
+    var readingTimes: Map<Int, Long> = emptyMap()
     var whilePainting: () -> Unit = {}
     val resting = MutableStateFlow(false)
     var readings = 0
         private set
     val painted = mutableListOf<EmakiComposition>()
+    val pages: MutableList<Int> = java.util.Collections.synchronizedList(mutableListOf<Int>())
     val known = mutableListOf<Int>()
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
 
@@ -61,6 +66,7 @@ internal class EmakiStudioFakes(root: File) {
                 readings += 1
                 known += before.size
                 val read = walks
+                readingTimes[readings]?.let { delay(it) }
                 whileReading()
                 read.take(interruption ?: 0).forEach(keep)
                 if (interruption != null) throw CancellationException("stopped")
@@ -82,6 +88,11 @@ internal class EmakiStudioFakes(root: File) {
                 if (isWanted() && !fails) samplePainting() else null
             },
             resting = resting,
+            paintPage = { page, isWanted ->
+                pages += page.number
+                whilePainting()
+                if (isWanted() && !fails) samplePainting().image else null
+            },
         ),
         dispatcher,
     )

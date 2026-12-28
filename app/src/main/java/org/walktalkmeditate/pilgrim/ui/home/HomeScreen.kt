@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.zIndex
 import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
@@ -751,43 +752,40 @@ fun HomeScreen(
             enter = androidx.compose.animation.fadeIn(),
             exit = androidx.compose.animation.fadeOut(),
         ) {
-            val goshuinFabInteraction = remember { MutableInteractionSource() }
-            val goshuinLabel = stringResource(R.string.home_action_view_goshuin)
-            Box(
-                modifier = Modifier
-                    .shadow(elevation = 6.dp, shape = CircleShape)
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(pilgrimColors.parchmentTertiary)
-                    .border(
-                        width = 1.dp,
-                        color = pilgrimColors.stone.copy(alpha = 0.3f),
-                        shape = CircleShape,
-                    )
-                    .clickable(
-                        interactionSource = goshuinFabInteraction,
-                        indication = null,
-                        onClick = onEnterGoshuin,
-                    )
-                    .semantics { contentDescription = goshuinLabel },
-                contentAlignment = Alignment.Center,
-            ) {
-                val seal = latestSealBitmap
-                if (seal != null) {
-                    Image(
-                        painter = BitmapPainter(seal),
-                        contentDescription = null,
-                        modifier = Modifier.size(44.dp).clip(CircleShape),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.Explore,
-                        contentDescription = null,
-                        tint = pilgrimColors.stone,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
+            GoshuinFab(seal = latestSealBitmap, onClick = onEnterGoshuin)
+        }
+    }
+}
+
+/** The way into the seals and the paintings, from either Journal. */
+@Composable
+internal fun GoshuinFab(seal: ImageBitmap?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val label = stringResource(R.string.home_action_view_goshuin)
+    Box(
+        modifier = modifier
+            .shadow(elevation = 6.dp, shape = CircleShape)
+            .size(56.dp)
+            .clip(CircleShape)
+            .background(pilgrimColors.parchmentTertiary)
+            .border(width = 1.dp, color = pilgrimColors.stone.copy(alpha = 0.3f), shape = CircleShape)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (seal != null) {
+            Image(
+                painter = BitmapPainter(seal),
+                contentDescription = null,
+                modifier = Modifier.size(44.dp).clip(CircleShape),
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Outlined.Explore,
+                contentDescription = null,
+                tint = pilgrimColors.stone,
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }

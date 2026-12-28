@@ -37,6 +37,8 @@ fun AtmosphereCard(
     onSetSoundsEnabled: (Boolean) -> Unit,
     onAction: (SettingsAction) -> Unit,
     modifier: Modifier = Modifier,
+    inkEnabled: Boolean = false,
+    onSetInkEnabled: (Boolean) -> Unit = {},
 ) {
     // `settingsCard()` bakes in both the 16dp horizontal screen indent
     // AND the 16dp card-internal padding (32dp total content-from-edge).
@@ -53,6 +55,13 @@ fun AtmosphereCard(
             title = stringResource(R.string.settings_atmosphere_title),
             subtitle = stringResource(R.string.settings_atmosphere_subtitle),
         )
+        SettingToggle(
+            label = stringResource(R.string.settings_ink_label),
+            description = stringResource(R.string.settings_ink_description),
+            checked = inkEnabled,
+            onCheckedChange = onSetInkEnabled,
+        )
+        SettingsDivider()
         // Resolve string resources once, then remember the resulting
         // List<Pair<String, AppearanceMode>> so SingleChoiceSegmentedButtonRow
         // doesn't see a freshly-allocated List on every PilgrimTheme

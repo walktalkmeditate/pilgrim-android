@@ -124,15 +124,15 @@ internal fun EmakiCanvas.paintRidge(ridge: EmakiRidge) {
             val f = clamp(v / max(30.0, h * 1.02))
             val whole = foot - crestY
             val q = v / whole
-            val drift = EmakiNoise.fractal(x * 0.0045 + seed, y * 0.013, 3)
+            val drift = EmakiNoise.fractal(x * 0.0045 + seed, (y + top) * 0.013, 3)
             val fade = 1 - smoothstep(0.2 + 0.42 * drift, 0.6 + 0.52 * drift, f * mist)
             val gone = 1 - smoothstep(0.92, 1 + tail / whole, q + (drift - 0.5) * 0.5)
             lift(index, cover * gone, paper)
             if (q >= 1) continue
-            val sx = x + v * slope * 0.55 + (EmakiNoise.fractal(x * 0.02, y * 0.012, 2) - 0.5) * 34
+            val sx = x + v * slope * 0.55 + (EmakiNoise.fractal(x * 0.02, (y + top) * 0.012, 2) - 0.5) * 34
             val crease = 1 - abs(2 * EmakiNoise.fractal(sx * 0.021 + seed * 5, v * 0.0055 + seed) - 1)
             val stroke = smoothstep(0.7, 0.97, crease) * (0.35 + 0.65 * EmakiNoise(sx * 0.16, v * 0.035))
-            val dry = 0.72 + 0.56 * EmakiNoise(x * 0.33, y * 0.11 + seed)
+            val dry = 0.72 + 0.56 * EmakiNoise(x * 0.33, (y + top) * 0.11 + seed)
             val lit = clamp(0.62 + slope * 0.55, 0.22, 1.15)
             var crest = exp(-v / (2.2 + h * 0.01)) * (0.45 + 0.8 * EmakiNoise(x * 0.035 + seed, 3.0))
             var body = (0.2 + 0.3 * lit) * exp(-v / (h * 0.55)) + stroke * 0.62 * lit
@@ -160,7 +160,7 @@ internal fun EmakiCanvas.paintMist(y: Double, height: Double, amount: Double, se
     val to = min(EmakiCanvas.HEIGHT, ceil(y + height * 2.4).toInt())
     rows(max(0, (y - height * 2.4).toInt()) until to) { row ->
         for (column in 0 until EmakiCanvas.WIDTH) {
-            val drift = EmakiNoise.fractal(column * 0.004 + seed, row * 0.011, 3) - 0.5
+            val drift = EmakiNoise.fractal(column * 0.004 + seed, (row + top) * 0.011, 3) - 0.5
             val q = (row - y) / height + drift * 1.7
             lift(row * EmakiCanvas.WIDTH + column, amount * exp(-q * q * 1.5), paper)
         }

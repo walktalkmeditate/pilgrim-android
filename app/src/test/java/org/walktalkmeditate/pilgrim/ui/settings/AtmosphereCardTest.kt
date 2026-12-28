@@ -3,6 +3,7 @@ package org.walktalkmeditate.pilgrim.ui.settings
 
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -102,9 +103,31 @@ class AtmosphereCardTest {
                 )
             }
         }
-        composeRule.onNode(isToggleable()).performClick()
+        // Ink comes first, then Sounds.
+        composeRule.onAllNodes(isToggleable())[1].performClick()
         composeRule.runOnIdle {
             assertEquals(false, lastValue)
+        }
+    }
+
+    @Test
+    fun `Ink is off until someone asks for it`() {
+        var lastValue: Boolean? = null
+        composeRule.setContent {
+            PilgrimTheme {
+                AtmosphereCard(
+                    currentMode = AppearanceMode.System,
+                    soundsEnabled = true,
+                    onSetSoundsEnabled = {},
+                    onAction = {},
+                    onSetInkEnabled = { lastValue = it },
+                )
+            }
+        }
+        composeRule.onNodeWithText("Ink").assertIsDisplayed()
+        composeRule.onAllNodes(isToggleable())[0].assertIsOff().performClick()
+        composeRule.runOnIdle {
+            assertEquals(true, lastValue)
         }
     }
 
