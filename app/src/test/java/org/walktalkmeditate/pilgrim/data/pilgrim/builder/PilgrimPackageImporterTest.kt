@@ -502,7 +502,7 @@ class PilgrimPackageImporterTest {
         )
         db.walkEventDao().insert(WalkEvent(walkId = walkId, timestamp = 601_000L, eventType = WalkEventType.MEDITATION_START))
         db.walkEventDao().insert(WalkEvent(walkId = walkId, timestamp = 1_201_000L, eventType = WalkEventType.MEDITATION_END))
-        val childDistance = WalkDistanceCalculator.computeDistanceMeters(db.routeDataSampleDao().getForWalk(walkId))
+        val childDistance = WalkDistanceCalculator.computeDistanceMeters(db.routeDataSampleDao().getForWalk(walkId), emptyList())
         assertTrue("the fixture's route must have a real distance", childDistance > 100.0)
 
         importer.import(buildArchive(tended = false, walks = emptyMap(), archived = listOf(archivedEntry(uuid))))

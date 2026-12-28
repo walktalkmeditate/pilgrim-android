@@ -496,6 +496,24 @@ class WalkSummaryViewModelTest {
     }
 
     @Test
+    fun `the summary shows the distance the walk was saved with, as the journal does`() = runTest(dispatcher) {
+        val walk = repository.startWalk(startTimestamp = 1_000L)
+        repository.recordLocation(RouteDataSample(walkId = walk.id, timestamp = 1_100L, latitude = 0.0, longitude = 0.0))
+        repository.recordLocation(RouteDataSample(walkId = walk.id, timestamp = 60_900L, latitude = 0.0, longitude = 0.001))
+        repository.finishWalk(walk, endTimestamp = 61_000L)
+        db.walkDao().updateAggregatesIfUncached(walk.id, 250.0, 0L)
+
+        val vm = newViewModel(walkId = walk.id)
+
+        vm.state.test(timeout = 10.seconds) {
+            var item = awaitItem()
+            while (item is WalkSummaryUiState.Loading) item = awaitItem()
+            assertEquals(250.0, (item as WalkSummaryUiState.Loaded).summary.distanceMeters, 0.01)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `paused and meditation pairs subtract correctly from activeWalking`() = runTest(dispatcher) {
         val walk = repository.startWalk(startTimestamp = 0L)
         repository.finishWalk(walk, endTimestamp = 60_000L)

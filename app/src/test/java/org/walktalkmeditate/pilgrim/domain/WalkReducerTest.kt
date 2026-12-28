@@ -80,6 +80,23 @@ class WalkReducerTest {
     }
 
     @Test
+    fun `ground covered while paused adds no distance`() {
+        fun fix(at: Long, longitude: Double) =
+            WalkAction.LocationSampled(LocationPoint(timestamp = at, latitude = 0.0, longitude = longitude))
+        val actions = listOf(
+            fix(100L, 0.0), fix(200L, 0.001),
+            WalkAction.Pause(at = 300L), fix(400L, 0.002), WalkAction.Resume(at = 900L),
+            fix(1_000L, 0.005), fix(1_100L, 0.006),
+        )
+
+        val end = actions.fold<WalkAction, WalkState>(WalkState.Active(WalkAccumulator(walkId = 1L, startedAt = 0L))) { state, action ->
+            WalkReducer.reduce(state, action).first
+        }
+
+        assertEquals("one leg before the pause and one after it", 222.4, (end as WalkState.Active).walk.distanceMeters, 1.0)
+    }
+
+    @Test
     fun `meditate start transitions to meditating and emits event`() {
         val start = WalkState.Active(WalkAccumulator(walkId = 1L, startedAt = 0L))
 

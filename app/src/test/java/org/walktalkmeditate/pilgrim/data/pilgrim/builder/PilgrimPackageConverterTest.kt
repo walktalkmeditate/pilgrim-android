@@ -247,7 +247,7 @@ class PilgrimPackageConverterTest {
         assertEquals(
             WalkMetricsMath.sealNumbers(
                 bundle.walk, bundle.walkEvents,
-                distanceMeters = WalkDistanceCalculator.computeDistanceMeters(bundle.routeSamples), talkMillis = 10_667,
+                distanceMeters = WalkDistanceCalculator.computeDistanceMeters(bundle.routeSamples, bundle.walkEvents), talkMillis = 10_667,
             ),
             restored.sealNumbers,
         )
@@ -431,7 +431,7 @@ class PilgrimPackageConverterTest {
             WalkEvent(walkId = 1, timestamp = 60_000L, eventType = WalkEventType.MEDITATION_START),
             WalkEvent(walkId = 1, timestamp = 360_000L, eventType = WalkEventType.MEDITATION_END),
         )
-        val liveDistance = WalkDistanceCalculator.computeDistanceMeters(routeSamples)
+        val liveDistance = WalkDistanceCalculator.computeDistanceMeters(routeSamples, sittingEvents)
 
         val cachedBundle = WalkExportBundle(
             walk = baseWalk.copy(distanceMeters = liveDistance, meditationSeconds = 300L),

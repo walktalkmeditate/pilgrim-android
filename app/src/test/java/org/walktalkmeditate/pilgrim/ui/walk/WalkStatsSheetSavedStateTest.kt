@@ -40,7 +40,7 @@ class WalkStatsSheetSavedStateTest {
             state = state,
             onStateChange = { state = it },
             walkState = WalkState.Active(WalkAccumulator(1L, 0L)),
-            totalElapsedMillis = 0L, distanceMeters = 0.0,
+            activeMillis = 0L, distanceMeters = 0.0,
             walkMillis = 0L, talkMillis = 0L, meditateMillis = 0L,
             recorderState = VoiceRecorderUiState.Idle, audioLevelFlow = MutableStateFlow(0f),
             recordingsCount = 0,

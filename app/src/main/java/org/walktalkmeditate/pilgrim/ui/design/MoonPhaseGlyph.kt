@@ -128,7 +128,7 @@ fun MoonPhaseGlyph(
  *  - illumination < 0.05 → empty path
  *  - else: half-circle arc on the lit edge + cubic bezier curve as
  *    the terminator. The bezier control offsets are 4/3 of the
- *    curve radius (4/3 quarter-circle approximation).
+ *    curve radius, level with the poles: a half ellipse.
  *
  * @param illumination fraction of the moon's disc visibly lit, in [0, 1]
  * @param isWaxing true for new→full half, false for full→new half
@@ -177,13 +177,14 @@ internal fun moonPhasePath(
     val curveRadius = radius * fraction
     val controlOffset = curveRadius * (4.0f / 3.0f)
     val litHalf = illumination > 0.5
-    val curveGoesRight = (isWaxing && litHalf) || (!isWaxing && !litHalf)
+    // Past half, the terminator bulges into the dark side; before it, into the lit one.
+    val curveGoesRight = isWaxing != litHalf
     val sign = if (curveGoesRight) 1f else -1f
     val top = Offset(center.x, center.y - radius)
 
     path.cubicTo(
-        x1 = center.x + sign * controlOffset, y1 = center.y + radius * 0.55f,
-        x2 = center.x + sign * controlOffset, y2 = center.y - radius * 0.55f,
+        x1 = center.x + sign * controlOffset, y1 = center.y + radius,
+        x2 = center.x + sign * controlOffset, y2 = center.y - radius,
         x3 = top.x, y3 = top.y,
     )
     return path

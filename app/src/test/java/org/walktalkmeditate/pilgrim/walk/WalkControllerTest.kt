@@ -305,6 +305,21 @@ class WalkControllerTest {
     }
 
     @Test
+    fun `a walk restored just after a pause still leaves the paused ground out`() = runTest {
+        val walk = repository.startWalk(startTimestamp = 1_000L)
+        repository.recordLocation(RouteDataSample(walkId = walk.id, timestamp = 1_100L, latitude = 0.0, longitude = 0.0))
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 1_200L, eventType = WalkEventType.PAUSED))
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 1_500L, eventType = WalkEventType.RESUMED))
+        val fresh = WalkControllerImpl(repository, clock, fakeStepCounter(), FixedReleaseFlags(honor = true))
+        fresh.restoreActiveWalk()
+
+        fresh.recordLocation(LocationPoint(timestamp = 1_600L, latitude = 0.0, longitude = 0.005))
+        fresh.recordLocation(LocationPoint(timestamp = 1_700L, latitude = 0.0, longitude = 0.006))
+
+        assertEquals(111.2, (fresh.state.value as WalkState.Active).walk.distanceMeters, 0.5)
+    }
+
+    @Test
     fun `restoreActiveWalk is a no-op when controller already has non-Idle state`() = runTest {
         controller.startWalk()
         val activeIdBefore = (controller.state.value as WalkState.Active).walk.walkId

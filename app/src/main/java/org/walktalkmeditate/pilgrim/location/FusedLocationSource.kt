@@ -3,7 +3,9 @@ package org.walktalkmeditate.pilgrim.location
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.location.Location
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationAvailability
@@ -91,7 +93,7 @@ class FusedLocationSource @Inject constructor(
                 )
                 result.locations.forEach { location ->
                     val point = LocationPoint(
-                        timestamp = location.time,
+                        timestamp = location.phoneTimeMillis(),
                         latitude = location.latitude,
                         longitude = location.longitude,
                         horizontalAccuracyMeters =
@@ -146,7 +148,7 @@ class FusedLocationSource @Inject constructor(
                     }
                     cont.resume(
                         LocationPoint(
-                            timestamp = location.time,
+                            timestamp = location.phoneTimeMillis(),
                             latitude = location.latitude,
                             longitude = location.longitude,
                             horizontalAccuracyMeters =
@@ -249,4 +251,15 @@ class DefaultLocationCallbackBinder @Inject constructor(
         const val UPDATE_INTERVAL_MS = 2_000L
         const val MIN_UPDATE_INTERVAL_MS = 1_000L
     }
+}
+
+/**
+ * When the fix was taken, by the phone's own clock. [Location.getTime] is
+ * the satellites' clock, and a phone set by hand can be minutes off it,
+ * while every pause, sitting and recording is stamped by the phone's.
+ */
+private fun Location.phoneTimeMillis(): Long {
+    if (elapsedRealtimeNanos == 0L) return time
+    val ageMillis = (SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos) / 1_000_000L
+    return System.currentTimeMillis() - ageMillis
 }

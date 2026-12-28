@@ -117,6 +117,45 @@ class WayVoicePlayerTest {
         assertEquals(listOf(true, false), reports.held)
     }
 
+    /** A soundscape turned on after the voice is the newest holder, and Android tells only that one. */
+    @Test
+    fun `a voice a call silenced sounds again when the soundscape gets the focus back`() {
+        val reports = Reports()
+        player.play(file, 0.8f, reports)
+        focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+
+        player.focusIsBack()
+
+        assertTrue(player.isPlaying)
+        assertEquals(listOf(true, false), reports.held)
+    }
+
+    @Test
+    fun `a voice its walker paused stays paused when the soundscape gets the focus back`() {
+        player.play(file, 0.8f, Reports())
+        player.pause()
+
+        player.focusIsBack()
+
+        assertFalse(player.isPlaying)
+    }
+
+    @Test
+    fun `the voice passes on the regain after a call, and not the one after a dip`() {
+        var passedOn = 0
+        player.onFocusBack = { passedOn++ }
+        player.play(file, 0.8f, Reports())
+
+        focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(0, passedOn)
+
+        focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertEquals(0, passedOn)
+        focus().listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(1, passedOn)
+    }
+
     @Test
     fun `a pause during a transient loss is the caller's word, so the regain leaves it paused`() {
         val reports = Reports()

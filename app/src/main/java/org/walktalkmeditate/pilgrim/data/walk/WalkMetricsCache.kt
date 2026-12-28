@@ -50,10 +50,11 @@ class WalkMetricsCache @Inject constructor(
         val walk = walkDao.getById(walkId) ?: return
         if (walk.endTimestamp == null) return
 
+        val events = walkEventDao.getForWalk(walkId)
         val distance = walk.distanceMeters
-            ?: WalkDistanceCalculator.computeDistanceMeters(walkRepository.locationSamplesFor(walkId))
+            ?: WalkDistanceCalculator.computeDistanceMeters(walkRepository.locationSamplesFor(walkId), events)
         val meditation = walk.meditationSeconds
-            ?: WalkMetricsMath.computeMeditationSeconds(walk, walkEventDao.getForWalk(walkId))
+            ?: WalkMetricsMath.computeMeditationSeconds(walk, events)
         walkDao.updateAggregatesIfUncached(walkId, distance, meditation)
     }
 }

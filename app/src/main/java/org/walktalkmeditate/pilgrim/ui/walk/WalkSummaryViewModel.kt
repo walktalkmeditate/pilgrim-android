@@ -1917,7 +1917,7 @@ class WalkSummaryViewModel @Inject constructor(
                 longitude = it.longitude,
             )
         }
-        val distance = walkDistanceMeters(points)
+        val distance = walk.distanceMeters ?: walkDistanceMeters(points, events)
         // A pause still open at Finish closes at the walk's end timestamp:
         // the reducer persists no synthetic RESUMED for it.
         val pauses = WalkMetricsMath.pauseSpans(walk, events)

@@ -85,6 +85,24 @@ class MoonPhaseGlyphTest {
         assertEquals("bottom", 150f, bounds.bottom, 0.5f)
     }
 
+    /** The lit part always holds its own edge, so only the other side tells a sliver from a nearly full moon. */
+    @Test
+    fun `a mostly lit moon reaches past its middle, and a sliver does not`() {
+        fun bounds(illumination: Double, waxing: Boolean) =
+            moonPhasePath(illumination, waxing, center = Offset(100f, 100f), radius = 50f).getBounds()
+
+        val waxingGibbous = bounds(0.85, waxing = true)
+        assertEquals("waxing: lit on the right", 150f, waxingGibbous.right, 0.5f)
+        assertTrue("and well past the middle, was ${waxingGibbous.left}", waxingGibbous.left < 70f)
+
+        val waningGibbous = bounds(0.85, waxing = false)
+        assertEquals("waning: lit on the left", 50f, waningGibbous.left, 0.5f)
+        assertTrue("and well past the middle, was ${waningGibbous.right}", waningGibbous.right > 130f)
+
+        assertEquals("a waxing sliver stays right of the middle", 100f, bounds(0.15, waxing = true).left, 0.5f)
+        assertEquals("a waning sliver stays left of the middle", 100f, bounds(0.15, waxing = false).right, 0.5f)
+    }
+
     @Test
     fun `mid-cycle illuminations produce non-empty paths`() {
         // Smoke test: every illumination in the in-range bucket

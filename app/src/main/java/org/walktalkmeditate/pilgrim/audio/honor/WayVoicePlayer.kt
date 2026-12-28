@@ -2,6 +2,7 @@
 package org.walktalkmeditate.pilgrim.audio.honor
 
 import java.io.File
+import org.walktalkmeditate.pilgrim.audio.SharedFocusPlayer
 
 /**
  * How one play handed to [WayVoicePlayer] ended, and the pauses the
@@ -36,7 +37,7 @@ interface WayVoicePlaybackListener {
  *
  * Call it from the main thread only.
  */
-interface WayVoicePlayer {
+interface WayVoicePlayer : SharedFocusPlayer {
 
     /**
      * The rate every play starts at: the last [setRate], for the life of the

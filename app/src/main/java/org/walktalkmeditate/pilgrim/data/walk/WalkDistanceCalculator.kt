@@ -2,6 +2,7 @@
 package org.walktalkmeditate.pilgrim.data.walk
 
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
+import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.walkDistanceMeters
 
@@ -16,9 +17,9 @@ import org.walktalkmeditate.pilgrim.domain.walkDistanceMeters
  */
 object WalkDistanceCalculator {
 
-    fun computeDistanceMeters(samples: List<RouteDataSample>): Double {
+    fun computeDistanceMeters(samples: List<RouteDataSample>, events: List<WalkEvent>): Double {
         if (samples.size < 2) return 0.0
-        return walkDistanceMeters(samples.map { it.toLocationPoint() })
+        return walkDistanceMeters(samples.map { it.toLocationPoint() }, events)
     }
 
     private fun RouteDataSample.toLocationPoint(): LocationPoint = LocationPoint(

@@ -33,7 +33,7 @@ class WalkStatsSheetExpandedTest {
                 state = SheetState.Expanded,
                 onStateChange = {},
                 walkState = WalkState.Active(WalkAccumulator(1L, 0L, distanceMeters = 1_234.0)),
-                totalElapsedMillis = (1 * 3600 + 23 * 60 + 45) * 1_000L,
+                activeMillis = (1 * 3600 + 23 * 60 + 45) * 1_000L,
                 distanceMeters = 1_234.0,
                 walkMillis = 60_000L,
                 talkMillis = 90_000L,

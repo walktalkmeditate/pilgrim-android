@@ -41,7 +41,7 @@ class WalkStatsSheetActionRowTest {
                 state = SheetState.Expanded,
                 onStateChange = {},
                 walkState = walkState,
-                totalElapsedMillis = 0L,
+                activeMillis = 0L,
                 distanceMeters = 0.0,
                 walkMillis = 0L, talkMillis = 0L, meditateMillis = 0L,
                 recorderState = recorderState,

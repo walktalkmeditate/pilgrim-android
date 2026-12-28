@@ -42,6 +42,12 @@ internal class FakeWayVoicePlayer(private val log: AudioLog) : WayVoicePlayer {
     override val rate: Float get() = lastRate
     override var isPlaying = false
 
+    override var onFocusBack: () -> Unit = {}
+
+    override fun focusIsBack() {
+        log += "voice focus back"
+    }
+
     override fun play(file: File, volume: Float, listener: WayVoicePlaybackListener) {
         plays += Play(file, volume, listener)
         loaded = true
@@ -82,6 +88,12 @@ internal class FakeWayVoiceSoundscape(private val log: AudioLog) : WayVoiceSound
 
     override var targetVolume = 0.4f
     var held = false
+
+    override var onFocusBack: () -> Unit = {}
+
+    override fun focusIsBack() {
+        log += "soundscape focus back"
+    }
 
     override fun holdDuck(level: Float) {
         targetVolume = level

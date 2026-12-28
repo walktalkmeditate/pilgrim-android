@@ -69,8 +69,8 @@ class WidgetRefreshWorker @AssistedInject constructor(
                     longitude = sample.longitude,
                 )
             }
-            val distance = walkDistanceMeters(points)
             val events = walkRepository.eventsFor(reportable.id)
+            val distance = reportable.distanceMeters ?: walkDistanceMeters(points, events)
             val activeMillis = WalkMetricsMath.activeDurationMillis(
                 reportable,
                 WalkMetricsMath.pauseSpans(reportable, events),

@@ -123,6 +123,9 @@ class ExoPlayerSoundscapePlayer @Inject constructor(
 
     @Volatile private var wasPlayingBeforeTransientLoss: Boolean = false
 
+    /** A call or another app has the audio, rather than only dipping it. Main thread. */
+    private var focusAway = false
+
     /**
      * The user's currently-configured soundscape volume in [0, 1],
      * applied at play time and used as the "full" reference for ducking,
@@ -313,6 +316,12 @@ class ExoPlayerSoundscapePlayer @Inject constructor(
         mainHandler.post { p.release() }
     }
 
+    override var onFocusBack: () -> Unit = {}
+
+    override fun focusIsBack() {
+        mainHandler.post { resumeFromTransientLoss() }
+    }
+
     override fun holdDuck(level: Float) = volumes.holdDuck(level.coerceIn(0f, 1f))
 
     override fun releaseDuck(level: Float) = volumes.releaseDuck(level.coerceIn(0f, 1f))
@@ -403,6 +412,7 @@ class ExoPlayerSoundscapePlayer @Inject constructor(
                         }
                     }
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                        focusAway = true
                         mainHandler.post { pauseForTransientLoss() }
                     }
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
@@ -417,6 +427,10 @@ class ExoPlayerSoundscapePlayer @Inject constructor(
                             volumes.onMayDuck(false)
                             resumeFromTransientLoss()
                         }
+                        if (focusAway) {
+                            focusAway = false
+                            onFocusBack()
+                        }
                     }
                 }
             }, mainHandler)
@@ -426,6 +440,7 @@ class ExoPlayerSoundscapePlayer @Inject constructor(
         if (granted) {
             activeFocusRequest.set(request)
             volumes.onFocusReset()
+            focusAway = false
         }
         return granted
     }

@@ -3,6 +3,7 @@ package org.walktalkmeditate.pilgrim.location
 
 import android.app.Application
 import android.location.Location
+import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationResult
@@ -74,6 +75,16 @@ class FusedLocationSourceTest {
         binder.fire(point(accuracy = 200f))
         assertEquals(1, results.size)
         assertEquals(200f, results[0].horizontalAccuracyMeters)
+        job.cancel()
+    }
+
+    /** Pauses are stamped by the phone's clock, and a walk's distance compares the two. */
+    @Test
+    fun aFixIsStampedByThePhonesClock_notTheSatellites() = runTest(UnconfinedTestDispatcher()) {
+        val (results, job) = collectInBackground()
+        val fiveSecondsAgo = SystemClock.elapsedRealtimeNanos() - 5_000_000_000L
+        binder.fire(point(accuracy = 5f).apply { elapsedRealtimeNanos = fiveSecondsAgo })
+        assertEquals(5_000.0, (System.currentTimeMillis() - results.single().timestamp).toDouble(), 1_000.0)
         job.cancel()
     }
 

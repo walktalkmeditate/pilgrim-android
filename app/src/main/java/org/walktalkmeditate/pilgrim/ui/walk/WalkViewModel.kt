@@ -103,7 +103,7 @@ data class WalkUiState(
     val walkState: WalkState,
     val nowMillis: Long,
 ) {
-    val totalElapsedMillis: Long get() = WalkStats.totalElapsedMillis(walkState, nowMillis)
+    val activeMillis: Long get() = WalkStats.activeMillis(walkState, nowMillis)
     val activeWalkingMillis: Long get() = WalkStats.activeWalkingMillis(walkState, nowMillis)
     val distanceMeters: Double get() = WalkStats.distanceMeters(walkState)
     val paceSecondsPerKm: Double? get() = WalkStats.averagePaceSecondsPerKm(walkState, nowMillis)

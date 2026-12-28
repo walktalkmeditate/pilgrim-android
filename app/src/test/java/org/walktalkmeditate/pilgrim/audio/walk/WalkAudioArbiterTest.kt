@@ -94,6 +94,17 @@ class WalkAudioArbiterTest {
         }
 
     @Test
+    fun `after a call, the player Android tells brings the other back`() = runTest(UnconfinedTestDispatcher()) {
+        arbiter()
+        log.clear()
+
+        soundscape.onFocusBack()
+        player.onFocusBack()
+
+        assertEquals(listOf("voice focus back", "soundscape focus back"), log)
+    }
+
+    @Test
     fun `a whisper arriving mid-voice waits, and plays once the run of voices ends`() =
         runTest(UnconfinedTestDispatcher()) {
             val arbiter = arbiter()

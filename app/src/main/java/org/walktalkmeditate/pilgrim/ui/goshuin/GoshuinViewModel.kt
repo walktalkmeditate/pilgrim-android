@@ -105,7 +105,7 @@ class GoshuinViewModel internal constructor(
                 finished.forEach { walk ->
                     val samples = samplesFor(walk.id)
                     // An archived walk has no samples left, only the row's distance.
-                    distances[walk.id] = walk.distanceMeters ?: walkDistanceMeters(samples)
+                    distances[walk.id] = walk.distanceMeters ?: walkDistanceMeters(samples, repository.eventsFor(walk.id))
                     firstLats[walk.id] = samples.firstOrNull()?.latitude ?: 0.0
                     sealSpecs[walk.id] = repository.sealSpec(walk, samples, honoredWays[walk.id], units)
                 }

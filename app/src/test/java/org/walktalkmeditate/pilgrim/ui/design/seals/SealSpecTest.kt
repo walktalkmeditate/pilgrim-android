@@ -76,7 +76,7 @@ class SealSpecTest {
     }
 
     @Test fun `a walk not yet measured has the seal it keeps once it is`() {
-        val measured = org.walktalkmeditate.pilgrim.domain.walkDistanceMeters(route)
+        val measured = org.walktalkmeditate.pilgrim.domain.walkDistanceMeters(route, emptyList())
         assertEquals(spec(walk = walk.copy(distanceMeters = measured)).hash, spec(walk = walk.copy(distanceMeters = null)).hash)
     }
 

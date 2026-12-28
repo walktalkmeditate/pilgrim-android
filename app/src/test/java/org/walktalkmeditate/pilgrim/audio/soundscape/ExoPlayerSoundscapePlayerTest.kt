@@ -183,6 +183,38 @@ class ExoPlayerSoundscapePlayerTest {
         )
     }
 
+    @Test fun `a soundscape a call silenced plays again when the voice gets the focus back`() {
+        holdPlayback()
+        player.play(tempFile)
+        runMainQueueUntilIdle()
+        shadowOf(audioManager).lastAudioFocusRequest.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        runMainQueueUntilIdle()
+        assertTrue(player.state.value is SoundscapePlayer.State.Paused)
+
+        player.focusIsBack()
+        runMainQueueUntilIdle()
+
+        assertTrue(player.state.value is SoundscapePlayer.State.Playing)
+    }
+
+    /** A bell's dip ends with the same regain a call does, and says nothing about a voice still held by another app. */
+    @Test fun `the soundscape passes on the regain after a call, and not the one after a dip`() {
+        var passedOn = 0
+        player.onFocusBack = { passedOn++ }
+        holdPlayback()
+        player.play(tempFile)
+        runMainQueueUntilIdle()
+        val focus = shadowOf(audioManager).lastAudioFocusRequest.listener
+
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(0, passedOn)
+
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals("at once, so a call beginning right after is heard after it", 1, passedOn)
+    }
+
     @Test fun `stopForSwap stops playback but does NOT abandon focus (BUG A2)`() {
         // iOS parity SoundscapePlayer.swift:30-33 — a crossfade keeps
         // the audio session active. Abandoning focus on every swap

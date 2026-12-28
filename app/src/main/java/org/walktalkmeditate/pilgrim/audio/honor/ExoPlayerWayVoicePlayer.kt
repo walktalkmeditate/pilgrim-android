@@ -88,6 +88,19 @@ class ExoPlayerWayVoicePlayer internal constructor(
         }
     }
 
+    override var onFocusBack: () -> Unit = {}
+
+    override fun focusIsBack() {
+        checkMainThread()
+        focusAway = false
+        if (!resumeOnFocusGain) return
+        resumeOnFocusGain = false
+        current?.let { play ->
+            sound(play)
+            play.listener.onHeld(false)
+        }
+    }
+
     override fun play(file: File, volume: Float, listener: WayVoicePlaybackListener) {
         checkMainThread()
         current?.let(::retire)
@@ -250,14 +263,9 @@ class ExoPlayerWayVoicePlayer internal constructor(
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                focusAway = false
-                if (resumeOnFocusGain) {
-                    resumeOnFocusGain = false
-                    current?.let { play ->
-                        sound(play)
-                        play.listener.onHeld(false)
-                    }
-                }
+                val wasAway = focusAway
+                focusIsBack()
+                if (wasAway) onFocusBack()
             }
             AudioManager.AUDIOFOCUS_LOSS -> current?.let { play -> end(play) { it.onEnded() } }
         }

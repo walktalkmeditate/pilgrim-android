@@ -98,7 +98,7 @@ internal class EmakiReader @Inject constructor(
         val samples = routeDao.getForWalk(walk.id)
         val fixes = fixes(samples)
         return result.copy(
-            km = sane((walk.distanceMeters ?: WalkDistanceCalculator.computeDistanceMeters(samples)) / 1000),
+            km = sane((walk.distanceMeters ?: WalkDistanceCalculator.computeDistanceMeters(samples, events)) / 1000),
             climb = sane(computeAscend(altitudeDao.getForWalk(walk.id))),
             latitude = fixes.firstOrNull()?.latitude,
             longitude = fixes.firstOrNull()?.longitude,

@@ -8,12 +8,18 @@ package org.walktalkmeditate.pilgrim.domain
  */
 object WalkStats {
 
-    fun totalElapsedMillis(state: WalkState, now: Long): Long = when (state) {
-        WalkState.Idle -> 0L
-        is WalkState.Active -> (now - state.walk.startedAt).coerceAtLeast(0)
-        is WalkState.Paused -> (now - state.walk.startedAt).coerceAtLeast(0)
-        is WalkState.Meditating -> (now - state.walk.startedAt).coerceAtLeast(0)
-        is WalkState.Finished -> (state.endedAt - state.walk.startedAt).coerceAtLeast(0)
+    /**
+     * The walk's clock, iOS's `activeDuration`: the time since the start
+     * without the pauses, so it stands still during one. Sittings count.
+     */
+    fun activeMillis(state: WalkState, now: Long): Long {
+        val accum = accumulatorOrNull(state) ?: return 0L
+        val until = when (state) {
+            is WalkState.Paused -> state.pausedAt
+            is WalkState.Finished -> state.endedAt
+            else -> now
+        }
+        return (until - accum.startedAt - accum.totalPausedMillis).coerceAtLeast(0)
     }
 
     /**

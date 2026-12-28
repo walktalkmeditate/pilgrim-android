@@ -11,12 +11,12 @@ class WalkDistanceCalculatorTest {
 
     @Test
     fun `empty samples returns zero`() {
-        assertEquals(0.0, WalkDistanceCalculator.computeDistanceMeters(emptyList()), 0.0)
+        assertEquals(0.0, WalkDistanceCalculator.computeDistanceMeters(emptyList(), emptyList()), 0.0)
     }
 
     @Test
     fun `single sample returns zero`() {
-        assertEquals(0.0, WalkDistanceCalculator.computeDistanceMeters(listOf(sample(0, 0.0, 0.0))), 0.0)
+        assertEquals(0.0, WalkDistanceCalculator.computeDistanceMeters(listOf(sample(0, 0.0, 0.0)), emptyList()), 0.0)
     }
 
     @Test
@@ -26,7 +26,7 @@ class WalkDistanceCalculatorTest {
             sample(1000, 1.0, 0.0),
         )
         // 1° latitude ≈ 111 km at any longitude
-        val distance = WalkDistanceCalculator.computeDistanceMeters(samples)
+        val distance = WalkDistanceCalculator.computeDistanceMeters(samples, emptyList())
         assertTrue("expected ~111000m, got $distance", abs(distance - 111000.0) < 200.0)
     }
 
@@ -37,7 +37,7 @@ class WalkDistanceCalculatorTest {
             sample(1000, 47.6, -122.3),
             sample(2000, 47.6, -122.3),
         )
-        assertEquals(0.0, WalkDistanceCalculator.computeDistanceMeters(samples), 0.001)
+        assertEquals(0.0, WalkDistanceCalculator.computeDistanceMeters(samples, emptyList()), 0.001)
     }
 
     private fun sample(timestamp: Long, lat: Double, lng: Double) = RouteDataSample(

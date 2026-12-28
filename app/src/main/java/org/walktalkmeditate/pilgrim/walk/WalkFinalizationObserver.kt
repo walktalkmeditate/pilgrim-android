@@ -115,10 +115,11 @@ class WalkFinalizationObserver @Inject constructor(
         val endedAt = repository.getWalk(walkId)?.endTimestamp ?: return@launch
         if (!finalizedWalkIds.add(walkId)) return@launch
         Log.i(TAG, "walk=$walkId ended while this process was not watching")
+        val events = repository.eventsFor(walkId)
         runFinalize(
             walkId = walkId,
-            distanceMeters = WalkDistanceCalculator.computeDistanceMeters(repository.locationSamplesFor(walkId)),
-            meditatedMillis = replayWalkEventTotals(repository.eventsFor(walkId), closeAt = endedAt).totalMeditatedMillis,
+            distanceMeters = WalkDistanceCalculator.computeDistanceMeters(repository.locationSamplesFor(walkId), events),
+            meditatedMillis = replayWalkEventTotals(events, closeAt = endedAt).totalMeditatedMillis,
         )
     }
 
