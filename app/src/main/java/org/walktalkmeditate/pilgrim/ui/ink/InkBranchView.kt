@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -223,12 +224,13 @@ private fun InkSealTag(wood: ImageBitmap?, seal: SealSpec?, modifier: Modifier, 
             rotationY = turn.value
             cameraDistance = 12 * density
         },
+        contentAlignment = Alignment.Center,
     ) {
         // The painting of the wood has room around it for its shadow.
         val reach = maxWidth * ((InkBranch.TAG_FRAME.x1 - InkBranch.TAG_FRAME.x0) / (InkBranch.TAG_RADIUS * 2)).toFloat()
         if (wood != null) Image(wood, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.requiredSize(reach))
         print?.let { (_, image) ->
-            Image(image, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.requiredSize(maxWidth * 0.89f))
+            Image(image, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.requiredSize(maxWidth * 0.89f).testTag("ink_seal_print"))
         }
     }
 }
