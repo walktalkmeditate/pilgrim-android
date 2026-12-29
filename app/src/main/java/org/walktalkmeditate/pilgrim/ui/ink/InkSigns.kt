@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -184,6 +185,8 @@ internal fun InkWalkSign(
         }
         Text(
             text, style = pilgrimType.caption, textAlign = TextAlign.Center,
+            // A little smaller where a long date does not fit, or its last word would stand alone.
+            maxLines = if (isLarge) 2 else 1, autoSize = TextAutoSize.StepBased(7.sp, pilgrimType.caption.fontSize, 0.25.sp),
             // The water stays, and so does the touch.
             modifier = fading,
             color = InkColors.quiet(paper).copy(alpha = if (walk.isReleased) 0.75f else 1f),

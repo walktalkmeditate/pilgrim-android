@@ -71,6 +71,17 @@ class InkLandTest {
         for (moon in land.moons.filter { it.hasSky && !it.isMoonLeft }) assertTrue(land.words.any { it.top == moon.title && it.right > InkBranch.REACH })
     }
 
+    /** The page above lies over the one below, and would cover what reaches up into it. */
+    @Test
+    fun `the page with a walk's words has their top`() {
+        val land = land((MOON - 9..MOON).flatMap { moon -> EmakiWalks.moon(moon, 27) { copy(line = null) } })
+        val pages = (0 until land.pageCount).map { land.placesOn(it) }
+        assertEquals("each walk is on one page", land.places.indices.toList(), pages.flatten().sorted())
+        pages.forEachIndexed { page, places ->
+            for (index in places) assertTrue(land.words[index].top < (page + 1) * InkPage.HEIGHT)
+        }
+    }
+
     /** A ridge through a date makes it hard to read. */
     @Test
     fun `no ridge runs through the words`() {

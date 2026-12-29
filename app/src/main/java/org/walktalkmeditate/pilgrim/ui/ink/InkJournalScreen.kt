@@ -312,10 +312,9 @@ private fun InkPageItem(
                     )
                 }
             }
-            for (place in land.places.asReversed()) {
-                if (place.up >= bottom && place.up < top) {
-                    InkWalkSign(place, land.wordsMiddle(place), y(place.up), unit, state.paper, units, strength, onOpenWalk)
-                }
+            for (index in land.placesOn(number).asReversed()) {
+                val place = land.places[index]
+                InkWalkSign(place, land.wordsMiddle(place), y(place.up), unit, state.paper, units, strength, onOpenWalk)
             }
         }
     }

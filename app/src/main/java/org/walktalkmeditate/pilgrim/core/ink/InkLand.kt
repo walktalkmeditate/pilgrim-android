@@ -3,6 +3,7 @@ package org.walktalkmeditate.pilgrim.core.ink
 
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiAlmanac
@@ -93,6 +94,13 @@ internal class InkLand private constructor(
         val bends = (-70..70 step 35).map { trail(place.up + it) }
         return if (place.isLeft) bends.min() - 178 else bends.max() + 178
     }
+
+    /**
+     * The walks whose words belong to page [number], as places in [places].
+     * It is the page their top is on: a page lies over the one below it.
+     */
+    fun placesOn(number: Int): List<Int> =
+        places.indices.filter { floor(max(places[it].up, words[it].top) / InkPage.HEIGHT).toInt() == number }
 
     /** The walk that lies this high, give or take a little. */
     fun place(up: Double, within: Double): Int? {
