@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
+import org.walktalkmeditate.pilgrim.core.ink.InkToday
 
 /** A shelf in a folder of its own. */
 internal class EmakiSampleShelf(private val root: File) {
@@ -58,6 +59,9 @@ internal class EmakiStudioFakes(root: File) {
         private set
     val painted = mutableListOf<EmakiComposition>()
     val pages: MutableList<Int> = java.util.Collections.synchronizedList(mutableListOf<Int>())
+
+    /** Windows of Path, in the order they were painted. */
+    val windows: MutableList<Pair<InkToday, Int>> = java.util.Collections.synchronizedList(mutableListOf<Pair<InkToday, Int>>())
     val known = mutableListOf<Int>()
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
 
@@ -90,6 +94,11 @@ internal class EmakiStudioFakes(root: File) {
                 if (isWanted() && !fails) samplePainting() else null
             },
             resting = resting,
+            paintToday = { today, window, isWanted ->
+                windows += today to window
+                whilePainting()
+                if (isWanted() && !fails) samplePainting().image else null
+            },
             paintPage = { page, isWanted ->
                 pages += page.number
                 whilePainting()

@@ -75,6 +75,9 @@ internal class InkLand private constructor(
     /** With a little land beyond the top, which shows behind the clock. */
     val pageCount: Int get() = if (places.isEmpty() && moons.isEmpty()) 0 else ceil((height + HEADROOM) / InkPage.HEIGHT).toInt()
     private val passes = moons.filter { it.hasSky }.map { it.pass }
+
+    /** The one the trail above the land may still feel. */
+    val lastPasses: List<InkPage.Pass> get() = passes.filter { it.up > height - InkPage.PASS_REACH - 200 }
     val words: List<Words> = places.map(::words) + moons.map { moon ->
         val (left, right) = if (!moon.hasSky) 72.0 to 430.0 else if (moon.isMoonLeft) 278.0 to 640.0 else 360.0 to 720.0
         Words(left, right, top = moon.title, bottom = moon.title - 120 * (1 + (stretch - 1) * 1.6))

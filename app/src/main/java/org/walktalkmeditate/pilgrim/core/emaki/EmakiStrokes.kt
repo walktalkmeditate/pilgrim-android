@@ -3,6 +3,7 @@ package org.walktalkmeditate.pilgrim.core.emaki
 
 import android.graphics.Path
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 
@@ -63,22 +64,31 @@ internal inline fun EmakiStage.wash(pigment: EmakiPigment, crossinline density: 
     }
 }
 
-internal fun EmakiStage.paintPilgrim(x: Double, y: Double, height: Double, facing: Double) {
+/** @param step how far through a step they are, from 0 to 1, or null where they stand. */
+internal fun EmakiStage.paintPilgrim(x: Double, y: Double, height: Double, facing: Double, step: Double? = null) {
     val h = height
+    val turn = (step ?: 0.0) * 2 * PI
+    val swing = sin(turn)
+    val rise = if (step == null) 0.0 else cos(turn)
+    fun lift(amount: Double) = max(0.0, amount) * 0.045
     pilgrim = EmakiHat(x, y - h * 0.85, h * 0.5)
     val box = EmakiCanvas.Box(x - h, y - h * 1.4, x + h, y + h * 0.3)
     fun at(a: Double, c: Double) = EmakiPoint(x + a * h * facing, y - c * h)
-    val robe = EmakiShape().move(at(-0.05, 0.74)).curve(at(-0.21, 0.05), at(-0.24, 0.4)).line(at(0.17, 0.05))
+    val robe = EmakiShape().move(at(-0.05, 0.74)).curve(at(-0.21 - 0.02 * swing, 0.05), at(-0.24 - 0.015 * swing, 0.4))
+        .line(at(0.17 + 0.012 * swing, 0.05))
         .curve(at(0.08, 0.74), at(0.19, 0.45)).close()
     brush.alpha = 1.0
     brush.fill(robe)
     canvas.wipe(EmakiPigment(0.97, 0.955, 0.92), 0.95, box)
     brush.lineWidth = max(0.8, h * 0.028)
     brush.stroke(robe)
-    taper(listOf(at(-0.08, 0.1), at(-0.1, 0.0)), from = h * 0.07, to = h * 0.05)
-    taper(listOf(at(0.08, 0.1), at(0.11, 0.0)), from = h * 0.07, to = h * 0.05)
-    taper(listOf(at(0.02, 0.6), at(0.15, 0.46), at(0.27, 0.5)), from = h * 0.045, to = h * 0.03)
-    taper(listOf(at(0.29, 0.92), at(0.25, 0.0)), from = h * 0.028, to = h * 0.024)
+    val far = if (step == null) -0.1 else -0.03 + 0.1 * swing
+    val near = if (step == null) 0.11 else 0.04 - 0.1 * swing
+    taper(listOf(at(far * 0.5 - 0.03, 0.1), at(far, lift(rise))), from = h * 0.07, to = h * 0.05)
+    taper(listOf(at(near * 0.5 + 0.025, 0.1), at(near, lift(-rise))), from = h * 0.07, to = h * 0.05)
+    taper(listOf(at(0.02, 0.6), at(0.15 + 0.02 * swing, 0.46), at(0.27 + 0.03 * swing, 0.5)), from = h * 0.045, to = h * 0.03)
+    val staff = if (step == null) 0.25 else 0.26 + 0.09 * swing
+    taper(listOf(at(0.29 + 0.03 * swing, 0.92), at(staff, lift(rise) * 0.7)), from = h * 0.028, to = h * 0.024)
     canvas.press(EmakiPigment.SUMI, 1.5, box, grain = 0.25)
 
     val hat = EmakiShape().move(at(-0.31, 0.7)).curve(at(0.02, 1.02), at(-0.06, 0.86)).curve(at(0.34, 0.72), at(0.12, 0.86))

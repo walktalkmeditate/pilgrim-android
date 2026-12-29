@@ -294,6 +294,7 @@
     <string name="settings_atmosphere_subtitle">Look and feel</string>
     <string name="settings_ink_label">Ink</string>
     <string name="settings_ink_description">Paint your Journal from your walks</string>
+    <string name="ink_begin">Begin</string>
     <string name="ink_empty">Your first walk will be painted here.</string>
     <string name="ink_failed">The Journal could not be opened. Your walks are safe.</string>
     <string name="ink_nothing_said">You kept this one to yourself.</string>

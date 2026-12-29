@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.walktalkmeditate.pilgrim.ui.ink
+
+import android.app.Application
+import java.time.Instant
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudioFakes
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
+import org.walktalkmeditate.pilgrim.core.ink.InkToday
+import org.walktalkmeditate.pilgrim.domain.WalkMode
+
+/** `UnitTests/Ink/InkPathModelTests.swift` */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class InkPathTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private lateinit var fakes: EmakiStudioFakes
+    private var now: Instant = EmakiWalks.hour(12.0, day = 20, moon = 334)
+
+    @Before
+    fun setUp() {
+        fakes = EmakiStudioFakes(folder.root)
+        fakes.walks = EmakiWalks.moon(334, 4) { copy(line = EmakiWalks.loop) }
+    }
+
+    @After
+    fun tearDown() = fakes.rest()
+
+    private suspend fun until(check: () -> Boolean) = withTimeout(10_000) { while (!check()) delay(10) }
+
+    private fun test(work: suspend (InkPath, InkJournal) -> Unit) = runBlocking {
+        val scope = CoroutineScope(coroutineContext + Job())
+        val studio = fakes.studio()
+        val journal = InkJournal(studio, scope)
+        val path = InkPath(journal, studio, scope, quote = { "for ${it.name}" }, now = { now })
+        path.fit(InkToday.Room(1560.0, 2174.0, 154.0))
+        try {
+            work(path, journal)
+        } finally {
+            path.rest()
+            journal.rest()
+            scope.cancel()
+        }
+    }
+
+    private fun opened(work: suspend (InkPath) -> Unit) = test { path, journal ->
+        journal.open(now)
+        until { path.state.value.images.size == 3 }
+        work(path)
+    }
+
+    @Test
+    fun `nothing is painted while the walks are read`() = test { path, _ ->
+        delay(100)
+        assertEquals(0, fakes.windows.size)
+        assertNull(path.state.value.today)
+    }
+
+    @Test
+    fun `what is chosen is painted first`() = test { path, journal ->
+        path.choose(WalkMode.Honor)
+        journal.open(now)
+        until { path.state.value.images.size == 3 }
+        val modes = listOf(WalkMode.Honor, WalkMode.Wander, WalkMode.Seek)
+        assertEquals(modes.flatMap { listOf(it, it) }, fakes.windows.map { it.first.mode })
+    }
+
+    @Test
+    fun `another choice is there at once with its quote`() = opened { path ->
+        path.choose(WalkMode.Seek)
+        assertEquals(WalkMode.Seek, path.state.value.today?.mode)
+        assertEquals("for Seek", path.state.value.quote)
+        delay(100)
+        assertEquals("all three were painted before", 6, fakes.windows.size)
+    }
+
+    @Test
+    fun `it is painted again only for another light`() = opened { path ->
+        now = now.plusSeconds(60)
+        path.refresh()
+        delay(100)
+        assertEquals(6, fakes.windows.size)
+        now = now.plusSeconds(8 * 3600)
+        path.refresh()
+        until { fakes.windows.size == 12 }
+    }
+
+    /** The water of a walk that was released must not stay on the screen. */
+    @Test
+    fun `a forgotten walk takes the painting with it`() = opened { path ->
+        fakes.shelf.forget(listOf(now))
+        until { path.state.value.images.isEmpty() }
+    }
+}

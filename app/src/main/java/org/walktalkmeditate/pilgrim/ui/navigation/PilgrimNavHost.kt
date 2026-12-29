@@ -14,6 +14,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
+import org.walktalkmeditate.pilgrim.ui.path.pathButtonAction
+import org.walktalkmeditate.pilgrim.ui.path.PathButtonAction
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
@@ -60,7 +65,8 @@ import org.walktalkmeditate.pilgrim.ui.honor.HonorOverviewViewModel
 import org.walktalkmeditate.pilgrim.ui.honor.LocalHonorLinkToast
 import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.PilgrimageRouteViewModel
 import org.walktalkmeditate.pilgrim.ui.home.HomeScreen
-import org.walktalkmeditate.pilgrim.ui.ink.InkJournalScreen
+import org.walktalkmeditate.pilgrim.ui.ink.InkSide
+import org.walktalkmeditate.pilgrim.ui.ink.InkWorldScreen
 import org.walktalkmeditate.pilgrim.ui.ink.InkSwitchViewModel
 import org.walktalkmeditate.pilgrim.ui.meditation.MeditationScreen
 import org.walktalkmeditate.pilgrim.ui.onboarding.PermissionsScreen
@@ -276,6 +282,24 @@ fun PilgrimNavHost(
     // Activity-scoped, so the graph builder below captures one stable instance.
     val honorHost: HonorImportHostViewModel? = if (honorEnabled) hiltViewModel() else null
 
+    val isInk by hiltViewModel<InkSwitchViewModel>().isOn.collectAsState()
+    val landList = rememberLazyListState()
+    val openedOnLand = rememberSaveable { mutableStateOf<String?>(null) }
+    val onEnterActiveWalk = { mode: org.walktalkmeditate.pilgrim.domain.WalkMode ->
+        navController.navigate(Routes.activeWalk(mode)) { launchSingleTop = true }
+    }
+    val onChooseWay = { if (honorEnabled) navController.navigate(Routes.HONOR_WAYS) { launchSingleTop = true } }
+    // launchSingleTop: if the user double-taps a row faster than
+    // the first nav visually commits, the same walkId-routed entry
+    // is reused instead of stacking. A different walkId still pushes
+    // a new entry, so Home → Summary(1) → Home → Summary(2) behaves
+    // normally.
+    val onEnterWalkSummary = { walkId: Long ->
+        navController.navigate(Routes.walkSummary(walkId, walkAgainDoor = honorEnabled)) { launchSingleTop = true }
+    }
+    // Same double-tap guard as onEnterWalkSummary.
+    val onEnterGoshuin = { navController.navigate(Routes.GOSHUIN) { launchSingleTop = true } }
+
     val appHazeState = remember { HazeState() }
     CompositionLocalProvider(LocalAppHazeState provides appHazeState, LocalHonorLinkToast provides honorHost?.linkToast) {
     Scaffold(
@@ -283,6 +307,28 @@ fun PilgrimNavHost(
         containerColor = org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors.parchment,
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+        // The painted land lies under Path and the Journal, and moves when the tab changes. Whatever opens over it covers it.
+        val landSide = when (currentRoute) {
+            Routes.PATH -> InkSide.PATH
+            Routes.HOME -> InkSide.JOURNAL
+            else -> null
+        }
+        AnimatedVisibility(visible = isInk == true && landSide != null, enter = fadeIn(tween(200)), exit = fadeOut(tween(700))) {
+            InkWorldScreen(
+                list = landList,
+                side = landSide,
+                opened = openedOnLand,
+                onArrive = { side -> navController.navigateToTab(if (side == InkSide.PATH) Routes.PATH else Routes.HOME) },
+                onBegin = { mode ->
+                    when (pathButtonAction(mode, honorEnabled)) {
+                        PathButtonAction.EnterWalk -> onEnterActiveWalk(mode)
+                        PathButtonAction.ChooseWay -> onChooseWay()
+                    }
+                },
+                onEnterWalkSummary = onEnterWalkSummary,
+                onEnterGoshuin = onEnterGoshuin,
+            )
+        }
         // NavHost extends edge-to-edge — the floating pill overlays on
         // top via Box.align(BottomCenter) so screen content (parchment
         // canvas, journal calligraphy, scroll lists) renders behind the
@@ -327,36 +373,24 @@ fun PilgrimNavHost(
             )
         }
         composable(Routes.PATH) {
-            org.walktalkmeditate.pilgrim.ui.path.WalkStartScreen(
-                onEnterActiveWalk = { mode ->
-                    navController.navigate(Routes.activeWalk(mode)) {
-                        launchSingleTop = true
-                    }
-                },
-                onChooseWay = {
-                    if (honorEnabled) {
-                        navController.navigate(Routes.HONOR_WAYS) { launchSingleTop = true }
-                    }
-                },
-                honorEnabled = honorEnabled,
-            )
+            when (isInk) {
+                // Not read yet. Showing one Path and then the other would flash.
+                null -> Unit
+                // The land lies below, and this only does what Path has to do.
+                true -> org.walktalkmeditate.pilgrim.ui.path.WalkStartEffects(onEnterActiveWalk)
+                false -> org.walktalkmeditate.pilgrim.ui.path.WalkStartScreen(
+                    onEnterActiveWalk = onEnterActiveWalk,
+                    onChooseWay = onChooseWay,
+                    honorEnabled = honorEnabled,
+                )
+            }
         }
         composable(Routes.HOME) {
-            // launchSingleTop: if the user double-taps a row faster than
-            // the first nav visually commits, the same walkId-routed entry
-            // is reused instead of stacking. A different walkId still pushes
-            // a new entry, so Home → Summary(1) → Home → Summary(2) behaves
-            // normally.
-            val onEnterWalkSummary = { walkId: Long ->
-                navController.navigate(Routes.walkSummary(walkId, walkAgainDoor = honorEnabled)) { launchSingleTop = true }
-            }
-            // Same double-tap guard as onEnterWalkSummary.
-            val onEnterGoshuin = { navController.navigate(Routes.GOSHUIN) { launchSingleTop = true } }
-            val isInk by hiltViewModel<InkSwitchViewModel>().isOn.collectAsState()
             when (isInk) {
                 // Not read yet. Showing one Journal and then the other would flash.
                 null -> Unit
-                true -> InkJournalScreen(onEnterWalkSummary = onEnterWalkSummary, onEnterGoshuin = onEnterGoshuin)
+                // The land lies below. Back closes the walk that is opened on it first.
+                true -> BackHandler(enabled = openedOnLand.value != null) { openedOnLand.value = null }
                 false -> HomeScreen(
                     permissionsViewModel = permissionsViewModel,
                     onEnterWalkSummary = onEnterWalkSummary,
@@ -724,9 +758,8 @@ fun PilgrimNavHost(
             currentRoute.startsWith("honor_overview") -> false
             else -> true
         }
-        // The painted Journal has stars of its own, and these would dim its words.
-        val isInk by hiltViewModel<InkSwitchViewModel>().isOn.collectAsState()
-        val isOverPainting = currentRoute == Routes.HOME && isInk == true
+        // The painted land has stars of its own, and these would dim its words.
+        val isOverPainting = landSide != null && isInk == true
         if (!isOverPainting) {
             org.walktalkmeditate.pilgrim.ui.design
                 .ConstellationDecoration(includesNebulae = nebulaeOn)

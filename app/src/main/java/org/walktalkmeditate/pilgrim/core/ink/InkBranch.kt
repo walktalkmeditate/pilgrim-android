@@ -68,44 +68,12 @@ internal object InkBranch {
     /** Slow enough that callers must stay off the main thread. */
     fun picture(season: Season, isNight: Boolean) = Picture(paint(season, isNight), paintTag(isNight))
 
-    fun paint(season: Season, isNight: Boolean): Bitmap = cutOut(FRAME, isNight) { InkBranchBrush(it).paint(season) }
+    fun paint(season: Season, isNight: Boolean): Bitmap = InkCutOut.image(FRAME, SHIFT, light(isNight)) { InkBranchBrush(it).paint(season) }
+
+    private fun light(isNight: Boolean) = (if (isNight) 0.86 else 1.0).let { EmakiPigment(it, it, it) }
 
     /** The round of wood, before a seal is printed on it. */
-    fun paintTag(isNight: Boolean): Bitmap = cutOut(TAG_FRAME, isNight) { InkBranchBrush(it).paintTag() }
-
-    /**
-     * Painted once on white and once on black. Where the two agree the paint
-     * is thick, and where they differ the land shows through.
-     */
-    private fun cutOut(box: EmakiCanvas.Box, isNight: Boolean, paint: (EmakiStage) -> Unit): Bitmap {
-        val width = (box.x1 - box.x0).toInt()
-        val height = (box.y1 - box.y0).toInt()
-        val left = (box.x0 - SHIFT).toInt()
-        val top = box.y0.toInt()
-
-        /** Only this part is kept, so that there is never more than one whole canvas. */
-        fun painted(color: Double): FloatArray {
-            val stage = InkPainter.stage()
-            stage.canvas.fill(EmakiPigment(color, color, color))
-            stage.brush.placed(Matrix().apply { setTranslate(-SHIFT.toFloat(), 0f) }) { paint(stage) }
-            stage.brush.recycle()
-            val pixels = stage.canvas.pixels
-            return FloatArray(width * height * 3) { pixels[((it / 3 / width + top) * EmakiCanvas.WIDTH + it / 3 % width + left) * 3 + it % 3] }
-        }
-        val onWhite = painted(1.0)
-        val onBlack = painted(0.0)
-        val light = if (isNight) 0.86 else 1.0
-        val colors = IntArray(width * height) { place ->
-            val from = place * 3
-            val through = (0..2).sumOf { (onWhite[from + it] - onBlack[from + it]).toDouble() } / 3
-            val alpha = clamp(1 - through)
-            (0..2).fold((255 * alpha).toInt()) { color, channel ->
-                // Android wants colors as they are before the paint is thinned.
-                (color shl 8) or (if (alpha > 0.004) (255 * clamp(onBlack[from + channel] * light / alpha)).toInt() else 0)
-            }
-        }
-        return Bitmap.createBitmap(colors, width, height, Bitmap.Config.ARGB_8888)
-    }
+    fun paintTag(isNight: Boolean): Bitmap = InkCutOut.image(TAG_FRAME, SHIFT, light(isNight)) { InkBranchBrush(it).paintTag() }
 
     /** Thin ink would let the land's own colors through and turn dark on them, so most of this is painted thick. */
     private class InkBranchBrush(private val stage: EmakiStage) {

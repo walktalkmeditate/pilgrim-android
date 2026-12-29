@@ -14,7 +14,7 @@ import org.walktalkmeditate.pilgrim.ui.theme.seasonal.Hemisphere
  *
  * Ported from `Pilgrim/Models/Emaki/EmakiBook.swift:4-222@6b112a5`.
  */
-internal class EmakiBook(unordered: List<EmakiWalk>, ledger: EmakiLedger, private val wishes: EmakiWishes, now: Instant) {
+internal class EmakiBook(unordered: List<EmakiWalk>, ledger: EmakiLedger, val wishes: EmakiWishes, now: Instant) {
     /**
      * @property decided what was decided for it. Once the moon has ended this stays, whatever is archived later.
      * @property range where this moon's walks sit in [walks].

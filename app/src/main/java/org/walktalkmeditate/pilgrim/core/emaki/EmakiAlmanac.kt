@@ -53,13 +53,18 @@ internal object EmakiAlmanac {
         }
     }
 
+    /** About how high the sun is where nobody knows the place. */
+    fun sunByClock(date: Instant, zone: ZoneId): Double {
+        val time = date.atZone(zone)
+        return 45 * sin((time.hour + time.minute / 60.0 - 6) / 12 * PI)
+    }
+
     /** Height of the sun halfway through each walk. */
     fun sunHeights(walks: List<EmakiWalk>): List<Double> = placed(walks).map { walk ->
         if (walk.latitude != null && walk.longitude != null) {
             SolarHorizon.altitude(walk.middle, walk.latitude, walk.longitude)
         } else {
-            val time = walk.middle.atZone(ZoneId.systemDefault())
-            45 * sin((time.hour + time.minute / 60.0 - 6) / 12 * PI)
+            sunByClock(walk.middle, ZoneId.systemDefault())
         }
     }
 

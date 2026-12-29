@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.ui.ink
 
+import android.content.Context
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,16 +21,21 @@ import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsMath
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.honor.HonorWalkRecords
 import org.walktalkmeditate.pilgrim.ui.design.seals.sealSpec
+import org.walktalkmeditate.pilgrim.ui.path.pickRandomQuote
 
-/** Holds the painted Journal through a rotation. */
+/** Holds the painted land through a rotation. */
 @HiltViewModel
 internal class InkViewModel @Inject constructor(private val studio: EmakiStudio, private val repository: WalkRepository,
     private val honorWalkRecords: HonorWalkRecords,
     private val player: VoicePlaybackController,
     private val files: VoiceRecordingFileSystem,
     private val walkDao: WalkDao,
+    @param:ApplicationContext private val context: Context,
 ) : ViewModel() {
     val journal = InkJournal(studio, viewModelScope)
+
+    /** The quotes are broken for the middle of a page. Beside the moon they find their own lines. */
+    val path = InkPath(journal, studio, viewModelScope, quote = { mode -> pickRandomQuote(context, mode, honorEnabled = true).replace('\n', ' ') })
 
     private var painted: Triple<InkBranch.Season, Boolean, InkBranchPicture>? = null
 

@@ -17,7 +17,10 @@ import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPainter
+import org.walktalkmeditate.pilgrim.core.ink.InkPaper
 import org.walktalkmeditate.pilgrim.core.ink.InkScene
+import org.walktalkmeditate.pilgrim.core.ink.InkToday
+import org.walktalkmeditate.pilgrim.core.ink.InkWalker
 import org.walktalkmeditate.pilgrim.core.ink.paint
 
 /**
@@ -48,6 +51,7 @@ internal class EmakiStudio(
         val resting: StateFlow<Boolean>,
         val paintPage: (InkPage, () -> Boolean) -> Bitmap? = InkPainter::paint,
         val paintScene: (InkScene, () -> Boolean) -> Bitmap? = { scene, isWanted -> InkPainter.paint(scene, isWanted) },
+        val paintToday: (InkToday, Int, () -> Boolean) -> Bitmap? = { today, window, isWanted -> InkPainter.paint(today, window, isWanted) },
         val shared: suspend () -> Set<String> = { emptySet() },
         val paintBranch: (InkBranch.Season, Boolean) -> InkBranch.Picture = InkBranch::picture,
     )
@@ -141,6 +145,26 @@ internal class EmakiStudio(
 
     /** @property next the walk to go on with, null after the last. */
     class Flowers(val found: Map<String, List<List<Double>>>, val next: Int?)
+
+    /**
+     * One window of Path. Null when it is no longer wanted, or there is no
+     * memory for it. It is not kept: in an hour the light is another.
+     */
+    suspend fun image(today: InkToday, window: Int): Bitmap? = atWork { isWanted ->
+        try {
+            sources.paintToday(today, window, isWanted)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    suspend fun walker(paper: InkPaper, isNight: Boolean): List<Bitmap>? = atWork {
+        try {
+            InkWalker.paint(paper, isNight)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
 
     /**
      * A walk's flowers have the colors of its first photo that is still

@@ -98,9 +98,11 @@ private fun EmakiCanvas.paintStars(sky: InkPage.Sky, moon: InkMoon) {
     }
 }
 
+internal fun shade(paper: InkPaper) = if (paper == InkPaper.CONSTELLATION) EmakiPigment(1.55, 1.5, 0.95) else EmakiPigment(1.12, 1.08, 1.04)
+
 /** The same land by moonlight. Moons and their skies keep more of their light. */
 internal fun EmakiCanvas.dim(page: InkPage) {
-    val shade = if (page.paper == InkPaper.CONSTELLATION) EmakiPigment(1.55, 1.5, 0.95) else EmakiPigment(1.12, 1.08, 1.04)
+    val shade = shade(page.paper)
     val moons = page.skies.map { InkMoon(it, page.top - it.top) }
     rows(0 until EmakiCanvas.HEIGHT) { row ->
         val y = row.toDouble()

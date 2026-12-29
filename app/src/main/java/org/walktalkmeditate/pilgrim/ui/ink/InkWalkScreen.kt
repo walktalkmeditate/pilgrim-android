@@ -145,7 +145,7 @@ internal fun InkWalkScreen(
 
 /** The clock and its neighbors must be read over a night sky by day, too. */
 @Composable
-private fun ClockColor(isDark: Boolean, usual: Boolean) {
+internal fun ClockColor(isDark: Boolean, usual: Boolean) {
     val view = LocalView.current
     val window = view.context.findActivity()?.window ?: return
     val bars = remember(window) { WindowCompat.getInsetsController(window, view) }
