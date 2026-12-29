@@ -197,6 +197,7 @@ private fun InkSealTag(wood: ImageBitmap?, seal: SealSpec?, modifier: Modifier, 
     LaunchedEffect(seal) {
         if (seal == null) {
             print = null
+            turn.snapTo(0f)
             return@LaunchedEffect
         }
         val next = seal.uuid to withContext(Dispatchers.Default) { sealPrint(seal, context) }
@@ -205,8 +206,9 @@ private fun InkSealTag(wood: ImageBitmap?, seal: SealSpec?, modifier: Modifier, 
         print = next
         if (isNew) {
             turn.snapTo(-90f)
-            turn.animateTo(0f, tween(450, easing = LinearOutSlowInEasing))
         }
+        // Also when an earlier turn was cut short by news of the same walk.
+        turn.animateTo(0f, tween(450, easing = LinearOutSlowInEasing))
     }
     val label = stringResource(R.string.home_action_view_goshuin)
     Box(

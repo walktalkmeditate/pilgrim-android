@@ -62,7 +62,12 @@ internal object InkBranch {
             words.none { it.start <= LEAVES.endInclusive + lift + AIR && it.endInclusive >= LEAVES.start + lift - AIR }
         }?.toDouble()
 
-    /** With nothing behind it. Slow enough that callers must stay off the main thread. */
+    /** The painted parts, with nothing behind them. */
+    class Picture(val leaves: Bitmap, val wood: Bitmap)
+
+    /** Slow enough that callers must stay off the main thread. */
+    fun picture(season: Season, isNight: Boolean) = Picture(paint(season, isNight), paintTag(isNight))
+
     fun paint(season: Season, isNight: Boolean): Bitmap = cutOut(FRAME, isNight) { InkBranchBrush(it).paint(season) }
 
     /** The round of wood, before a seal is printed on it. */
@@ -73,22 +78,25 @@ internal object InkBranch {
      * is thick, and where they differ the land shows through.
      */
     private fun cutOut(box: EmakiCanvas.Box, isNight: Boolean, paint: (EmakiStage) -> Unit): Bitmap {
+        val width = (box.x1 - box.x0).toInt()
+        val height = (box.y1 - box.y0).toInt()
+        val left = (box.x0 - SHIFT).toInt()
+        val top = box.y0.toInt()
+
+        /** Only this part is kept, so that there is never more than one whole canvas. */
         fun painted(color: Double): FloatArray {
             val stage = InkPainter.stage()
             stage.canvas.fill(EmakiPigment(color, color, color))
             stage.brush.placed(Matrix().apply { setTranslate(-SHIFT.toFloat(), 0f) }) { paint(stage) }
             stage.brush.recycle()
-            return stage.canvas.pixels
+            val pixels = stage.canvas.pixels
+            return FloatArray(width * height * 3) { pixels[((it / 3 / width + top) * EmakiCanvas.WIDTH + it / 3 % width + left) * 3 + it % 3] }
         }
         val onWhite = painted(1.0)
         val onBlack = painted(0.0)
         val light = if (isNight) 0.86 else 1.0
-        val width = (box.x1 - box.x0).toInt()
-        val height = (box.y1 - box.y0).toInt()
-        val left = (box.x0 - SHIFT).toInt()
-        val top = box.y0.toInt()
         val colors = IntArray(width * height) { place ->
-            val from = ((place / width + top) * EmakiCanvas.WIDTH + place % width + left) * 3
+            val from = place * 3
             val through = (0..2).sumOf { (onWhite[from + it] - onBlack[from + it]).toDouble() } / 3
             val alpha = clamp(1 - through)
             (0..2).fold((255 * alpha).toInt()) { color, channel ->

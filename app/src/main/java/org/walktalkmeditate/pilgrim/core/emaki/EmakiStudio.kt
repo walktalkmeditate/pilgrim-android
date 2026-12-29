@@ -14,6 +14,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPainter
 
@@ -44,6 +45,7 @@ internal class EmakiStudio(
         val paint: (EmakiComposition, () -> Boolean) -> EmakiPainting?,
         val resting: StateFlow<Boolean>,
         val paintPage: (InkPage, () -> Boolean) -> Bitmap? = InkPainter::paint,
+        val paintBranch: (InkBranch.Season, Boolean) -> InkBranch.Picture = InkBranch::picture,
     )
 
     private class Interrupted : Exception()
@@ -125,6 +127,15 @@ internal class EmakiStudio(
     suspend fun prepare(page: InkPage, edition: Int) {
         val isKept = withContext(dispatcher) { EmakiShelf.key(page)?.let { shelf.hasPage(page, it) } ?: true }
         if (!isKept) image(page, edition)
+    }
+
+    /** Null when there is no memory for it. The Journal does without it then. */
+    suspend fun branch(season: InkBranch.Season, isNight: Boolean): InkBranch.Picture? = atWork {
+        try {
+            sources.paintBranch(season, isNight)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
     }
 
     /** Looks at the sky of a whole month, too slow for the main thread. */

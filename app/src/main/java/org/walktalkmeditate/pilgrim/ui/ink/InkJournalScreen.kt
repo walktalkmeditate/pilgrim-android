@@ -51,6 +51,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiCanvas
@@ -60,6 +61,7 @@ import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
+import org.walktalkmeditate.pilgrim.ui.home.GoshuinFab
 import org.walktalkmeditate.pilgrim.ui.home.HomeViewModel
 import org.walktalkmeditate.pilgrim.ui.theme.LocalIsConstellation
 import org.walktalkmeditate.pilgrim.ui.theme.LocalPilgrimDarkTheme
@@ -113,7 +115,14 @@ internal fun InkJournalScreen(
                 InkBranchView(hanging, picture, seal, onOpenSeals = onEnterGoshuin, Modifier.padding(bottom = bar))
             }
             InkJournal.Phase.EMPTY -> Words(stringResource(R.string.ink_empty), paper)
-            InkJournal.Phase.FAILED -> Words(stringResource(R.string.ink_failed), paper)
+            InkJournal.Phase.FAILED -> {
+                Words(stringResource(R.string.ink_failed), paper)
+                // Without the land there is no branch, and the seals must stay within reach.
+                val button by homeViewModel.latestSealBitmap.collectAsStateWithLifecycle()
+                if (seal != null) {
+                    GoshuinFab(button, onEnterGoshuin, Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 24.dp + BAR + bars.calculateBottomPadding()))
+                }
+            }
         }
     }
 }
@@ -175,9 +184,8 @@ private fun InkLandList(
             }
         }
         LaunchedEffect(list, land, unitPx, hanging) {
-            snapshotFlow { list.isScrollInProgress to list.layoutInfo.visibleItemsInfo.isEmpty() }.collect { (isMoving, isEmpty) ->
-                val edge = barUp()
-                if (isMoving || isEmpty || edge == null) return@collect
+            // Whenever the land lies still at another height, also where nobody scrolled.
+            snapshotFlow { if (list.isScrollInProgress) null else barUp() }.filterNotNull().collect { edge ->
                 hanging.settle(land.words.filter { it.right > InkBranch.REACH }.map { it.bottom - edge..it.top - edge })
             }
         }

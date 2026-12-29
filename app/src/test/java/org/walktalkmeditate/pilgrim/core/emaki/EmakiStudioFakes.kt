@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 
 /** A shelf in a folder of its own. */
 internal class EmakiSampleShelf(private val root: File) {
@@ -50,6 +51,7 @@ internal class EmakiStudioFakes(root: File) {
 
     /** How long each reading takes in milliseconds, by its number. The database lets another begin in the meantime. */
     var readingTimes: Map<Int, Long> = emptyMap()
+    var paintBranch: () -> InkBranch.Picture = { samplePainting().image.let { InkBranch.Picture(it, it) } }
     var whilePainting: () -> Unit = {}
     val resting = MutableStateFlow(false)
     var readings = 0
@@ -93,6 +95,7 @@ internal class EmakiStudioFakes(root: File) {
                 whilePainting()
                 if (isWanted() && !fails) samplePainting().image else null
             },
+            paintBranch = { _, _ -> paintBranch() },
         ),
         dispatcher,
     )
