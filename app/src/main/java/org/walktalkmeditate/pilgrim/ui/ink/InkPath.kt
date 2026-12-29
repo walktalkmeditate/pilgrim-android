@@ -30,8 +30,10 @@ internal class InkPath(
     private val scope: CoroutineScope,
     private val quote: (WalkMode) -> String,
     private val now: () -> Instant = Instant::now,
+    first: WalkMode = WalkMode.Wander,
 ) {
     /**
+     * @property shown what the painting on the screen shows, which may still be an hour or a choice ago. Null while there is only paper.
      * @property images windows from the top down, for each choice, all of them for the same land.
      * @property here the walker by the light of Path, and [below] by the light of the land.
      */
@@ -39,15 +41,18 @@ internal class InkPath(
         val mode: WalkMode = WalkMode.Wander,
         val quote: String = "",
         val today: InkToday? = null,
+        val shown: InkToday? = null,
         val images: Map<WalkMode, List<Bitmap>> = emptyMap(),
         val here: List<Bitmap> = emptyList(),
         val below: List<Bitmap> = emptyList(),
     )
 
-    private val mutable = MutableStateFlow(State(quote = quote(WalkMode.Wander)))
+    private val mutable = MutableStateFlow(State(mode = first, quote = quote(first)))
     val state: StateFlow<State> = mutable.asStateFlow()
 
     private var room: InkToday.Room? = null
+    private var paper: InkPaper? = null
+    private var isClosed = false
     private var painted: InkToday? = null
     private var figures: Pair<InkPaper, Boolean>? = null
     private var work: Job? = null
@@ -57,8 +62,7 @@ internal class InkPath(
             // It may show the water of the walk that is gone.
             studio.shelf.forgotten.drop(1).collect {
                 rest()
-                painted = null
-                mutable.update { it.copy(images = emptyMap()) }
+                wipe()
             }
         }
         scope.launch {
@@ -70,7 +74,19 @@ internal class InkPath(
     fun choose(mode: WalkMode) {
         if (mode == state.value.mode) return
         mutable.update { it.copy(mode = mode, quote = quote(mode)) }
+        look()
         refresh()
+    }
+
+    /** The painting for what is chosen is on the screen, if there is one. */
+    private fun look() = mutable.update { state ->
+        if (state.mode in state.images) state.copy(shown = painted?.copy(mode = state.mode) ?: state.shown) else state
+    }
+
+    /** Paper, until there is a painting again. */
+    private fun wipe() {
+        painted = null
+        mutable.update { it.copy(images = emptyMap(), shown = null) }
     }
 
     fun fit(room: InkToday.Room) {
@@ -83,30 +99,69 @@ internal class InkPath(
     fun refresh() {
         val room = room ?: return
         val land = journal.state.value
+        if (isClosed) return
+        // Words for a dark painting could not be read on the light one.
+        if (paper != null && paper != land.paper) {
+            rest()
+            wipe()
+        }
+        paper = land.paper
+        // A walk is gone, and these are the walks from before.
+        if (journal.roll?.edition?.let { it != studio.shelf.edition } == true) return
         // While the walks are being read nobody knows yet where the trail goes on below.
         if (land.phase == InkJournal.Phase.OPENING) return
         val mode = state.value.mode
         val today = InkToday.of(journal.roll, land.land?.takeIf { it.places.isNotEmpty() }, land.paper, mode, room, now())
         mutable.update { it.copy(today = today) }
-        if (painted?.copy(mode = mode) == today && (mode in state.value.images || work != null)) return
-        paint(today)
+        val isSame = painted?.copy(mode = mode) == today
+        // After a walk only one choice is left, and the others are painted again.
+        if (isSame && (work != null || state.value.images.size == WalkMode.entries.size)) return
+        paint(today, isSame)
     }
 
     fun rest() {
+        if (work == null) return
         work?.cancel()
         work = null
+        // Or nobody would know that the rest was never painted.
+        painted = null
     }
 
-    private fun paint(today: InkToday) {
+    /** While another screen lies over the land, only what will be seen first afterward. */
+    fun shrink() {
+        rest()
+        mutable.update { state -> state.copy(images = state.images.filterKeys { it == state.mode }) }
+    }
+
+    /** Ink is off. */
+    fun close() {
+        isClosed = true
+        rest()
+        wipe()
+        figures = null
+        mutable.update { it.copy(here = emptyList(), below = emptyList()) }
+    }
+
+    fun open() {
+        isClosed = false
+    }
+
+    private fun paint(today: InkToday, isSame: Boolean) {
         work?.cancel()
         painted = today
         work = scope.launch {
             paintWalker(today)
             // What is chosen first, and the others for when they are.
             for (mode in listOf(today.mode) + (WalkMode.entries - today.mode)) {
+                if (isSame && mode in state.value.images) continue
                 val windows = (0 until today.windowCount).map { studio.image(today.copy(mode = mode), it) }
-                if (windows.any { it == null }) break
+                if (windows.any { it == null }) {
+                    // There was no memory for it. The next look tries again.
+                    painted = null
+                    break
+                }
                 mutable.update { it.copy(images = it.images + (mode to windows.filterNotNull())) }
+                if (mode == state.value.mode) look()
             }
             work = null
         }

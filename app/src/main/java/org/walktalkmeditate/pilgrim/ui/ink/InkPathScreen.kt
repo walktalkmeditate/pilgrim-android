@@ -68,6 +68,7 @@ import org.walktalkmeditate.pilgrim.core.ink.InkPaper
 import org.walktalkmeditate.pilgrim.core.ink.InkToday
 import org.walktalkmeditate.pilgrim.core.ink.InkWalker
 import org.walktalkmeditate.pilgrim.core.ink.InkWay
+import org.walktalkmeditate.pilgrim.data.sounds.LocalSoundsEnabled
 import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
 import org.walktalkmeditate.pilgrim.ui.path.PathStartButton
@@ -112,15 +113,22 @@ internal class InkSteps(private val isStill: Boolean) {
 internal fun InkPathPainting(state: InkPath.State, position: () -> Double, unit: Float) {
     val windows = state.images[state.mode]
     var before by remember { mutableStateOf<List<ImageBitmap>>(emptyList()) }
-    var shown by remember { mutableStateOf<List<ImageBitmap>>(emptyList()) }
-    val come = remember { Animatable(0f) }
+    // Whoever comes back finds it as they left it.
+    var shown by remember { mutableStateOf(windows.orEmpty().map { it.asImageBitmap() }) }
+    var drawn by remember { mutableStateOf(windows) }
+    val come = remember { Animatable(1f) }
     val isStill = LocalReduceMotion.current
     LaunchedEffect(windows, state.images.isEmpty()) {
         if (windows == null) {
             // Another hour is on its way, and the old one stays until it is there. A walk that is gone takes its painting along.
             if (state.images.isEmpty()) shown = emptyList()
+            come.snapTo(1f)
+            before = emptyList()
+            drawn = null
             return@LaunchedEffect
         }
+        if (windows === drawn) return@LaunchedEffect
+        drawn = windows
         before = shown
         come.snapTo(0f)
         shown = windows.map { it.asImageBitmap() }
@@ -147,7 +155,7 @@ internal fun InkPathPainting(state: InkPath.State, position: () -> Double, unit:
 /** The one who walks, from Path through the whole Journal. */
 @Composable
 internal fun InkWalkerView(state: InkPath.State, land: InkLand?, way: InkWay, steps: InkSteps, position: () -> Double, unit: Float) {
-    val today = state.today ?: return
+    val today = state.shown ?: state.today ?: return
     if (state.here.isEmpty()) return
     val here = remember(state.here) { state.here.map { it.asImageBitmap() } }
     val below = remember(state.below) { state.below.map { it.asImageBitmap() } }
@@ -197,9 +205,8 @@ internal fun InkPathChoices(
     onBegin: (WalkMode) -> Unit,
 ) {
     // Until there is a sky the words stand on paper.
-    val today = state.today.takeIf { state.mode in state.images }
-    val isDarkBelow = today?.isDarkBelow ?: (paper != InkPaper.LIGHT)
-    val isDarkAbove = today?.isDarkAbove ?: (paper != InkPaper.LIGHT)
+    val isDarkBelow = state.shown?.isDarkBelow ?: (paper != InkPaper.LIGHT)
+    val isDarkAbove = state.shown?.isDarkAbove ?: (paper != InkPaper.LIGHT)
     val change = tween<Color>(if (LocalReduceMotion.current) 0 else 400)
     val above by animateColorAsState(InkColors.ink(if (isDarkAbove) InkPaper.DARK else InkPaper.LIGHT), change, label = "quote")
     val ink by animateColorAsState(InkColors.ink(if (isDarkBelow) InkPaper.DARK else InkPaper.LIGHT), change, label = "choice")
@@ -248,10 +255,11 @@ private fun Choice(mode: WalkMode, isChosen: Boolean, ink: Color, quiet: Color, 
     val copy = pathModeCopy(mode, honorEnabled = true)
     val name = copy.talkBackLabel?.let { stringResource(it) } ?: stringResource(copy.button)
     val haptics = LocalHapticFeedback.current
+    val isFelt = LocalSoundsEnabled.current && !LocalReduceMotion.current
     Box(
         Modifier.heightIn(min = 48.dp)
             .selectable(isChosen, remember { MutableInteractionSource() }, indication = null, role = Role.Button) {
-                if (!isChosen) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                if (!isChosen && isFelt) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                 onChoose()
             }
             .semantics { contentDescription = name },

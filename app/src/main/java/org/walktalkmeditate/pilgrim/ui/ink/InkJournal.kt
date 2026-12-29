@@ -45,6 +45,7 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
 
     private var stretch = 1.0
     private var readings = 0
+    private var isClosed = false
     var roll: EmakiRoll? = null
         private set
 
@@ -63,12 +64,23 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
             studio.shelf.forgotten.drop(1).collect {
                 mutable.update { it.copy(images = emptyMap()) }
                 colors = emptyMap()
-                open()
+                if (!isClosed) open()
             }
         }
     }
 
+    /** Ink is off, and nothing of the land is kept. */
+    fun close() {
+        isClosed = true
+        rest()
+        readings += 1
+        shown = null
+        roll = null
+        mutable.update { State(paper = it.paper) }
+    }
+
     suspend fun open(now: Instant = Instant.now()) {
+        isClosed = false
         readings += 1
         val reading = readings
         try {

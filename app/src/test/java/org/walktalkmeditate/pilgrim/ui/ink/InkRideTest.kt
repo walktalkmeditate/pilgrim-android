@@ -2,6 +2,9 @@
 package org.walktalkmeditate.pilgrim.ui.ink
 
 import android.app.Application
+import androidx.compose.animation.splineBasedDecay
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -14,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
@@ -90,6 +94,54 @@ class InkRideTest {
         assertEquals(InkSide.JOURNAL, rests.last())
     }
 
+    private fun fling(speed: Float) {
+        scope.launch {
+            list.scroll {
+                val throws = ride.fling(ScrollThrough, splineBasedDecay(Density(1f)))
+                with(throws) { performFling(speed) }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    /** Stands for the list's own way of coming to rest. */
+    private object ScrollThrough : FlingBehavior {
+        override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+            scrollBy(initialVelocity / 2)
+            return 0f
+        }
+    }
+
+    @Test(timeout = 60_000)
+    fun `a throw ends in one of the two places`() {
+        show()
+        pull(280f)
+        fling(700f)
+        assertEquals(2000.0, ride.position, 1.0)
+        pull(900f)
+        fling(-6000f)
+        assertEquals("a throw up through the Journal ends at its top", 2000.0, ride.position, 1.0)
+        pull(-30f)
+        fling(-4000f)
+        assertEquals(0.0, ride.position, 1.0)
+        pull(30f)
+        fling(9000f)
+        assertTrue("a strong one goes on through the Journal", ride.position > 5000)
+    }
+
+    @Test(timeout = 60_000)
+    fun `without animations there is mist and no ride`() {
+        show(isStill = true)
+        compose.mainClock.autoAdvance = false
+        scope.launch { ride.go(InkSide.JOURNAL) }
+        compose.mainClock.advanceTimeBy(200)
+        assertTrue(ride.mist.value > 0)
+        assertEquals(0.0, ride.position, 0.01)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(2000.0, ride.position, 0.01)
+    }
+
     @Test(timeout = 60_000)
     fun `the ride goes all the way`() {
         show()
@@ -102,7 +154,7 @@ class InkRideTest {
     }
 
     @Test(timeout = 60_000)
-    fun `from far down and without animations mist takes its place`() {
+    fun `from far down mist takes its place`() {
         show()
         pull(4000f)
         letGo()

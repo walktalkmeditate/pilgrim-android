@@ -99,6 +99,12 @@ internal class InkLand private constructor(
     }
 
     /**
+     * The first page anybody sees, with [clock] of land above the newest
+     * moon. The pages above it are only there for land that ends behind the clock.
+     */
+    fun topPage(clock: Double): Int = min(pageCount - 1, max(0, ceil((height + clock) / InkPage.HEIGHT).toInt() - 1))
+
+    /**
      * The walks whose words belong to page [number], as places in [places].
      * It is the page their top is on: a page lies over the one below it.
      */

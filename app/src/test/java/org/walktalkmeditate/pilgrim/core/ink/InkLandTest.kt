@@ -57,6 +57,17 @@ class InkLandTest {
         for (count in 1..12) land(walks(count)).let { assertTrue(it.pageCount * InkPage.HEIGHT >= it.height + 500) }
     }
 
+    /** The list ends where the land does, or the trail would not meet that of Path. */
+    @Test
+    fun `the top page reaches the clock and none lies above it`() {
+        for (count in 1..29) for (clock in listOf(53.0, 154.0)) {
+            val land = land(walks(count))
+            val top = land.topPage(clock)
+            assertTrue("$count", (top + 1) * InkPage.HEIGHT >= land.height + clock)
+            assertTrue("$count", top * InkPage.HEIGHT < land.height + clock)
+        }
+    }
+
     /** The land runs on behind the bar, and the words of the first walk must not. */
     @Test
     fun `the first walk stands clear of the bar`() {

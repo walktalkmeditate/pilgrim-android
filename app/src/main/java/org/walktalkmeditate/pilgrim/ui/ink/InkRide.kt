@@ -27,6 +27,14 @@ import org.walktalkmeditate.pilgrim.core.ink.InkWay
 /** The two places where the land comes to rest. */
 internal enum class InkSide { PATH, JOURNAL }
 
+/** What goes on while the land changes under it. */
+@Stable
+internal class InkUnderWay {
+    /** How much mist lies over everything. */
+    val mist = Animatable(0f)
+    var isRiding by mutableStateOf(false)
+}
+
 /**
  * Where the land is, and what carries it from Path to the Journal and back.
  * Everything here counts in pixels. The land is a list whose first item is
@@ -44,10 +52,10 @@ internal class InkRide(
     private val first: Int,
     private val page: Int,
     private val isStill: Boolean,
+    private val under: InkUnderWay = InkUnderWay(),
 ) {
-    /** How much mist lies over everything. */
-    val mist = Animatable(0f)
-    var isRiding by mutableStateOf(false)
+    val mist get() = under.mist
+    var isRiding by under::isRiding
         private set
 
     /** How far the land has been moved up, on a page 1000 wide. */
@@ -109,7 +117,8 @@ internal class InkRide(
     /** Where the land would rest if it were let go here, or null where it may stay. */
     fun unrest(): InkSide? {
         val way = way ?: return null
-        if (position < 0.5 || position > way.journal - 0.5) return null
+        // On a window that is taller than the land there is nowhere further to go.
+        if (position < 0.5 || position > way.journal - 0.5 || !list.canScrollForward) return null
         return if (way.rest(position, position) < way.journal) InkSide.PATH else InkSide.JOURNAL
     }
 

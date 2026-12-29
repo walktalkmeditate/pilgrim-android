@@ -308,7 +308,10 @@ fun PilgrimNavHost(
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
         // The painted land lies under Path and the Journal, and moves when the tab changes. Whatever opens over it covers it.
-        val landSide = when (currentRoute) {
+        // The Honor sheets do not cover it.
+        val landRoute = remember { arrayOf<String?>(null) }
+        if (currentRoute !in HONOR_SHEET_ROUTES) landRoute[0] = currentRoute
+        val landSide = when (landRoute[0]) {
             Routes.PATH -> InkSide.PATH
             Routes.HOME -> InkSide.JOURNAL
             else -> null
@@ -316,6 +319,7 @@ fun PilgrimNavHost(
         AnimatedVisibility(visible = isInk == true && landSide != null, enter = fadeIn(tween(200)), exit = fadeOut(tween(700))) {
             InkWorldScreen(
                 list = landList,
+                isOn = isInk == true,
                 side = landSide,
                 opened = openedOnLand,
                 onArrive = { side -> navController.navigateToTab(if (side == InkSide.PATH) Routes.PATH else Routes.HOME) },
