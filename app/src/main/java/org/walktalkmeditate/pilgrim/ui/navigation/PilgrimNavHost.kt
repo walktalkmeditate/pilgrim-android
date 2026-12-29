@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
+import org.walktalkmeditate.pilgrim.ui.ink.LocalIsInk
 import org.walktalkmeditate.pilgrim.ui.path.pathButtonAction
 import org.walktalkmeditate.pilgrim.ui.path.PathButtonAction
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -265,7 +266,7 @@ internal fun NavHostController.navigateToTab(route: String) {
 private val INK_PAPER_ROUTES = setOf(
     Routes.SETTINGS, Routes.SOUNDSCAPE_PICKER, Routes.RECORDINGS_LIST, Routes.SOUND_SETTINGS, Routes.DATA_SETTINGS,
     Routes.WAYS_LIST, Routes.FEEDBACK, Routes.ABOUT, Routes.APPEARANCE, Routes.VOICE_GUIDE_PICKER,
-    Routes.VOICE_GUIDE_DETAIL_PATTERN,
+    Routes.VOICE_GUIDE_DETAIL_PATTERN, Routes.OFFLINE_MAPS,
 )
 
 @Composable
@@ -322,6 +323,7 @@ fun PilgrimNavHost(
     val inkSwitch = remember(activity) { InkSwitch(scope) { pictureOf(activity) } }
     CompositionLocalProvider(
         LocalAppHazeState provides appHazeState, LocalHonorLinkToast provides honorHost?.linkToast, LocalInkSwitch provides inkSwitch,
+        LocalIsInk provides (isInk == true),
     ) {
     Box(Modifier.fillMaxSize()) {
     Scaffold(
@@ -808,7 +810,8 @@ fun PilgrimNavHost(
         }
         // The paintings have stars of their own, and these would dim the words.
         val isOverPainting = isInk == true && (landSide != null || currentRoute == Routes.SETTINGS)
-        if (!isOverPainting && !isOnInkPaper) {
+        val isSummary = currentRoute?.startsWith("walk_summary") == true
+        if (!isOverPainting && !isOnInkPaper && !(isInk == true && isSummary)) {
             org.walktalkmeditate.pilgrim.ui.design
                 .ConstellationDecoration(includesNebulae = nebulaeOn)
         }
@@ -1306,9 +1309,11 @@ internal fun androidx.navigation.NavGraphBuilder.honorRoutes(navController: NavH
     }
     composable(Routes.OFFLINE_MAPS) {
         // Popped by name: the screen also leaves on its own when a walk starts.
-        org.walktalkmeditate.pilgrim.ui.settings.data.OfflineMapsScreen(
-            onBack = { navController.popBackStack(Routes.OFFLINE_MAPS, inclusive = true) },
-        )
+        InkPaperHere(LocalIsInk.current) {
+            org.walktalkmeditate.pilgrim.ui.settings.data.OfflineMapsScreen(
+                onBack = { navController.popBackStack(Routes.OFFLINE_MAPS, inclusive = true) },
+            )
+        }
     }
 }
 

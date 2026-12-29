@@ -2,7 +2,11 @@
 package org.walktalkmeditate.pilgrim.ui.ink
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.test.junit4.createComposeRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -33,6 +37,7 @@ import org.walktalkmeditate.pilgrim.core.ink.InkPaper
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class InkLifeTest {
     @get:Rule val folder = TemporaryFolder()
+    @get:Rule val compose = createComposeRule()
 
     private lateinit var fakes: EmakiStudioFakes
     private val now = EmakiWalks.day(20.0, moon = 334)
@@ -72,6 +77,37 @@ class InkLifeTest {
         views.paint(InkPaper.DARK, now)
         assertEquals(listOf(InkPaper.DARK, InkPaper.LIGHT, InkPaper.CONSTELLATION), fakes.windows.map { it.first.paper })
         assertEquals(3, views.state.value.images.size)
+        views.paint(InkPaper.LIGHT, now.plusSeconds(60))
+        assertEquals("they are all there", 3, fakes.windows.size)
+        views.paint(InkPaper.LIGHT, now.plusSeconds(3600))
+        assertEquals("an hour later the light is another", 6, fakes.windows.size)
+        views.forget()
+        assertTrue(views.state.value.images.isEmpty())
+        views.paint(InkPaper.LIGHT, now.plusSeconds(3600))
+        assertEquals(3, views.state.value.images.size)
+    }
+
+    /** Saving power, another app and an opened walk all come in this way. Cut short, the air would stand still on the screen. */
+    @Test
+    fun `it fades when it is not wanted any more and comes back without a touch`() {
+        compose.mainClock.autoAdvance = false
+        val beat = InkBeat { compose.mainClock.currentTime * 1_000_000 }
+        var isWanted by mutableStateOf(true)
+        compose.setContent { InkBeating(beat, isWanted) {} }
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals(1.0, beat.strength, 0.0)
+        isWanted = false
+        compose.mainClock.advanceTimeBy(300)
+        assertTrue("${beat.strength}", beat.strength in 0.3..0.95)
+        compose.mainClock.advanceTimeBy(2_000)
+        assertEquals(0.0, beat.strength, 0.0)
+        compose.mainClock.advanceTimeBy(90_000)
+        isWanted = true
+        compose.mainClock.advanceTimeBy(100)
+        // In the app the system tells of every change, and here only between two steps of this clock.
+        Snapshot.sendApplyNotifications()
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals(1.0, beat.strength, 0.0)
     }
 
     @Test

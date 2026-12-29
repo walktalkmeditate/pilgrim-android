@@ -15,12 +15,15 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,13 +36,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -122,7 +129,8 @@ internal fun InkFinishedWalk(walk: Walk, isCovered: Boolean, modifier: Modifier 
     if (!isOn || state == InkFinishing.State.None) return
     val label = stringResource(R.string.ink_finished_walk)
     Box(
-        modifier.fillMaxWidth().aspectRatio(SHAPE).clip(RoundedCornerShape(16.dp)).background(InkColors.paper(paper)).testTag("ink_finished_walk")
+        // On a wide screen it would push everything else far down.
+        modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 480.dp).fillMaxWidth().aspectRatio(SHAPE).clip(RoundedCornerShape(16.dp)).background(InkColors.paper(paper)).testTag("ink_finished_walk")
             .clearAndSetSemantics {
                 contentDescription = label
                 walk.intention?.let { stateDescription = it }
@@ -144,7 +152,8 @@ private fun Painting(painted: InkFinishing.State.Painted, walk: Walk) {
     var hasWords by remember { mutableStateOf(isDone || isStill) }
     val whole = remember(painted) { painted.whole.asImageBitmap() }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val page = Modifier.fillMaxWidth().requiredHeight(maxWidth * 1.5f)
+        // Taller than its frame, and what is too much goes at the bottom.
+        val page = Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).height(maxWidth * 1.5f)
         Box(page, contentAlignment = Alignment.TopStart) {
             if (isDone || isStill) {
                 Image(whole, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = page)
@@ -157,7 +166,10 @@ private fun Painting(painted: InkFinishing.State.Painted, walk: Walk) {
         }
         LaunchedEffect(Unit) { hasWords = true }
         val strength by animateFloatAsState(if (hasWords) 1f else 0f, tween(900, delayMillis = if (isStill) 0 else 2700), label = "words")
-        Words(walk, painted.scene.isDarkAbove, Modifier.width(maxWidth * 0.62f).graphicsLayer { alpha = strength })
+        val density = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.5f))) {
+            Words(walk, painted.scene.isDarkAbove, Modifier.width(maxWidth * 0.62f).graphicsLayer { alpha = strength })
+        }
     }
 }
 
@@ -172,8 +184,8 @@ private fun Words(walk: Walk, isDark: Boolean, modifier: Modifier) {
         walk.intention?.trim()?.takeIf { it.isNotEmpty() }?.let { intention ->
             val size = if (intention.length > 70) 21.sp else 28.sp
             Text(
-                intention, style = pilgrimType.displayMedium.copy(fontSize = size, lineHeight = size * 1.12f, fontWeight = FontWeight.SemiBold), color = color,
-                maxLines = 6, autoSize = TextAutoSize.StepBased(14.sp, size, 1.sp),
+                intention, style = pilgrimType.displayMedium.copy(fontSize = size, lineHeight = 1.12.em, fontWeight = FontWeight.SemiBold), color = color,
+                maxLines = 6, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(14.sp, size, 1.sp),
             )
         }
     }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,16 +46,21 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
@@ -80,6 +86,9 @@ internal fun inkPaper(): InkPaper = when {
     else -> InkPaper.LIGHT
 }
 
+/** Whether Ink is on, for pages that are not told. */
+internal val LocalIsInk = compositionLocalOf { false }
+
 /** Lays ink paper under everything inside while Ink is on. */
 @Composable
 internal fun InkPaperHere(isOn: Boolean, content: @Composable () -> Unit) {
@@ -98,11 +107,17 @@ internal class InkViews(private val studio: EmakiStudio) {
 
     private val mutable = MutableStateFlow(State())
     val state: StateFlow<State> = mutable.asStateFlow()
+    private var painted: Pair<Int, Instant>? = null
 
     /** The one that fills the page first. */
     suspend fun paint(paper: InkPaper, now: Instant = Instant.now()) {
         try {
             val roll = studio.open(now)
+            // Coming back from a page behind Settings is no reason to paint it all again.
+            painted?.let { (edition, at) ->
+                val isFresh = Duration.between(at, now).abs() < FRESH
+                if (edition == roll.edition && isFresh && mutable.value.images.size == InkPaper.entries.size) return
+            }
             val today = withContext(Dispatchers.Default) {
                 val land = InkLand.of(roll.book, 1.0, roll.shared, roll.colors)
                 InkToday.of(roll, land.takeIf { it.places.isNotEmpty() }, paper, WalkMode.Wander, ROOM, now)
@@ -112,6 +127,7 @@ internal class InkViews(private val studio: EmakiStudio) {
                 val image = studio.image(today.copy(paper = each), window = 0) ?: return
                 mutable.update { it.copy(images = it.images + (each to image)) }
             }
+            painted = roll.edition to now
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -119,7 +135,15 @@ internal class InkViews(private val studio: EmakiStudio) {
         }
     }
 
+    /** They are large, and nobody sees them for as long as a walk takes. */
+    fun forget() {
+        painted = null
+        mutable.value = State()
+    }
+
     companion object {
+        private val FRESH: Duration = Duration.ofMinutes(10)
+
         /** The land lies high here, because words come soon after it. */
         val ROOM = InkToday.Room(stand = 1000.0, foot = 1500.0, clock = 90.0)
     }
@@ -128,6 +152,20 @@ internal class InkViews(private val studio: EmakiStudio) {
 @HiltViewModel
 internal class InkViewsViewModel @Inject constructor(studio: EmakiStudio) : ViewModel() {
     val views = InkViews(studio)
+    private var going: Job? = null
+
+    fun keep() {
+        going?.cancel()
+    }
+
+    /** Settings is gone from the screen, and may be back in a moment. */
+    fun letGo() {
+        going?.cancel()
+        going = viewModelScope.launch {
+            delay(60_000)
+            views.forget()
+        }
+    }
 }
 
 /** How high the picture at the top is, and where the words may begin, in widths of the page. */
@@ -137,7 +175,8 @@ internal const val INK_TOP_WORDS = 0.66f
 /** Today's mountains and sky, fading into the paper. */
 @Composable
 internal fun InkSettingsTop(state: InkViews.State, paper: InkPaper, modifier: Modifier = Modifier) {
-    Crossfade(state.images[paper], modifier.fillMaxWidth().aspectRatio(1 / INK_TOP_HEIGHT), label = "today") { picture ->
+    Crossfade(paper.takeIf { it in state.images }, modifier.fillMaxWidth().aspectRatio(1 / INK_TOP_HEIGHT), label = "today") { shown ->
+        val picture = shown?.let(state.images::get)
         val image = remember(picture) { picture?.asImageBitmap() }
         Canvas(Modifier.fillMaxSize()) {
             if (image == null) return@Canvas

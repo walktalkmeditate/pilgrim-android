@@ -32,6 +32,9 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -202,8 +205,8 @@ internal fun InkLife(
         val height = size.height / unit.toDouble()
         val middle = top + height / 2
         val isOnPath = today != null && middle < today.end
-        val isDark = paper != InkPaper.LIGHT || isOnPath && today!!.night > 0.5
-        val day = if (isOnPath) today?.dayOfYear else today?.let { land?.day(it.up(middle)) }
+        val isDark = paper != InkPaper.LIGHT || isOnPath && today.night > 0.5
+        val day = if (isOnPath) today.dayOfYear else today?.let { land?.day(it.up(middle)) }
         val air = day?.let { InkAir.of(it, isDark) }
         val seconds = (time - last[0]).coerceIn(0.0, 0.2)
         last[0] = time
@@ -300,8 +303,13 @@ private val LEAF = Path().apply {
 internal fun InkBeating(beat: InkBeat, isWanted: Boolean, onBeat: (Double) -> Unit) {
     val wanted by rememberUpdatedState(isWanted)
     val beating by rememberUpdatedState(onBeat)
-    LaunchedEffect(beat, isWanted) {
-        if (isWanted) beat.touch()
-        beat.run({ wanted }) { beating(it) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // One run for good: cut short, it would leave the air standing still on the screen.
+    LaunchedEffect(beat) { beat.run({ wanted && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }) { beating(it) } }
+    // Whoever comes back to the land is there, although nobody touched it yet.
+    LaunchedEffect(beat, isWanted) { if (isWanted) beat.touch() }
+    LifecycleResumeEffect(beat) {
+        beat.touch()
+        onPauseOrDispose { }
     }
 }

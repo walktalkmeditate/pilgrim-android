@@ -37,7 +37,10 @@ import kotlin.coroutines.resume
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -99,28 +102,41 @@ internal class InkSwitch(private val scope: CoroutineScope, private val picture:
 
     var cover by mutableStateOf<Cover?>(null)
         private set
+    private var running: Job? = null
 
     /** [at] is where the finger touched, in the window. [change] happens under the picture. */
     fun turn(isOn: Boolean, at: Offset, isStill: Boolean, change: () -> Unit) {
-        scope.launch {
-            val before = picture() ?: return@launch change()
-            val edge = if (isStill) null else withContext(Dispatchers.Default) {
-                val scale = InkSpread.WIDTH.toDouble() / before.width
-                InkEdge(InkSpread.from(at.x * scale, at.y * scale, height = (before.height * scale).toInt()))
+        val earlier = running
+        // Undispatched, so that whoever cuts it short still finds the change made.
+        running = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var isChanged = false
+            var covering: Cover? = null
+            try {
+                // What was asked first is done first.
+                earlier?.cancelAndJoin()
+                val before = picture() ?: return@launch
+                val edge = if (isStill) null else withContext(Dispatchers.Default) {
+                    val scale = InkSpread.WIDTH.toDouble() / before.width
+                    InkEdge(InkSpread.from(at.x * scale, at.y * scale, height = (before.height * scale).toInt()))
+                }
+                covering = Cover(before.asImageBitmap(), edge, isOn)
+                cover = covering
+                withFrameNanos { }
+                isChanged = true
+                change()
+                // The new page needs a moment to be there.
+                withFrameNanos { }
+                covering.time.animateTo(1f, tween(if (isStill) 400 else if (isOn) 1500 else 1100, easing = LinearEasing))
+            } finally {
+                if (!isChanged) change()
+                if (cover === covering) cover = null
             }
-            val covering = Cover(before.asImageBitmap(), edge, isOn)
-            cover = covering
-            withFrameNanos { }
-            change()
-            // The new page needs a moment to be there.
-            withFrameNanos { }
-            covering.time.animateTo(1f, tween(if (isStill) 400 else if (isOn) 1500 else 1100, easing = LinearEasing))
-            if (cover === covering) cover = null
         }
     }
 
     /** Whoever leaves the app half way finds it done. */
     fun finish() {
+        running?.cancel()
         cover = null
     }
 }

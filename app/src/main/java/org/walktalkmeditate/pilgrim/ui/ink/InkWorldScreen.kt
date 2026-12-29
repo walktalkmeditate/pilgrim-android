@@ -290,7 +290,7 @@ internal fun InkWorldScreen(
         val isNear by remember(ride, way) { derivedStateOf { ride.position < way.journal * 0.7 } }
         val isPathSeen = isNear && if (land == null) lastSide == InkSide.PATH else opened.value == null || lastSide == InkSide.PATH
         val isDarkAbove = path.shown?.takeIf { isPathSeen }?.isDarkAbove ?: (paper != InkPaper.LIGHT)
-        ClockColor(isDark = isDarkAbove, usual = paper != InkPaper.LIGHT)
+        ClockColor(isDark = isDarkAbove)
 
         if (land != null) {
             val isInJournal by remember(ride, way) { derivedStateOf { way.arrived(ride.position) > 0 } }

@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.view.Window
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -78,6 +79,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.WeakHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.R
@@ -138,20 +140,48 @@ internal fun InkWalkScreen(
         }
         val far = with(LocalDensity.current) { 50.dp.toPx() }
         val isOverSky by remember(far) { derivedStateOf { scroll.value < far / 2 } }
-        ClockColor(isDark = if (isOverSky) isDarkAbove else scene.paper != InkPaper.LIGHT, usual = scene.paper != InkPaper.LIGHT)
+        ClockColor(isDark = if (isOverSky) isDarkAbove else scene.paper != InkPaper.LIGHT)
         Back(top, paper, above, ink, cover = { (scroll.value / far).coerceIn(0f, 1f) }, onClose)
     }
 }
 
 /** The clock and its neighbors must be read over a night sky by day, too. */
 @Composable
-internal fun ClockColor(isDark: Boolean, usual: Boolean) {
+internal fun ClockColor(isDark: Boolean) {
     val view = LocalView.current
     val window = view.context.findActivity()?.window ?: return
     val bars = remember(window) { WindowCompat.getInsetsController(window, view) }
-    DisposableEffect(isDark, usual) {
-        bars.isAppearanceLightStatusBars = !isDark
-        onDispose { bars.isAppearanceLightStatusBars = !usual }
+    val wishes = remember(window) { clocks.getOrPut(window) { ClockWishes({ !bars.isAppearanceLightStatusBars }) { bars.isAppearanceLightStatusBars = !it } } }
+    val wish = remember(wishes) { ClockWishes.Wish() }
+    DisposableEffect(wishes, wish, isDark) {
+        wishes.put(wish, isDark)
+        onDispose { }
+    }
+    DisposableEffect(wishes, wish) { onDispose { wishes.take(wish) } }
+}
+
+private val clocks = WeakHashMap<Window, ClockWishes>()
+
+/**
+ * What the pages on the screen want the clock to be. While one gives way to
+ * another there are two of them: the later one counts, and when the earlier
+ * one goes nothing changes. After the last the clock is as it was found.
+ */
+internal class ClockWishes(private val isDark: () -> Boolean, private val set: (Boolean) -> Unit) {
+    class Wish { var isDark = false }
+
+    private val all = mutableListOf<Wish>()
+    private var found = false
+
+    fun put(wish: Wish, isDark: Boolean) {
+        if (all.isEmpty()) found = this.isDark()
+        wish.isDark = isDark
+        if (wish !in all) all += wish
+        set(all.last().isDark)
+    }
+
+    fun take(wish: Wish) {
+        if (all.remove(wish)) set(all.lastOrNull()?.isDark ?: found)
     }
 }
 
