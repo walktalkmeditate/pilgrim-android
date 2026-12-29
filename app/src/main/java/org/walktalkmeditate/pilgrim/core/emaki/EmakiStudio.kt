@@ -17,6 +17,8 @@ import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPainter
+import org.walktalkmeditate.pilgrim.core.ink.InkScene
+import org.walktalkmeditate.pilgrim.core.ink.paint
 
 /**
  * Reads, decides and paints, one thing at a time and away from the main
@@ -45,6 +47,8 @@ internal class EmakiStudio(
         val paint: (EmakiComposition, () -> Boolean) -> EmakiPainting?,
         val resting: StateFlow<Boolean>,
         val paintPage: (InkPage, () -> Boolean) -> Bitmap? = InkPainter::paint,
+        val paintScene: (InkScene, () -> Boolean) -> Bitmap? = { scene, isWanted -> InkPainter.paint(scene, isWanted) },
+        val shared: suspend () -> Set<String> = { emptySet() },
         val paintBranch: (InkBranch.Season, Boolean) -> InkBranch.Picture = InkBranch::picture,
     )
 
@@ -99,7 +103,7 @@ internal class EmakiStudio(
             val ledger = shelf.ledger()
             val book = EmakiBook(walks, ledger, sources.wishes(), now)
             if (book.ledger != ledger) shelf.keep(book.ledger, edition)
-            return EmakiRoll(book, edition)
+            return EmakiRoll(book, edition, sources.shared(), shelf.colors())
         }
         return null
     }
@@ -121,6 +125,38 @@ internal class EmakiStudio(
         val key = EmakiShelf.key(page) ?: return@atWork null
         val image = shelf.image(page, key) ?: sources.paintPage(page, isWanted)?.also { shelf.keep(it, page, key, edition) }
         image.takeIf { edition == shelf.edition }
+    }
+
+    /**
+     * Null when it is no longer wanted, or there is no memory for it. It is
+     * not kept: it takes a moment, and only one is ever looked at.
+     */
+    suspend fun image(scene: InkScene): Bitmap? = atWork { isWanted ->
+        try {
+            sources.paintScene(scene, isWanted)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    /**
+     * Two colors for the first photo of each walk that is still there, for
+     * its flowers. Looks at photos nobody has looked at yet, which takes a
+     * while. Null when something was forgotten in the meantime.
+     */
+    suspend fun flowers(roll: EmakiRoll): Map<String, List<List<Double>>>? = atWork { isWanted ->
+        val before = shelf.colors()
+        val known = before.toMutableMap()
+        val found = mutableMapOf<String, List<List<Double>>>()
+        for (photo in roll.book.walks.filter { !it.isReleased }.mapNotNull { it.photos.firstOrNull() }.distinct()) {
+            if (!isWanted() || roll.edition != shelf.edition) return@atWork null
+            if (sources.presence(photo) != EmakiPhotos.Presence.HERE) continue
+            val colors = known[photo] ?: sources.colors(photo) ?: continue
+            known[photo] = colors
+            found[photo] = colors
+        }
+        if (known != before) shelf.keep(known, roll.edition)
+        found
     }
 
     /** Paints a page for later, unless it is kept already. */

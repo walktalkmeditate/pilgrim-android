@@ -6,13 +6,28 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
+import org.walktalkmeditate.pilgrim.audio.VoicePlaybackController
+import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.dao.WalkDao
+import org.walktalkmeditate.pilgrim.data.units.UnitSystem
+import org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem
+import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsMath
+import org.walktalkmeditate.pilgrim.domain.LocationPoint
+import org.walktalkmeditate.pilgrim.honor.HonorWalkRecords
+import org.walktalkmeditate.pilgrim.ui.design.seals.sealSpec
 
 /** Holds the painted Journal through a rotation. */
 @HiltViewModel
-internal class InkViewModel @Inject constructor(private val studio: EmakiStudio, private val walkDao: WalkDao) : ViewModel() {
+internal class InkViewModel @Inject constructor(private val studio: EmakiStudio, private val repository: WalkRepository,
+    private val honorWalkRecords: HonorWalkRecords,
+    private val player: VoicePlaybackController,
+    private val files: VoiceRecordingFileSystem,
+    private val walkDao: WalkDao,
+) : ViewModel() {
     val journal = InkJournal(studio, viewModelScope)
 
     private var painted: Triple<InkBranch.Season, Boolean, InkBranchPicture>? = null
@@ -23,6 +38,18 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
         val picture = studio.branch(season, isNight)?.let { InkBranchPicture(it.leaves.asImageBitmap(), it.wood.asImageBitmap()) } ?: return null
         painted = Triple(season, isNight, picture)
         return picture
+    }
+
+    /** Null when the walk is gone. */
+    suspend fun opened(uuid: String, km: Double, units: UnitSystem): InkOpened? = withContext(Dispatchers.IO) {
+        val walk = walkDao.getByUuid(uuid) ?: return@withContext null
+        val route = repository.locationSamplesFor(walk.id).map { LocationPoint(timestamp = it.timestamp, latitude = it.latitude, longitude = it.longitude) }
+        val (_, sat) = repository.activitySumsFor(walk.id, walk)
+        InkOpened(
+            walk = walk, km = km, activeSeconds = WalkMetricsMath.computeActiveDurationSeconds(walk, repository.walkEventsFor(walk.id)), sitSeconds = sat,
+            seal = repository.sealSpec(walk, route, honorWalkRecords.honoredWays(listOf(walk))[walk.id], units),
+            voices = InkVoices(repository.voiceRecordingsFor(walk.id).sortedBy { it.startTimestamp }, player, viewModelScope, files::fileExists),
+        )
     }
 
     suspend fun walkId(uuid: String): Long? = walkDao.getByUuid(uuid)?.id

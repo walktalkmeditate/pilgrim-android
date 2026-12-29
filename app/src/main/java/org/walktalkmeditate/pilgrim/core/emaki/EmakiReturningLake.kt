@@ -37,13 +37,15 @@ internal fun EmakiStage.paintReturningLake(
     y: Double,
     width: Double,
     tilt: Double = 0.42,
+    visits: Int = month.visits,
+    tone: Double = 1.0,
 ): EmakiLake {
-    val stage = EmakiLakeStage.of(month.visits)
+    val stage = EmakiLakeStage.of(visits)
     val s = width / 760
     // Seeded by the place and not the moon, so its leaves stay where they were.
     val landmark = (walk.route.getOrNull(40) ?: walk.route.lastOrNull())?.get(0) ?: 0.0
     val r = EmakiRandom(floor((landmark + 9) * 1000 + 0.5).toLong().toInt() + 77)
-    val lake = paintLake(walk, x, y, width, tilt, stage.depth, stage.tone)
+    val lake = paintLake(walk, x, y, width, tilt, stage.depth, stage.tone * tone)
     val box = EmakiCanvas.Box(x - width * 0.6, y - width * 0.5, x + width * 0.6, y + width * 0.4)
     if (stage >= EmakiLakeStage.MOONLIT) paintMoonIn(lake, s)
     if (stage >= EmakiLakeStage.LOTUS) {
@@ -71,7 +73,7 @@ internal fun EmakiStage.paintReturningLake(
 }
 
 /** The moon lies in it, whatever the hour. */
-private fun EmakiStage.paintMoonIn(lake: EmakiLake, s: Double) {
+internal fun EmakiStage.paintMoonIn(lake: EmakiLake, s: Double) {
     val radius = 58 * s
     val mx = lake.x + lake.width * 0.1
     val my = lake.y + lake.width * 0.02
@@ -84,13 +86,13 @@ private fun EmakiStage.paintMoonIn(lake: EmakiLake, s: Double) {
         for (column in columns) {
             val x = column.toDouble()
             if (!lake.contains(x, y)) continue
-            val dx = x - mx + (EmakiNoise(x * 0.02, y * 0.35) - 0.5) * 14 * s
+            val dx = x - mx + (EmakiNoise(x * 0.02, (y + canvas.top) * 0.35) - 0.5) * 14 * s
             val dy = (y - my) / 0.62
             val disc = 1 - smoothstep(radius - 2, radius + 2, sqrt(dx * dx + dy * dy))
             var trail = 0.0
             if (v > 0.5) {
-                val broken = smoothstep(0.52, 0.66, EmakiNoise(3.0, y * 0.22 / s))
-                val ragged = abs(x - mx) / radius + (EmakiNoise(x * 0.05, y * 0.3) - 0.5) * 0.5
+                val broken = smoothstep(0.52, 0.66, EmakiNoise(3.0, (y + canvas.top) * 0.22 / s))
+                val ragged = abs(x - mx) / radius + (EmakiNoise(x * 0.05, (y + canvas.top) * 0.3) - 0.5) * 0.5
                 val narrow = 1 - smoothstep(0.3, 0.9, ragged)
                 trail = broken * narrow * (1 - smoothstep(0.8, 2.6, v)) * 0.75
             }

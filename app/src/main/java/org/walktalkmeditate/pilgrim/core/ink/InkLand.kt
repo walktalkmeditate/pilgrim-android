@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.core.ink
 
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -35,7 +36,22 @@ internal class InkLand private constructor(
      *
      * @property hasWater a released walk has no route left, and a very short one never had a shape.
      */
-    data class Place(val walk: EmakiWalk, val moon: Int, val x: Double, val up: Double, val hasWater: Boolean, val width: Double)
+    data class Place(
+        val walk: EmakiWalk,
+        val moon: Int,
+        val x: Double,
+        val up: Double,
+        val hasWater: Boolean,
+        val width: Double,
+        /** Null where it is left out, too. */
+        val intention: String?,
+        val trace: InkTrace?,
+        val visits: Int,
+    ) {
+        /** How much of the page's height the water takes, up and down from its middle. */
+        val half: Double get() = if (hasWater) width * 0.39 else 0.0
+        val isLeft: Boolean get() = x < 500
+    }
 
     /** @property hasSky the newest moon is still being walked, and lies under the sky of Path. */
     data class Moon(
@@ -64,11 +80,62 @@ internal class InkLand private constructor(
     }
 
     private fun words(place: Place): Words {
-        // Large words stand on two lines.
-        val height = 46 + (stretch - 1) * 245
+        // Large words stand on two lines, and an intention on one or two of its own.
+        val height = 48 + (stretch - 1) * 245 + lines(place.intention) * 58
         if (place.hasWater) return Words(place.x - 150, place.x + 150, top = place.up - 92, bottom = place.up - 92 - height)
-        val middle = trail(place.up) + (if (place.x < 500) -175 else 175)
+        val middle = wordsMiddle(place)
         return Words(middle - 130, middle + 130, top = place.up + height / 2, bottom = place.up - height / 2)
+    }
+
+    /** Under the water, or beside the trail where there is none, clear of its bends. */
+    fun wordsMiddle(place: Place): Double {
+        if (place.hasWater) return place.x
+        val bends = (-70..70 step 35).map { trail(place.up + it) }
+        return if (place.isLeft) bends.min() - 178 else bends.max() + 178
+    }
+
+    /** The walk that lies this high, give or take a little. */
+    fun place(up: Double, within: Double): Int? {
+        // In order of height, so half of them can be left out each time.
+        var low = 0
+        var high = places.size
+        while (low < high) {
+            val middle = (low + high) / 2
+            if (places[middle].up < up - within) low = middle + 1 else high = middle
+        }
+        return low.takeIf { it < places.size && places[it].up <= up + within }
+    }
+
+    /** Across the trail from its walk, in the free land between what lies above and below. Null where nothing would fit. */
+    private fun mark(index: Int, dayOfYear: Double): InkPage.Mark? {
+        val place = places[index]
+        val trace = place.trace ?: return null
+        val x = if (place.isLeft) 850.0 else 150.0
+        val reach = 100.0
+        var top = place.up + 130
+        var foot = place.up - 165
+        for (near in max(0, index - 3)..min(places.size - 1, index + 3)) {
+            if (near == index) continue
+            val other = places[near]
+            val words = words[near]
+            val taken = mutableListOf<ClosedFloatingPointRange<Double>>()
+            if (words.right > x - reach && words.left < x + reach) taken += words.bottom..words.top
+            if (other.hasWater && abs(other.x - x) < reach + other.width / 2) taken += other.up - other.half..other.up + other.half
+            for (span in taken) if (near > index) top = min(top, span.start - 14) else foot = max(foot, span.endInclusive + 16)
+        }
+        val height = min(165.0, top - foot)
+        return if (height < 60) null else InkPage.Mark(x, foot, height, trace, dayOfYear, seed(place.walk))
+    }
+
+    /** Only a real conversation puts birds in the air. */
+    private fun birds(index: Int): InkPage.Birds? {
+        val place = places[index]
+        if (place.walk.talkMinutes <= 2) return null
+        return InkPage.Birds(
+            x = if (place.hasWater) place.x + (if (place.isLeft) 40 else -40) else (words[index].left + words[index].right) / 2,
+            up = if (place.hasWater) place.up + place.half + 34 else words[index].top + 40,
+            minutes = min(place.walk.talkMinutes, 80.0), seed = seed(place.walk),
+        )
     }
 
     override fun equals(other: Any?): Boolean = other is InkLand && moons == other.moons && places == other.places
@@ -83,8 +150,9 @@ internal class InkLand private constructor(
         val top = bottom + InkPage.HEIGHT
         fun shows(up: Double, above: Double, below: Double) = up + above > bottom && up - below < top
         // Higher up is farther away.
-        val near = moons.asReversed().filter { it.top + 400 > bottom && it.foot - 400 < top }
+        val near = moons.asReversed().filter { it.top + 460 > bottom && it.foot - 460 < top }
         val days = near.associate { it.index to it.dayOfYear }
+        val beside = places.indices.filter { shows(places[it].up, above = 420.0, below = 420.0) }
         val here = places.filter { shows(it.up, above = 200.0, below = 200.0) }
         val passReach = InkPage.PASS_REACH + 120
         return InkPage(
@@ -96,12 +164,15 @@ internal class InkLand private constructor(
             waters = here.mapNotNull { place ->
                 val walk = painted[place.walk.id] ?: return@mapNotNull null
                 val day = days[place.moon] ?: return@mapNotNull null
-                InkPage.Water(place.x, place.up, place.width, day, walk)
+                InkPage.Water(place.x, place.up, place.width, day, walk, place.visits, isMirror = place.walk.sitMinutes >= 5)
             },
             passes = passes.filter { shows(it.up, above = passReach, below = passReach) },
             trailFrom = max(0.0, bottom - 120),
             trailTo = min(height + 600, top + 120),
             dots = here.map { it.up }.filter { shows(it, above = 20.0, below = 20.0) },
+            marks = beside.asReversed().mapNotNull { index -> days[places[index].moon]?.let { mark(index, it) } }
+                .filter { shows(it.base, above = it.height * 1.6 + 20, below = 60.0) },
+            birds = beside.asReversed().mapNotNull(::birds).filter { shows(it.up, above = 300.0, below = 300.0) },
         )
     }
 
@@ -119,12 +190,27 @@ internal class InkLand private constructor(
         private const val NO_SKY = 300.0
         private const val EMPTY_MOON = 660.0
 
+        /** For each line of an intention. */
+        private const val LINE = 24.0
+
         /** As tall as a tall screen. Under a single walk there would otherwise be nothing. */
         private const val LEAST = 2500.0
 
         /** How far a moon still lights the land at night, from the top of its sky. */
         private const val LIGHT_ABOVE = 460.0
         private const val LIGHT_BELOW = 960.0
+
+        /** In the largest text it would push everything else off the page. The opened walk has it. */
+        private fun intention(walk: EmakiWalk, stretch: Double) = if (stretch > 1 || walk.isReleased) null else walk.intention
+
+        /** As it stands on the land, in one line or two. */
+        private fun lines(intention: String?): Int = if (intention == null) 0 else if (intention.length > 18) 2 else 1
+
+        /** What a walk needs from the one below it. */
+        private fun room(walk: EmakiWalk, stretch: Double) =
+            (if (hasWater(walk)) WATER else DOT) * stretch + lines(intention(walk, stretch)) * LINE
+
+        fun seed(walk: EmakiWalk): Int = walk.id.filter { it != '-' }.take(4).toIntOrNull(16) ?: 0
 
         private fun hasWater(walk: EmakiWalk) = !walk.isReleased && walk.line != null
 
@@ -134,12 +220,24 @@ internal class InkLand private constructor(
             else (if (leaf.range.isEmpty()) EMPTY_MOON - FOOT else SKY) + (stretch - 1) * 600
 
         private fun height(book: EmakiBook, stretch: Double): Double = FIRST - FOOT + book.leaves.sumOf { leaf ->
-            FOOT + book.walks.slice(leaf.range).sumOf { (if (hasWater(it)) WATER else DOT) * stretch } +
+            FOOT + book.walks.slice(leaf.range).sumOf { room(it, stretch) } +
                 head(leaf, isNewest = leaf.moon == book.leaves.last().moon, stretch = stretch)
         }
 
-        /** [stretch] makes room for larger words: twice the text needs more land, not smaller walks. */
-        fun of(book: EmakiBook, stretch: Double = 1.0): InkLand {
+        /**
+         * [shared] are the walks with a page that can still be opened, and
+         * [colors] two colors for each photo that is still there. [stretch]
+         * makes room for larger words: twice the text needs more land, not
+         * smaller walks.
+         */
+        fun of(
+            book: EmakiBook,
+            stretch: Double = 1.0,
+            shared: Set<String> = emptySet(),
+            colors: Map<String, List<List<Double>>> = emptyMap(),
+        ): InkLand {
+            val traces = InkTraces.all(book, shared, colors)
+            val visits = book.visitsSoFar
             val moons = mutableListOf<Moon>()
             val places = mutableListOf<Place>()
             val painted = mutableMapOf<String, EmakiMonth.Walk>()
@@ -150,18 +248,21 @@ internal class InkLand private constructor(
                 val foot = if (moons.isEmpty()) 0.0 else up
                 val isNewest = leaf.moon == book.leaves.last().moon
                 up += if (moons.isEmpty()) FIRST else FOOT
-                for (walk in book.walks.slice(leaf.range)) {
+                for (index in leaf.range) {
+                    val walk = book.walks[index]
+                    val room = room(walk, stretch)
                     val hasWater = hasWater(walk)
                     val usual = if (hasWater) WATER else DOT
                     // Water takes turns with water, or a run of dots would push it all to one side.
                     val isLeft = (if (hasWater) waters else dots) % 2 == 0
                     places += Place(
-                        walk = walk, moon = leaf.moon, x = if (isLeft) 218.0 else 782.0, up = up + usual * stretch - usual * 0.45,
-                        hasWater = hasWater, width = 185 + 85 * clamp(walk.km / 12),
+                        walk = walk, moon = leaf.moon, x = if (isLeft) 218.0 else 782.0, up = up + room - usual * 0.45,
+                        hasWater = hasWater, width = 185 + 85 * clamp(walk.km / 12), intention = intention(walk, stretch), trace = traces[walk.id],
+                        visits = visits[index],
                     )
                     if (hasWater) painted[walk.id] = book.painted(walk, 0, 12.0) { null }
                     if (hasWater) waters++ else dots++
-                    up += usual * stretch
+                    up += room
                 }
                 up += head(leaf, isNewest, stretch)
                 moons += Moon(

@@ -26,6 +26,7 @@ internal enum class InkPaper { LIGHT, DARK, CONSTELLATION }
  * @property number counted from the bottom.
  * @property hills from back to front.
  * @property trailFrom the part of the trail that shows here, with a little beyond both edges, ends at [trailTo].
+ * @property marks from the farthest to the nearest.
  * @property dots walks without water are a dot on the trail, and so is the place where water belongs to it.
  */
 @Serializable
@@ -39,6 +40,8 @@ internal data class InkPage(
     val trailFrom: Double,
     val trailTo: Double,
     val dots: List<Double>,
+    val marks: List<Mark> = emptyList(),
+    val birds: List<Birds> = emptyList(),
 ) {
     /** A clearing in the land, with its moon. */
     @Serializable
@@ -59,7 +62,29 @@ internal data class InkPage(
     )
 
     @Serializable
-    data class Water(val x: Double, val up: Double, val width: Double, val dayOfYear: Double, val walk: EmakiMonth.Walk)
+    data class Water(
+        val x: Double,
+        val up: Double,
+        val width: Double,
+        val dayOfYear: Double,
+        val walk: EmakiMonth.Walk,
+        /** How often this place had been walked by then. Water that is walked to again deepens, and later flowers. */
+        val visits: Int = 1,
+        /** Whoever sat still beside it made it a mirror, and it holds the moon. */
+        val isMirror: Boolean = false,
+    )
+
+    /**
+     * What a walk left beside its water, standing on [base].
+     *
+     * @property seed from the walk, so that its tree always grows the same way.
+     */
+    @Serializable
+    data class Mark(val x: Double, val base: Double, val height: Double, val trace: InkTrace, val dayOfYear: Double, val seed: Int)
+
+    /** What was said on a walk, in the air over it. */
+    @Serializable
+    data class Birds(val x: Double, val up: Double, val minutes: Double, val seed: Int)
 
     /** Where the trail goes over the mountain beside a moon. */
     @Serializable

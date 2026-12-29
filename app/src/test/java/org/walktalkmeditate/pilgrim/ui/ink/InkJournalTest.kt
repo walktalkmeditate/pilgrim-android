@@ -27,6 +27,7 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudioFakes
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
 import org.walktalkmeditate.pilgrim.core.emaki.archived
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
+import org.walktalkmeditate.pilgrim.core.ink.InkTrace
 
 /** `UnitTests/Ink/InkJournalTests.swift` */
 @RunWith(RobolectricTestRunner::class)
@@ -69,6 +70,22 @@ class InkJournalTest {
     fun `without walks it is empty`() {
         fakes.walks = emptyList()
         test { assertEquals(InkJournal.Phase.EMPTY, it.state.value.phase) }
+    }
+
+    /** The land is there first. Then the photos are looked at, and only their pages are painted again. */
+    @Test
+    fun `flowers come up in the colors of the photos`() {
+        fakes.photos = mapOf("here" to true, "elsewhere" to false)
+        val kept = mapOf(5 to "here", 6 to "elsewhere", 7 to "deleted")
+        fakes.walks = fakes.walks.mapIndexed { index, walk -> walk.copy(photos = listOfNotNull(kept[index])) }
+        test { journal ->
+            fun trace(index: Int) = journal.state.value.land?.places?.get(index)?.trace
+            assertEquals("nobody has looked at the photo yet", null, trace(5))
+            journal.show(journal.count - 1..journal.count - 1)
+            until { trace(5)?.kind == InkTrace.Kind.FLOWERS }
+            assertEquals(listOf(null, null), listOf(trace(6), trace(7)))
+            until { files.size == journal.count }
+        }
     }
 
     @Test

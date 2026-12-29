@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.ui.ink
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -23,9 +31,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +50,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -59,10 +72,14 @@ import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.core.ink.InkLand
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
+import org.walktalkmeditate.pilgrim.core.ink.InkTouch
+import org.walktalkmeditate.pilgrim.data.sounds.LocalSoundsEnabled
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
 import org.walktalkmeditate.pilgrim.ui.home.GoshuinFab
 import org.walktalkmeditate.pilgrim.ui.home.HomeViewModel
+import org.walktalkmeditate.pilgrim.ui.home.scroll.HapticEvent
+import org.walktalkmeditate.pilgrim.ui.home.scroll.JournalHapticDispatcher
 import org.walktalkmeditate.pilgrim.ui.theme.LocalIsConstellation
 import org.walktalkmeditate.pilgrim.ui.theme.LocalPilgrimDarkTheme
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
@@ -91,6 +108,8 @@ internal fun InkJournalScreen(
     val scope = rememberCoroutineScope()
     val isStill = LocalReduceMotion.current
     val hanging = remember(isStill) { InkHanging(isStill) }
+    val context = LocalContext.current
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(paper, stretch) { journal.use(paper, stretch) }
     LaunchedEffect(walks) { journal.open() }
@@ -107,12 +126,34 @@ internal fun InkJournalScreen(
             InkJournal.Phase.OPEN -> if (land != null) {
                 // The bar of the app lies over the land, and the branch hangs above it.
                 val bar = BAR + bars.calculateBottomPadding()
-                InkLandList(state, land, units, hanging, bar, onShow = journal::show) { uuid ->
-                    scope.launch { viewModel.walkId(uuid)?.let(onEnterWalkSummary) }
+                val soundsEnabled = rememberUpdatedState(LocalSoundsEnabled.current)
+                val touches = remember(context) { JournalHapticDispatcher(context, soundsEnabledProvider = { soundsEnabled.value }) }
+                InkLandList(state, land, units, hanging, bar, touches, onShow = journal::show) { uuid ->
+                    touches.dispatch(HapticEvent.LightDot(0))
+                    opened = uuid
                 }
                 val season = InkBranch.Season.on(LocalDate.now(), land.isSouthern)
                 val picture by produceState<InkBranchPicture?>(null, season, paper) { value = viewModel.branch(season, isNight = paper != InkPaper.LIGHT) }
                 InkBranchView(hanging, picture, seal, onOpenSeals = onEnterGoshuin, Modifier.padding(bottom = bar))
+                // Gone from the land means closed, too: it may have been released or deleted from its summary.
+                val scene = remember(opened, land, state.paper) { opened?.let(journal::scene) }
+                BackHandler(enabled = scene != null) { opened = null }
+                AnimatedContent(
+                    scene, label = "opened walk", contentKey = { it != null },
+                    transitionSpec = {
+                        val size = if (isStill) 1f else 0.96f
+                        (fadeIn(tween(450)) + scaleIn(tween(450), size)) togetherWith (fadeOut(tween(350)) + scaleOut(tween(350), size))
+                    },
+                ) { shown ->
+                    if (shown == null) return@AnimatedContent
+                    val uuid = remember { opened.orEmpty() }
+                    val km = land.places.firstOrNull { it.walk.id == uuid }?.walk?.km ?: 0.0
+                    val about by produceState<InkOpened?>(null, uuid, units, land) { value = viewModel.opened(uuid, km, units) ?: value }
+                    InkWalkScreen(
+                        shown, about, units, top = bars.calculateTopPadding(), bottom = bar, image = journal::image, onClose = { opened = null },
+                        onOpenSummary = { scope.launch { viewModel.walkId(uuid)?.let(onEnterWalkSummary) } },
+                    )
+                }
             }
             InkJournal.Phase.EMPTY -> Words(stringResource(R.string.ink_empty), paper)
             InkJournal.Phase.FAILED -> {
@@ -159,6 +200,7 @@ private fun InkLandList(
     units: UnitSystem,
     hanging: InkHanging,
     bar: Dp,
+    touches: JournalHapticDispatcher,
     onShow: (IntRange) -> Unit,
     onOpenWalk: (String) -> Unit,
 ) {
@@ -187,6 +229,25 @@ private fun InkLandList(
             // Whenever the land lies still at another height, also where nobody scrolled.
             snapshotFlow { if (list.isScrollInProgress) null else barUp() }.filterNotNull().collect { edge ->
                 hanging.settle(land.words.filter { it.right > InkBranch.REACH }.map { it.bottom - edge..it.top - edge })
+            }
+        }
+        // Walks are felt as they pass the middle of the screen, and gates and cairns have a touch of their own.
+        LaunchedEffect(list, land, unitPx) {
+            val reach = with(density) { 20.dp.toPx() } / unitPx.toDouble()
+            snapshotFlow {
+                val page = list.layoutInfo.visibleItemsInfo.lastOrNull()
+                if (page == null || !list.isScrollInProgress) return@snapshotFlow null
+                val middle = (list.layoutInfo.viewportStartOffset + list.layoutInfo.viewportEndOffset) / 2
+                land.place((page.key as Int) * InkPage.HEIGHT + (page.offset + page.size - middle) / unitPx, within = reach)
+            }.filterNotNull().distinctUntilChanged().collect { index ->
+                touches.dispatch(
+                    when (InkTouch.of(land.places[index])) {
+                        InkTouch.GATE -> HapticEvent.GateDot(index)
+                        InkTouch.CAIRN -> HapticEvent.CairnDot(index)
+                        InkTouch.LONG -> HapticEvent.HeavyDot(index)
+                        InkTouch.PLAIN -> HapticEvent.LightDot(index)
+                    },
+                )
             }
         }
         // Every bit the land really moved, by hand or on its own.
@@ -253,7 +314,7 @@ private fun InkPageItem(
             }
             for (place in land.places.asReversed()) {
                 if (place.up >= bottom && place.up < top) {
-                    InkWalkSign(place, land.trail(place.up), y(place.up), unit, state.paper, units, strength, onOpenWalk)
+                    InkWalkSign(place, land.wordsMiddle(place), y(place.up), unit, state.paper, units, strength, onOpenWalk)
                 }
             }
         }

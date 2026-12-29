@@ -13,6 +13,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiBook
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiLedger
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiMark
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalk
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWishes
@@ -150,6 +151,50 @@ class InkLandTest {
                 assertTrue(lower.waters.any { it.up == place.up } && upper.waters.any { it.up == place.up })
             }
         }
+    }
+
+    /** Trees, gates and lanterns stand across the trail from their water, on free land. */
+    @Test
+    fun `nothing stands on words or water`() {
+        for (stretch in listOf(1.0, 1.8)) for (count in listOf(1, 6, 28)) {
+            val walks = EmakiWalks.moon(MOON, count) { index ->
+                copy(
+                    line = if (index % 3 == 1) null else if (index % 2 == 0) EmakiWalks.loop else EmakiWalks.line, km = 12.0, mark = EmakiMark.PEACEFUL,
+                    intention = if (index % 2 == 0) "Slowly, before the year ends and the snow comes" else null,
+                )
+            }
+            val land = land(walks, stretch)
+            val pages = (0 until land.pageCount).map { land.page(it, InkPaper.LIGHT) }
+            assertEquals("$count walks at $stretch", count, pages.flatMap { page -> page.marks.map { it.base } }.toSet().size)
+            for (page in pages) for (mark in page.marks) {
+                assertTrue(mark.height >= 60)
+                val top = mark.base + mark.height
+                val across = mark.x - 90..mark.x + 90
+                land.words.filter { it.right > across.start && it.left < across.endInclusive }
+                    .forEach { assertFalse("$count walks at $stretch: words at ${it.top}", it.bottom < top && it.top > mark.base) }
+                page.waters.filter { it.x + it.width / 2 > across.start && it.x - it.width / 2 < across.endInclusive }
+                    .forEach { assertFalse("water at ${it.up}", it.up - 60 < top && it.up + 60 > mark.base) }
+            }
+        }
+    }
+
+    @Test
+    fun `an intention needs room and is left out in the largest text`() {
+        val walks = EmakiWalks.moon(MOON, 1) { copy(line = EmakiWalks.loop, intention = "Slowly, before the year ends") }
+        val land = land(walks)
+        assertEquals("Slowly, before the year ends", land.places[0].intention)
+        assertTrue(land.words[0].top - land.words[0].bottom > 100)
+        assertEquals(null, land(walks, stretch = 1.3).places[0].intention)
+    }
+
+    @Test
+    fun `each walk is found by its height`() {
+        val land = land(walks(9, MOON - 1) + walks(4))
+        land.places.forEachIndexed { index, place ->
+            assertEquals(index, land.place(place.up + 30, within = 40.0))
+            assertEquals(null, land.place(place.up + 90, within = 40.0))
+        }
+        assertEquals(null, land.place(land.height + 500, within = 40.0))
     }
 
     private companion object {

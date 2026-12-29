@@ -6,6 +6,7 @@ import java.lang.ref.SoftReference
 import java.util.stream.IntStream
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -145,7 +146,8 @@ internal class EmakiCanvas(
     /** Like [press], with the ink pooling, so a flat silhouette reads as one loaded brush. */
     fun pool(pigment: EmakiPigment, strength: Double, box: Box) {
         val x0 = max(0, box.x0.toInt()).toDouble()
-        val y0 = max(0, box.y0.toInt()).toDouble()
+        // One sheet of a longer painting may show only the lower half of a shape, which pools as the whole does.
+        val y0 = if (isWindow) floor(box.y0) else max(0, box.y0.toInt()).toDouble()
         val scale = 110 / (box.y1 - box.y0)
         consume(box) { index, x, y, alpha ->
             val pooled = 0.55 + 0.95 * EmakiNoise.fractal((x - x0) * 0.07 * scale * 1.4 + 3, (y - y0) * 0.10 * scale * 1.4, 3)

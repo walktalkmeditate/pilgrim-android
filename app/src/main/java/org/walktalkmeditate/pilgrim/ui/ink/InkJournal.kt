@@ -22,6 +22,7 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiRoll
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.ink.InkLand
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
+import org.walktalkmeditate.pilgrim.core.ink.InkScene
 
 /**
  * What the painted Journal shows. Keeps the pages near the screen, and paints
@@ -46,6 +47,10 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
     private var readings = 0
     private var roll: EmakiRoll? = null
 
+    /** Two colors for the photos whose flowers grow on the land, and whether every photo has been looked at. */
+    private var colors: Map<String, List<List<Double>>> = emptyMap()
+    private var hasLookedAtPhotos = false
+
     /** Null until the screen has said what it shows. Before that the wrong end of the land would be painted first. */
     private var shown: IntRange? = null
     private var work: Job? = null
@@ -55,6 +60,7 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
             // A page may still show the walk that is gone.
             studio.shelf.forgotten.drop(1).collect {
                 mutable.update { it.copy(images = emptyMap()) }
+                colors = emptyMap()
                 open()
             }
         }
@@ -66,7 +72,11 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         try {
             val roll = studio.open(now)
             // Another reading began after this one and knows more, even when it finished first.
-            if (reading == readings) layOut(roll)
+            if (reading == readings) {
+                if (colors.isEmpty()) colors = roll.colors
+                hasLookedAtPhotos = false
+                layOut(roll)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -78,8 +88,9 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
     private suspend fun layOut(roll: EmakiRoll) {
         val reading = readings
         val old = state.value
+        val colors = colors
         val (land, same) = withContext(Dispatchers.Default) {
-            val land = InkLand.of(roll.book, stretch)
+            val land = InkLand.of(roll.book, stretch, roll.shared, colors)
             // Pages that look the same stay on screen while the new ones are painted.
             land to old.images.filterKeys { number ->
                 old.land != null && number < min(old.land.pageCount, land.pageCount) &&
@@ -110,6 +121,14 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
             scope.launch { layOut(roll) }
         }
     }
+
+    /** One walk with a painting of its own. Null when it is no longer on the land. */
+    fun scene(walk: String): InkScene? {
+        val land = state.value.land ?: return null
+        return InkScene.of(walk, roll ?: return null, land, state.value.paper)
+    }
+
+    suspend fun image(scene: InkScene): Bitmap? = studio.image(scene)
 
     /**
      * Called while scrolling, with the pages that can be seen. Whatever is
@@ -160,6 +179,17 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
                 val image = studio.image(land.page(number, paper), edition)
                 if (image == null) failed += number
                 else if (number in wanted()) mutable.update { it.copy(images = it.images + (number to image)) }
+            } else if (!hasLookedAtPhotos) {
+                // Whoever opens the Journal sees the land first, and then the flowers come up.
+                val roll = roll ?: return
+                val found = studio.flowers(roll) ?: return
+                hasLookedAtPhotos = true
+                if (found != colors) {
+                    colors = found
+                    // It begins to paint anew, and this work would be thrown away with it.
+                    scope.launch { layOut(roll) }
+                    return
+                }
             } else {
                 studio.prepare(land.page(later.removeLastOrNull() ?: break, paper), edition)
             }

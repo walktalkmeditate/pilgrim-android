@@ -44,6 +44,18 @@ internal class EmakiBook(unordered: List<EmakiWalk>, ledger: EmakiLedger, privat
         this.ledger = EmakiLedger(entries)
     }
 
+    /** Whether the sun was well under the horizon halfway through. */
+    fun isDark(index: Int): Boolean = suns[index] < EmakiAlmanac.NIGHT
+
+    /** How high the sun stood halfway through. */
+    fun sun(index: Int): Double = suns[index]
+
+    /** For each walk, how often its place had been walked by then, itself included. */
+    val visitsSoFar: List<Int> by lazy {
+        val counts = mutableMapOf<Int, Int>()
+        places.map { place -> if (place == null) 1 else counts.merge(place, 1, Int::plus) ?: 1 }
+    }
+
     private fun decideAll(entries: MutableMap<Int, EmakiLedger.Entry>, now: Instant): List<Leaf> {
         val leaves = mutableListOf<Leaf>()
         val earlier = mutableListOf<EmakiAmounts>()

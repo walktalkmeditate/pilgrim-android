@@ -9,15 +9,21 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiGround
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiMonth
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiNoise
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiPigment
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiRandom
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiRidge
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiRiverPoint
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiSetting
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStage
 import org.walktalkmeditate.pilgrim.core.emaki.clamp
+import org.walktalkmeditate.pilgrim.core.emaki.paintBirds
 import org.walktalkmeditate.pilgrim.core.emaki.paintDot
 import org.walktalkmeditate.pilgrim.core.emaki.paintFlow
 import org.walktalkmeditate.pilgrim.core.emaki.paintLake
+import org.walktalkmeditate.pilgrim.core.emaki.paintMoonIn
+import org.walktalkmeditate.pilgrim.core.emaki.paintMurmur
+import org.walktalkmeditate.pilgrim.core.emaki.paintReturningLake
 import org.walktalkmeditate.pilgrim.core.emaki.paintRidge
+import org.walktalkmeditate.pilgrim.core.emaki.paintVeil
 import org.walktalkmeditate.pilgrim.core.emaki.veiled
 
 /**
@@ -30,10 +36,10 @@ internal object InkPainter {
     /** Raise this with any change that alters a page. */
     const val BRUSH = 1
 
-    private val PAPER = EmakiPigment(0.953, 0.943, 0.913)
+    val PAPER = EmakiPigment(0.953, 0.943, 0.913)
 
     /** Water at night holds more light than the land around it. */
-    private val NIGHT_WATER = EmakiPigment(0.52, 0.6, 0.7)
+    val NIGHT_WATER = EmakiPigment(0.52, 0.6, 0.7)
     private val NIGHT_TRAIL = EmakiPigment(0.52, 0.52, 0.48)
 
     /** Bare paper with a brush. */
@@ -67,9 +73,18 @@ internal object InkPainter {
         }
         val dot = if (isNight) EmakiPigment(0.95, 0.91, 0.82) else EmakiPigment(0.16, 0.15, 0.15)
         for (up in page.dots) canvas.paintDot(page.trail(up), page.top - up, radius = 6.5, amount = 0.95, color = dot)
+        for (mark in page.marks) {
+            stage.ground = EmakiGround.on(mark.dayOfYear)
+            stage.veiled(if (isNight) NIGHT_WATER else PAPER) { stage.paint(mark, page.top - mark.base, land(page.paper), isNight) }
+        }
         for (water in page.waters) {
             stage.ground = EmakiGround.on(water.dayOfYear)
             if (isNight) stage.veiled(NIGHT_WATER) { stage.paint(water, page, tone = 0.7) } else stage.paint(water, page, tone = 1.1)
+        }
+        for (birds in page.birds) {
+            val y = page.top - birds.up
+            if (isNight) stage.veiled(NIGHT_WATER) { stage.paintVeil(birds.x, y, radiusX = 110.0, radiusY = 44.0, amount = 0.4) }
+            stage.paintTalk(birds.minutes, birds.x, y, flock = 0.0, few = 0.2, r = EmakiRandom(birds.seed))
         }
         return canvas.image()
     }
@@ -81,7 +96,29 @@ internal object InkPainter {
         val down = (ys.maxOrNull() ?: 0.0) - (ys.minOrNull() ?: 0.0)
         // A loop keeps the proportions it was walked in, a little flattened, as land is from a hill.
         val tilt = if (water.walk.isLoop) clamp(if (across > 0) down / across * 0.8 else 0.5, 0.2, 0.75) else 0.8
-        paintLake(water.walk, x = water.x, y = page.top - water.up, width = water.width, tilt = tilt, depth = 0.5, tone = tone)
+        val y = page.top - water.up
+        if (!water.walk.isLoop) {
+            paintLake(water.walk, x = water.x, y = y, width = water.width, tilt = tilt, depth = if (water.visits < 3) 0.5 else 0.8, tone = tone)
+            return
+        }
+        // A third visit deepens it, and from the seventh on it begins to grow.
+        val lake = if (water.visits < 3) {
+            paintLake(water.walk, x = water.x, y = y, width = water.width, tilt = tilt, depth = 0.5, tone = tone)
+        } else {
+            paintReturningLake(water.walk, x = water.x, y = y, width = water.width, tilt = tilt, visits = water.visits, tone = tone)
+        }
+        if (water.isMirror && water.visits < 108) paintMoonIn(lake, water.width / 760 * 1.25)
+    }
+
+    /** Past half an hour the few birds are a whole flock. */
+    fun EmakiStage.paintTalk(minutes: Double, x: Double, y: Double, flock: Double, few: Double, r: EmakiRandom) =
+        if (minutes > 30) paintMurmur(minutes, x, y, flock, r) else paintBirds(minutes, x, y, few, r)
+
+    /** What the land looks like with nothing on it. */
+    fun land(paper: InkPaper): EmakiPigment = when (paper) {
+        InkPaper.LIGHT -> PAPER
+        InkPaper.DARK -> EmakiPigment(0.2, 0.265, 0.33)
+        InkPaper.CONSTELLATION -> EmakiPigment(0.135, 0.17, 0.31)
     }
 
     private fun EmakiStage.paintTrail(page: InkPage, tone: Double) {
@@ -98,7 +135,7 @@ internal object InkPainter {
     }
 
     /** The stage wants a month, but everything that would come from it is in the page already. */
-    private val BLANK = EmakiMonth(
+    val BLANK = EmakiMonth(
         id = 0, dayOfYear = 1.0, sunElevation = 12.0, temperature = 15.0, humidity = 60.0, visits = 0, returningWalk = null, rule = null,
         visitor = null, meteors = false, supermoon = false, winterSolstice = false, walks = emptyList(), released = emptyList(),
     )

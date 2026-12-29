@@ -1,19 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.ui.ink
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -25,8 +34,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,11 +45,13 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWords
 import org.walktalkmeditate.pilgrim.core.ink.InkLand
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
+import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
 
 /** The colors of words and bare paper, by the paper and not by the phone's own light or dark. */
@@ -84,11 +97,15 @@ internal fun InkTitle(moon: InkLand.Moon, count: Int, paper: InkPaper, unit: Dp,
     }
 }
 
-/** One walk: its water, which is in the painting, and the words under it. All of it can be touched. */
+/**
+ * One walk: its water, which is in the painting, and the words under it: why
+ * they set out, when and how far. All of it can be touched, and the water
+ * answers with a ring.
+ */
 @Composable
 internal fun InkWalkSign(
     place: InkLand.Place,
-    trail: Double,
+    middle: Double,
     y: Dp,
     unit: Dp,
     paper: InkPaper,
@@ -107,9 +124,21 @@ internal fun InkWalkSign(
         "${EmakiWords.day(walk.start)}, $distance"
     }
     val width = unit * (if (place.hasWater) 330 else 300)
-    val middle = if (place.hasWater) place.x else if (place.x < 500) trail - 175 else trail + 175
     val water = if (place.hasWater) unit * 92 else 0.dp
     val interaction = remember { MutableInteractionSource() }
+    val isStill = LocalReduceMotion.current
+    val ring = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+    val ringColor = if (paper == InkPaper.LIGHT) Color(0.16f, 0.33f, 0.45f) else InkColors.ink(paper)
+    val open = {
+        if (!isStill) {
+            scope.launch {
+                ring.snapTo(0f)
+                ring.animateTo(1f, tween(900, easing = LinearOutSlowInEasing))
+            }
+        }
+        onOpen(walk.id)
+    }
     Column(
         modifier = Modifier
             .offset(x = unit * middle.toFloat() - width / 2, y = y - water)
@@ -121,22 +150,42 @@ internal fun InkWalkSign(
             .width(width)
             .testTag("ink_walk")
             .then(
-                if (walk.isReleased) Modifier else Modifier.clickable(interaction, indication = null, role = Role.Button) { onOpen(walk.id) },
+                if (walk.isReleased) Modifier else Modifier.clickable(interaction, indication = null, role = Role.Button, onClick = open),
             )
             .clearAndSetSemantics {
                 contentDescription = spoken
+                // Spoken in full, also where there was no room to write it.
+                walk.intention?.let { stateDescription = it }
                 if (!walk.isReleased) {
                     role = Role.Button
-                    onClick { onOpen(walk.id); true }
+                    onClick { open(); true }
                 }
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(water * 2))
+        Spacer(
+            Modifier.fillMaxWidth().height(water * 2).drawBehind {
+                // It goes out over the water, or from the words where there is none.
+                if (ring.value >= 1f) return@drawBehind
+                val across = 12.dp.toPx() + ring.value * size.width * 0.64f
+                val down = 6.dp.toPx() + ring.value * size.width * 0.28f
+                drawOval(
+                    ringColor, topLeft = Offset((size.width - across) / 2, (size.height - down) / 2), size = Size(across, down),
+                    alpha = 0.8f * (1 - ring.value), style = Stroke(1.5.dp.toPx()),
+                )
+            },
+        )
+        val fading = Modifier.graphicsLayer { alpha = strength(if (place.hasWater) (y + water).toPx() else y.toPx() - size.height / 2) }
+        place.intention?.let { intention ->
+            Text(
+                intention, style = pilgrimType.body.copy(fontSize = 17.sp, lineHeight = 20.sp), textAlign = TextAlign.Center, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, modifier = fading, color = InkColors.ink(paper).copy(alpha = if (walk.isReleased) 0.75f else 1f),
+            )
+        }
         Text(
             text, style = pilgrimType.caption, textAlign = TextAlign.Center,
             // The water stays, and so does the touch.
-            modifier = Modifier.graphicsLayer { alpha = strength(if (place.hasWater) (y + water).toPx() else y.toPx() - size.height / 2) },
+            modifier = fading,
             color = InkColors.quiet(paper).copy(alpha = if (walk.isReleased) 0.75f else 1f),
         )
     }

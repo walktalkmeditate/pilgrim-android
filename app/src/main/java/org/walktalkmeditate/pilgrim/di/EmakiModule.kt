@@ -24,6 +24,7 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWishes
 import org.walktalkmeditate.pilgrim.data.pilgrim.ArchivedWalkRegistry
 import org.walktalkmeditate.pilgrim.data.practice.PracticePreferencesRepository
+import org.walktalkmeditate.pilgrim.data.share.CachedShareStore
 import org.walktalkmeditate.pilgrim.domain.isInProgress
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.HemisphereStore
 import org.walktalkmeditate.pilgrim.walk.WalkController
@@ -47,6 +48,7 @@ internal object EmakiModule {
         practice: PracticePreferencesRepository,
         hemisphere: HemisphereStore,
         walkController: WalkController,
+        shares: CachedShareStore,
     ): EmakiStudio {
         val photos = EmakiPhotos(context.contentResolver)
         return EmakiStudio(
@@ -63,6 +65,7 @@ internal object EmakiModule {
                 presence = photos::presence,
                 colors = photos::colors,
                 paint = EmakiPainter::painting,
+                shared = { shares.observeAll().first().filterValues { !it.isExpiredAt() }.keys },
                 resting = walkController.state.map { it.isInProgress }
                     .stateIn(CoroutineScope(Dispatchers.Default), SharingStarted.Eagerly, walkController.state.value.isInProgress),
             ),

@@ -84,6 +84,7 @@ internal class EmakiReader @Inject constructor(
                 WalkFavicon.STAR -> EmakiMark.EXTRAORDINARY
                 null -> null
             },
+            intention = walk.intention?.trim()?.ifEmpty { null },
             seekArrivals = types.count { it == WalkEventType.SEEK_ARRIVAL },
             isHonor = WalkEventType.HONOR_MODE in types,
             honorArrival = WalkEventType.HONOR_ARRIVAL in types,

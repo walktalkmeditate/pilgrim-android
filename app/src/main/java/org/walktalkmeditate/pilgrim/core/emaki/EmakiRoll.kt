@@ -6,8 +6,15 @@ package org.walktalkmeditate.pilgrim.core.emaki
  * (`Pilgrim/Models/Emaki/EmakiStudio.swift:5-21@6b112a5`).
  *
  * @property edition see [EmakiShelf.edition].
+ * @property shared walks with a page that can still be opened.
+ * @property colors two colors for each photo that was looked at before.
  */
-internal class EmakiRoll(val book: EmakiBook, val edition: Int) {
+internal class EmakiRoll(
+    val book: EmakiBook,
+    val edition: Int,
+    val shared: Set<String> = emptySet(),
+    val colors: Map<String, List<List<Double>>> = emptyMap(),
+) {
     data class Place(val leaf: EmakiBook.Leaf, val owner: EmakiOwner)
 
     fun leaf(moon: Int): EmakiBook.Leaf? = book.leaves.firstOrNull { it.moon == moon }

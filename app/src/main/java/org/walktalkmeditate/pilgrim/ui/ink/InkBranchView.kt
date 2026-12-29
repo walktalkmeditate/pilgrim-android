@@ -236,9 +236,9 @@ private fun InkSealTag(wood: ImageBitmap?, seal: SealSpec?, modifier: Modifier, 
 }
 
 /** A seal as it comes out on wood: in vermilion, with its fine lines thick enough to be read this small. */
-internal fun sealPrint(seal: SealSpec, context: Context): ImageBitmap {
+internal fun sealPrint(seal: SealSpec, context: Context, onDark: Boolean = false): ImageBitmap {
     val size = 216
-    val once = EtegamiSealBitmapRenderer.renderToBitmap(seal, PRINT, size, context)
+    val once = EtegamiSealBitmapRenderer.renderToBitmap(seal, if (onDark) PRINT_ON_DARK else PRINT, size, context)
     val print = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(print)
     for ((x, y) in listOf(0f to 0f, 1.2f to 0f, -1.2f to 0f, 0f to 1.2f, 0f to -1.2f)) canvas.drawBitmap(once, x, y, null)
@@ -248,3 +248,4 @@ internal fun sealPrint(seal: SealSpec, context: Context): ImageBitmap {
 
 private val THREAD = Color(0.72f, 0.2f, 0.14f)
 private val PRINT = Color(0.62f, 0.16f, 0.1f)
+private val PRINT_ON_DARK = Color(0.93f, 0.45f, 0.36f)

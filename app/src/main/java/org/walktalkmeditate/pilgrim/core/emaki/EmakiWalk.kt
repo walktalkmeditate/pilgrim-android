@@ -16,6 +16,7 @@ import org.walktalkmeditate.pilgrim.ui.theme.seasonal.Hemisphere
  * @property isReleased archived: only its date, distance and sitting are left.
  * iOS keeps the talking too.
  * @property latitude where it began.
+ * @property intention the walker's own words from before setting out. No painting ever gets them.
  * @property photos photo URIs, in the order they were taken.
  * @property line null when the walk was too short to draw.
  */
@@ -39,6 +40,7 @@ internal data class EmakiWalk(
     val waypoints: Int = 0,
     val isHonor: Boolean = false,
     val honorArrival: Boolean = false,
+    val intention: String? = null,
     val photos: List<String> = emptyList(),
     val line: EmakiLine? = null,
 ) {

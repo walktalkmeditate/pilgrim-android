@@ -139,7 +139,7 @@ internal fun EmakiStage.paintVeil(x: Double, y: Double, radiusX: Double, radiusY
         for (column in columns) {
             val dx = (column - x) / radiusX
             val dy = (row - y) / radiusY
-            val cloud = 0.6 + 0.8 * EmakiNoise(column * 0.008, row * 0.02)
+            val cloud = 0.6 + 0.8 * EmakiNoise(column * 0.008, (row + canvas.top) * 0.02)
             canvas.lift(row * EmakiCanvas.WIDTH + column, amount * exp(-(dx * dx + dy * dy) * 1.5) * cloud, paper)
         }
     }

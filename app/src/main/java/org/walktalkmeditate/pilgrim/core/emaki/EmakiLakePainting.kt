@@ -4,6 +4,7 @@ package org.walktalkmeditate.pilgrim.core.emaki
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -90,6 +91,10 @@ internal fun EmakiStage.paintLake(
         val row = py.toInt()
         line.holds(column, row) && line.isWater[line.place(column, row)]
     }
+    if (canvas.isWindow) {
+        // This sheet may show only half of it, and what floats on it must float on both halves alike.
+        return EmakiLake(outline, x, y, width, tilt) { px, py -> floats(px, py, outline, halfWidth, shore = 9 * scale) }
+    }
     return EmakiLake(outline, x, y, width, tilt) { px, py ->
         val column = px.toInt()
         val row = py.toInt()
@@ -97,6 +102,23 @@ internal fun EmakiStage.paintLake(
         val place = line.place(column, row)
         line.isWater[place] && line.distance[place] > 9 * scale
     }
+}
+
+/** Whether a point is on the water and at least this far from its shore. */
+private fun floats(x: Double, y: Double, outline: List<EmakiPoint>, halfWidth: Double?, shore: Double): Boolean {
+    var nearest = Double.MAX_VALUE
+    var isInside = false
+    for (index in outline.indices) {
+        val a = outline[index]
+        val b = outline[if (halfWidth == null) (index + 1) % outline.size else min(index + 1, outline.size - 1)]
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val length = dx * dx + dy * dy
+        val t = if (length == 0.0) 0.0 else clamp(((x - a.x) * dx + (y - a.y) * dy) / length)
+        nearest = min(nearest, hypot(x - a.x - t * dx, y - a.y - t * dy))
+        if ((a.y > y) != (b.y > y) && x < a.x + (y - a.y) / (b.y - a.y) * dx) isInside = !isInside
+    }
+    return if (halfWidth != null) nearest < halfWidth - shore else isInside && nearest > shore
 }
 
 private fun shore(route: List<List<Double>>, x: Double, y: Double, width: Double, tilt: Double): List<EmakiPoint> {

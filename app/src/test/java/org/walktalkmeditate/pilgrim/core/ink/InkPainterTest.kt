@@ -50,6 +50,24 @@ class InkPainterTest {
         )
     }
 
+    /** Everything a walk can leave, set down on an edge. */
+    @Test
+    fun `what walks left has no edge either`() {
+        val colors = listOf(listOf(200.0, 80.0, 90.0), listOf(250.0, 220.0, 60.0))
+        for (paper in listOf(InkPaper.LIGHT, InkPaper.DARK)) for (kind in InkTrace.Kind.entries) {
+            fun page(number: Int) = InkPage(
+                number, paper, emptyList(), emptyList(), emptyList(), emptyList(), 0.0, 0.0, emptyList(),
+                marks = listOf(InkPage.Mark(850.0, InkPage.HEIGHT - 60, 150.0, InkTrace(kind, amount = 4, colors = colors), 200.0, kind.ordinal)),
+                birds = listOf(InkPage.Birds(300.0, InkPage.HEIGHT, if (kind.ordinal % 2 == 0) 12.0 else 60.0, kind.ordinal)),
+            )
+            val upper = checkNotNull(InkPainter.paint(page(1)))
+            val lower = checkNotNull(InkPainter.paint(page(0)))
+            keep(lower, "trace-$paper-$kind")
+            val inside = (1380 until 1499).map { difference(upper, it, upper, it + 1) } + (0 until 40).map { difference(lower, it, lower, it + 1) }
+            assertTrue("$kind on $paper", difference(upper, 1499, lower, 0) <= inside.max() * 1.1 + 0.1)
+        }
+    }
+
     @Test
     fun `the same page is always the same picture and stops when it is not wanted`() {
         val page = land(MOON to 6).page(1, InkPaper.LIGHT)
