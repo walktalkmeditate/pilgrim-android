@@ -148,7 +148,7 @@ internal fun InkJournalScreen(
                     if (shown == null) return@AnimatedContent
                     val uuid = remember { opened.orEmpty() }
                     val km = land.places.firstOrNull { it.walk.id == uuid }?.walk?.km ?: 0.0
-                    val about by produceState<InkOpened?>(null, uuid, units, land) { value = viewModel.opened(uuid, km, units) ?: value }
+                    val about by produceState<InkOpened?>(null, uuid, units) { value = viewModel.opened(uuid, km, units) ?: value }
                     InkWalkScreen(
                         shown, about, units, top = bars.calculateTopPadding(), bottom = bar, image = journal::image, onClose = { opened = null },
                         onOpenSummary = { scope.launch { viewModel.walkId(uuid)?.let(onEnterWalkSummary) } },

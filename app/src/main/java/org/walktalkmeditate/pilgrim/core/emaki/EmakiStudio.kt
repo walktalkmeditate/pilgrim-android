@@ -139,24 +139,41 @@ internal class EmakiStudio(
         }
     }
 
+    /** @property next the walk to go on with, null after the last. */
+    class Flowers(val found: Map<String, List<List<Double>>>, val next: Int?)
+
     /**
-     * Two colors for the first photo of each walk that is still there, for
-     * its flowers. Looks at photos nobody has looked at yet, which takes a
-     * while. Null when something was forgotten in the meantime.
+     * A walk's flowers have the colors of its first photo that is still
+     * there. Looking at photos nobody has looked at yet takes a while, so it
+     * is done a few at a time, and a painting somebody waits for goes in
+     * between. Null when something was forgotten in the meantime.
      */
-    suspend fun flowers(roll: EmakiRoll): Map<String, List<List<Double>>>? = atWork { isWanted ->
+    suspend fun flowers(roll: EmakiRoll, start: Int): Flowers? = atWork { isWanted ->
         val before = shelf.colors()
         val known = before.toMutableMap()
         val found = mutableMapOf<String, List<List<Double>>>()
-        for (photo in roll.book.walks.filter { !it.isReleased }.mapNotNull { it.photos.firstOrNull() }.distinct()) {
-            if (!isWanted() || roll.edition != shelf.edition) return@atWork null
-            if (sources.presence(photo) != EmakiPhotos.Presence.HERE) continue
-            val colors = known[photo] ?: sources.colors(photo) ?: continue
-            known[photo] = colors
-            found[photo] = colors
+        val walks = roll.book.walks
+        var looked = 0
+        var index = start
+        try {
+            while (index < walks.size && looked < PHOTOS_AT_ONCE && index < start + 60) {
+                if (!isWanted() || roll.edition != shelf.edition) return@atWork null
+                val walk = walks[index]
+                for (photo in if (walk.isReleased) emptyList() else walk.photos) {
+                    if (sources.presence(photo) != EmakiPhotos.Presence.HERE) continue
+                    if (photo !in known) {
+                        looked += 1
+                        sources.colors(photo)?.let { known[photo] = it }
+                    }
+                    found[photo] = known[photo] ?: continue
+                    break
+                }
+                index += 1
+            }
+        } finally {
+            if (known != before) shelf.keep(known, roll.edition)
         }
-        if (known != before) shelf.keep(known, roll.edition)
-        found
+        Flowers(found, index.takeIf { it < walks.size })
     }
 
     /** Paints a page for later, unless it is kept already. */
@@ -172,6 +189,10 @@ internal class EmakiStudio(
         } catch (_: OutOfMemoryError) {
             null
         }
+    }
+
+    companion object {
+        const val PHOTOS_AT_ONCE = 6
     }
 
     /** Looks at the sky of a whole month, too slow for the main thread. */

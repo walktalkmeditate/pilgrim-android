@@ -23,6 +23,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudioFakes
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
 import org.walktalkmeditate.pilgrim.core.emaki.archived
@@ -86,6 +87,24 @@ class InkJournalTest {
             assertEquals(listOf(null, null), listOf(trace(6), trace(7)))
             until { files.size == journal.count }
         }
+    }
+
+    /** Hundreds of photos take a while, and nobody may wait for them. What was seen is kept when the Journal is left. */
+    @Test
+    fun `photos are looked at a few at a time and remembered`() = runBlocking {
+        fakes.photos = fakes.walks.indices.associate { "$it" to true }
+        fakes.walks = fakes.walks.mapIndexed { index, walk -> walk.copy(photos = listOf("deleted", "$index")) }
+        val studio = fakes.studio()
+        val roll = studio.open(now)
+        var looked = checkNotNull(studio.flowers(roll, 0))
+        assertEquals("the first that is still there, and only a few", EmakiStudio.PHOTOS_AT_ONCE, looked.found.size)
+        assertEquals("kept at once", EmakiStudio.PHOTOS_AT_ONCE, fakes.shelf.colors().size)
+        val found = looked.found.toMutableMap()
+        while (true) {
+            looked = checkNotNull(studio.flowers(roll, looked.next ?: break))
+            found += looked.found
+        }
+        assertEquals(fakes.walks.size, found.size)
     }
 
     @Test

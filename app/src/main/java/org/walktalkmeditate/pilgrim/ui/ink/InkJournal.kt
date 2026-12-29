@@ -47,9 +47,10 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
     private var readings = 0
     private var roll: EmakiRoll? = null
 
-    /** Two colors for the photos whose flowers grow on the land, and whether every photo has been looked at. */
+    /** Two colors for the photos whose flowers grow on the land, the walk whose photos come next, and those seen on the way. */
     private var colors: Map<String, List<List<Double>>> = emptyMap()
-    private var hasLookedAtPhotos = false
+    private var photosFrom: Int? = 0
+    private var seen: Map<String, List<List<Double>>> = emptyMap()
 
     /** Null until the screen has said what it shows. Before that the wrong end of the land would be painted first. */
     private var shown: IntRange? = null
@@ -74,7 +75,8 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
             // Another reading began after this one and knows more, even when it finished first.
             if (reading == readings) {
                 if (colors.isEmpty()) colors = roll.colors
-                hasLookedAtPhotos = false
+                photosFrom = 0
+                seen = emptyMap()
                 layOut(roll)
             }
         } catch (e: CancellationException) {
@@ -179,13 +181,14 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
                 val image = studio.image(land.page(number, paper), edition)
                 if (image == null) failed += number
                 else if (number in wanted()) mutable.update { it.copy(images = it.images + (number to image)) }
-            } else if (!hasLookedAtPhotos) {
+            } else if (photosFrom != null) {
                 // Whoever opens the Journal sees the land first, and then the flowers come up.
                 val roll = roll ?: return
-                val found = studio.flowers(roll) ?: return
-                hasLookedAtPhotos = true
-                if (found != colors) {
-                    colors = found
+                val looked = studio.flowers(roll, photosFrom ?: 0) ?: return
+                seen = seen + looked.found
+                photosFrom = looked.next
+                if (looked.next == null && seen != colors) {
+                    colors = seen
                     // It begins to paint anew, and this work would be thrown away with it.
                     scope.launch { layOut(roll) }
                     return

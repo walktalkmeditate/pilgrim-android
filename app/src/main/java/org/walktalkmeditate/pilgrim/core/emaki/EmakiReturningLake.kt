@@ -138,7 +138,7 @@ private fun EmakiStage.paintLotusLeaves(leaves: List<LotusLeaf>, s: Double, box:
     leaves.forEach(::fill)
     canvas.wipe(canvas.paper, 0.8, box)
     for (leaf in leaves) {
-        brush.alpha = 0.55 + 0.4 * EmakiNoise(leaf.x, leaf.y)
+        brush.alpha = 0.55 + 0.4 * EmakiNoise(leaf.x, leaf.y + canvas.top)
         fill(leaf)
     }
     canvas.press(EmakiPigment.MOSS.blended(EmakiPigment.MATSU, 0.5), 1.0, box, grain = 0.4)

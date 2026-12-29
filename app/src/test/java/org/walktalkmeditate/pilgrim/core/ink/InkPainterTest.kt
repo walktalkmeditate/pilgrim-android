@@ -5,6 +5,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import java.io.File
 import kotlin.math.abs
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,8 +14,14 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiBook
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiLedger
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiRandom
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiStage
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWishes
+import org.walktalkmeditate.pilgrim.core.emaki.paintBirds
+import org.walktalkmeditate.pilgrim.core.emaki.paintMoonIn
+import org.walktalkmeditate.pilgrim.core.emaki.paintMurmur
+import org.walktalkmeditate.pilgrim.core.emaki.paintReturningLake
 
 /** `UnitTests/Ink/InkPainterTests.swift` */
 @RunWith(RobolectricTestRunner::class)
@@ -66,6 +73,40 @@ class InkPainterTest {
             val inside = (1380 until 1499).map { difference(upper, it, upper, it + 1) } + (0 until 40).map { difference(lower, it, lower, it + 1) }
             assertTrue("$kind on $paper", difference(upper, 1499, lower, 0) <= inside.max() * 1.1 + 0.1)
         }
+    }
+
+    /** Two sheets that both show a thing must show the same thing, or it would tear where pages meet. */
+    @Test
+    fun `a sheet paints the same wherever it begins`() {
+        val walk = EmakiBook(listOf(EmakiWalks.walk(EmakiWalks.day(3.0, MOON)) { copy(line = EmakiWalks.loop) }), EmakiLedger(), EmakiWishes(), EmakiWalks.day(20.0, MOON))
+            .let { it.painted(it.walks[0], 0, 12.0) { null } }
+        val things = mutableMapOf<String, EmakiStage.(Double) -> Unit>()
+        for (visits in listOf(1, 7, 12, 42, 77, 108)) {
+            things["lake after $visits visits"] = { y -> paintMoonIn(paintReturningLake(walk, 500.0, y, 270.0, 0.5, visits), 0.4) }
+        }
+        for (kind in InkTrace.Kind.entries) {
+            val trace = InkTrace(kind, amount = 4, colors = listOf(listOf(200.0, 80.0, 90.0), listOf(250.0, 220.0, 60.0)))
+            val mark = InkPage.Mark(500.0, 0.0, 150.0, trace, 200.0, kind.ordinal)
+            things["$kind"] = { y -> paint(mark, y, InkPainter.PAPER, isNight = kind.ordinal % 2 == 0) }
+        }
+        things["birds"] = { y -> paintBirds(12.0, 500.0, y, 0.2, EmakiRandom(3)) }
+        things["a flock"] = { y -> paintMurmur(60.0, 500.0, y, 0.0, EmakiRandom(3)) }
+        val torn = things.mapNotNull { (name, paint) ->
+            // The second sheet begins just above the middle of it, and shows only its lower part.
+            fun sheet(top: Double) = InkPainter.stage().apply {
+                canvas.isWindow = true
+                canvas.top = top
+                canvas.paper = InkPainter.PAPER
+                canvas.fill(InkPainter.PAPER)
+                paint(700 - top)
+            }.canvas.pixels
+            val whole = sheet(0.0)
+            val half = sheet(670.0)
+            // Ten pixels in a row, because single ones on the edge of a stroke may differ.
+            val worst = (0 until 40_000).maxOf { run -> (0 until 30).sumOf { abs(whole[run * 30 + it + 670 * 3000] - half[run * 30 + it]).toDouble() } / 30 }
+            if (worst < 0.03) null else "$name: $worst"
+        }
+        assertEquals(emptyList<String>(), torn)
     }
 
     @Test
