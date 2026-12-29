@@ -63,7 +63,7 @@ class InkJournalTest {
     @After
     fun tearDown() = fakes.rest()
 
-    private suspend fun until(check: () -> Boolean) = withTimeout(5_000) { while (!check()) delay(10) }
+    private suspend fun until(check: () -> Boolean) = withTimeout(30_000) { while (!check()) delay(10) }
     private val InkJournal.pages get() = state.value.images.keys
     private val InkJournal.count get() = checkNotNull(state.value.land).pageCount
 

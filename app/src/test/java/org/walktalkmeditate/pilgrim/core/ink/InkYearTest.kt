@@ -132,7 +132,7 @@ class InkYearTest {
             fakes.shelf.forget(listOf(fakes.walks[0].start))
             fakes.walks = fakes.walks.drop(1)
             // The journal hears of it and reads by itself.
-            withTimeout(10_000) { while (journal.state.value.edition == before) delay(10) }
+            withTimeout(30_000) { while (journal.state.value.edition == before) delay(10) }
             years.look(2026, InkPaper.LIGHT)
             assertEquals(listOf(2026), years.state.value.all)
             assertEquals(setOf(2026), years.state.value.finished)

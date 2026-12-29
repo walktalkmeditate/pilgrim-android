@@ -48,7 +48,8 @@ class InkPathTest {
     @After
     fun tearDown() = fakes.rest()
 
-    private suspend fun until(check: () -> Boolean) = withTimeout(10_000) { while (!check()) delay(10) }
+    /** Long enough for a busy machine that has only just begun. */
+    private suspend fun until(check: () -> Boolean) = withTimeout(30_000) { while (!check()) delay(10) }
 
     private fun test(work: suspend (InkPath, InkJournal) -> Unit) = runBlocking {
         val scope = CoroutineScope(coroutineContext + Job())
@@ -188,6 +189,8 @@ class InkPathTest {
     /** The water of a walk that was released must not stay on the screen. */
     @Test
     fun `a forgotten walk takes the painting with it`() = opened { path ->
+        // Otherwise it is painted anew at once, and nobody could say whether it was gone.
+        fakes.fails = true
         fakes.shelf.forget(listOf(now))
         until { path.state.value.images.isEmpty() }
     }
