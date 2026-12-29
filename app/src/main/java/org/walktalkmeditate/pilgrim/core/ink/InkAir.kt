@@ -24,7 +24,7 @@ import org.walktalkmeditate.pilgrim.core.emaki.smoothstep
  * Ported from `Pilgrim/Models/Ink/InkAir.swift`.
  */
 internal enum class InkAir(val count: Int) {
-    SNOW(26), PETALS(9), DRAGONFLIES(2), FIREFLIES(9), LEAVES(7);
+    SNOW(26), PETALS(9), DRAGONFLIES(2), FIREFLIES(9), LEAVES(7), RAIN(34);
 
     data class Mote(val x: Double, val y: Double, val size: Double, val turn: Double, val alpha: Double)
 
@@ -44,23 +44,27 @@ internal enum class InkAir(val count: Int) {
             SNOW -> Triple(16 + 20 * second, 26 * sin(time * 0.32 + index), time * 5 * second)
             PETALS -> Triple(20 + 12 * second, 44 * sin(time * 0.5 + first * 6), time * 9)
             LEAVES -> Triple(24 + 14 * second, 60 * sin(time * 0.6 + first * 6), time * 4)
+            // Slanting, as it is painted.
+            RAIN -> Triple(760 + 260 * second, 0.0, -time * (152 + 52 * second))
             FIREFLIES -> Triple(5 * sin(time * 0.21 + second * 6), 46 * sin(time * 0.27 + first * 6), 0.0)
             DRAGONFLIES -> Triple(0.0, 90 * sin(time * 0.4 + first * 6) + 8 * sin(time * 2.3 + second * 6), 0.0)
         }
         // Fireflies and dragonflies stay near a place. The others fall through all of them.
-        val isFalling = this == SNOW || this == PETALS || this == LEAVES
+        val isFalling = this != FIREFLIES && this != DRAGONFLIES
         val land = first * span * 7 + (if (isFalling) fall * time else 6 * fall + 26 * cos(time * 0.7 + third * 6))
         val y = wrapped(land - top, span) - MARGIN
         val edge = smoothstep(-MARGIN, 90.0, y) * (1 - smoothstep(height - 60, height + MARGIN, y))
         val light = when (this) {
             SNOW -> 0.45 + 0.4 * second
             PETALS, LEAVES -> 0.8
+            RAIN -> 0.3 + 0.3 * second
             DRAGONFLIES -> 0.75
             // They light up one after the other, and most of the time they do not.
             FIREFLIES -> max(0.0, sin(time * (0.5 + 0.25 * second) + third * 6.28)).pow(3)
         }
         val turn = when (this) {
             SNOW, FIREFLIES -> 0.0
+            RAIN -> 0.197
             PETALS, LEAVES -> 1.1 * sin(time * 0.9 + first * 9) + third * 3
             DRAGONFLIES -> 0.22 * sin(time * 0.9 + first * 9)
         }

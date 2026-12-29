@@ -226,6 +226,7 @@ internal fun InkPathChoices(
     onTop: (Float) -> Unit,
     onChoose: (WalkMode) -> Unit,
     onBegin: (WalkMode) -> Unit,
+    onRemember: (String) -> Unit,
 ) {
     // Until there is a sky the words stand on paper.
     val isDarkBelow = state.shown?.isDarkBelow ?: (paper != InkPaper.LIGHT)
@@ -245,6 +246,7 @@ internal fun InkPathChoices(
                 )
             }
         }
+        InkPathLightWords(state, maxWidth / EmakiCanvas.WIDTH, quiet, onRemember)
         Column(
             Modifier.align(Alignment.BottomCenter).padding(horizontal = PilgrimSpacing.big).padding(bottom = bottom + PilgrimSpacing.normal)
                 .onPlaced { onTop(it.positionInParent().y) },
@@ -268,7 +270,7 @@ internal fun InkPathChoices(
 
 /** Words that would push everything else off the page grow only this far. */
 @Composable
-private fun CappedText(most: Float, content: @Composable () -> Unit) {
+internal fun CappedText(most: Float, content: @Composable () -> Unit) {
     val density = LocalDensity.current
     androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(most)), content = content)
 }

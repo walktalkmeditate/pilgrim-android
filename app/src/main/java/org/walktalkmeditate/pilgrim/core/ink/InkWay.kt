@@ -15,9 +15,10 @@ import org.walktalkmeditate.pilgrim.core.emaki.smoothstep
  *
  * Ported from `Pilgrim/Models/Ink/InkWay.swift`.
  *
- * @property last below the first walk nobody goes on.
+ * @property last the doorstep. Nobody goes on below it.
+ * @property end how far the land can be moved up.
  */
-internal data class InkWay(val room: InkToday.Room, val last: Double) {
+internal data class InkWay(val room: InkToday.Room, val last: Double, val end: Double = Double.POSITIVE_INFINITY) {
     /** Where the Journal begins: one screen down. */
     val journal: Double get() = room.foot
 
@@ -30,7 +31,12 @@ internal data class InkWay(val room: InkToday.Room, val last: Double) {
      * does, so nothing changes speed there.
      */
     fun walker(position: Double): Double {
-        if (position >= journal) return min(position + middle, last)
+        if (position >= journal) {
+            // Where the land ends the walker goes on alone, to the house.
+            val from = max(journal, end - 1300)
+            val alone = if (end > from && end.isFinite()) smoothstep(from, end, position) else 0.0
+            return min(position + middle + (if (alone > 0) alone * max(0.0, last - end - middle) else 0.0), last)
+        }
         val way = journal + middle - room.stand
         return room.stand + way * clamp(position / journal).pow(journal / way)
     }

@@ -2,6 +2,7 @@
 package org.walktalkmeditate.pilgrim.ui.ink
 
 import android.graphics.Bitmap
+import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
+import org.walktalkmeditate.pilgrim.core.ink.InkRemembered
 import org.walktalkmeditate.pilgrim.core.ink.InkToday
 import org.walktalkmeditate.pilgrim.domain.WalkMode
 
@@ -45,6 +47,11 @@ internal class InkPath(
         val images: Map<WalkMode, List<Bitmap>> = emptyMap(),
         val here: List<Bitmap> = emptyList(),
         val below: List<Bitmap> = emptyList(),
+        /** Somebody else walked in the last hour. Their light is at the far end of the trail. */
+        val isSomeoneOut: Boolean = false,
+        /** A walk on this day in another year, and the lantern for it. */
+        val remembered: InkRemembered? = null,
+        val lantern: Bitmap? = null,
     )
 
     private val mutable = MutableStateFlow(State(mode = first, quote = quote(first)))
@@ -56,6 +63,7 @@ internal class InkPath(
     private var painted: InkToday? = null
     private var figures: Pair<InkPaper, Boolean>? = null
     private var work: Job? = null
+    private var lastElsewhere: Instant? = null
 
     init {
         scope.launch {
@@ -112,11 +120,21 @@ internal class InkPath(
         if (land.phase == InkJournal.Phase.OPENING) return
         val mode = state.value.mode
         val today = InkToday.of(journal.roll, land.land?.takeIf { it.places.isNotEmpty() }, land.paper, mode, room, now())
-        mutable.update { it.copy(today = today) }
+        mutable.update { it.copy(today = today, remembered = InkRemembered.of(journal.roll?.book?.walks.orEmpty(), now())) }
+        look(lastElsewhere)
         val isSame = painted?.copy(mode = mode) == today
         // After a walk only one choice is left, and the others are painted again.
         if (isSame && (work != null || state.value.images.size == WalkMode.entries.size)) return
         paint(today, isSame)
+    }
+
+    /** [walkedAt] is when anybody walked last, as the app hears it. The walker's own last walk is no company. */
+    fun look(walkedAt: Instant?) {
+        lastElsewhere = walkedAt
+        val own = journal.roll?.book?.walks?.lastOrNull()?.end
+        val isOut = walkedAt != null && Duration.between(walkedAt, now()).seconds in -600 until 3600 &&
+            (own == null || Duration.between(own, walkedAt).abs().seconds > 600)
+        mutable.update { it.copy(isSomeoneOut = isOut) }
     }
 
     fun rest() {
@@ -139,7 +157,7 @@ internal class InkPath(
         rest()
         wipe()
         figures = null
-        mutable.update { it.copy(here = emptyList(), below = emptyList()) }
+        mutable.update { it.copy(here = emptyList(), below = emptyList(), lantern = null, remembered = null) }
     }
 
     fun open() {
@@ -163,6 +181,10 @@ internal class InkPath(
                 mutable.update { it.copy(images = it.images + (mode to windows.filterNotNull())) }
                 if (mode == state.value.mode) look()
             }
+            if (state.value.remembered != null && state.value.lantern == null) {
+                val lantern = studio.lantern(today.isDarkBelow)
+                mutable.update { it.copy(lantern = lantern) }
+            }
             work = null
         }
     }
@@ -172,7 +194,7 @@ internal class InkPath(
         if (figures == today.paper to isNight) return
         val below = studio.walker(today.paper, isNight = false) ?: return
         val here = (if (isNight) studio.walker(today.paper, isNight = true) else below) ?: return
-        mutable.update { it.copy(here = here, below = below) }
+        mutable.update { it.copy(here = here, below = below, lantern = null) }
         figures = today.paper to isNight
     }
 }

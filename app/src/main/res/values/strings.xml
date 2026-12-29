@@ -310,6 +310,24 @@
     <string name="ink_sitting">sitting</string>
     <string name="ink_still_being_painted">Still being painted</string>
     <string name="ink_released_walk">%1$s, %2$s, released</string>
+    <string name="ink_where_it_began">Where it began</string>
+    <string name="ink_open_years">Show your years as pictures</string>
+    <string name="ink_someone_out">Somebody else walked in the last hour</string>
+    <plurals name="ink_years_ago">
+        <item quantity="one">A year ago today</item>
+        <item quantity="other">%1$d years ago today</item>
+    </plurals>
+    <string name="ink_open_walk">Open the walk</string>
+    <string name="ink_year_picture">The year %1$d as one picture. %2$s. %3$s, one above the other, on one trail</string>
+    <plurals name="ink_moons">
+        <item quantity="one">One moon</item>
+        <item quantity="other">%1$d moons</item>
+    </plurals>
+    <string name="ink_share_with_words">Share with words</string>
+    <string name="ink_close">Close</string>
+    <string name="ink_invitation">Your walks can be painted in ink.</string>
+    <string name="ink_invitation_show">Show me</string>
+    <string name="ink_invitation_hint">Turn on Ink. You can turn it off in Settings</string>
     <string name="settings_appearance_label">Appearance</string>
     <string name="settings_appearance_auto">Auto</string>
     <string name="settings_appearance_light">Light</string>

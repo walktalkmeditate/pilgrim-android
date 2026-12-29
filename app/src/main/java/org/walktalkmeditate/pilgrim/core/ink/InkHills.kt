@@ -56,7 +56,7 @@ internal object InkHills {
 
     private fun isWinter(moon: InkLand.Moon) = moon.dayOfYear > 335 || moon.dayOfYear < 60
 
-    private fun range(moon: InkLand.Moon): List<InkPage.Hill> {
+    fun range(moon: InkLand.Moon): List<InkPage.Hill> {
         val snow = if (isWinter(moon)) 0.7 else 0.0
         return shapes.mapIndexed { index, shape ->
             InkPage.Hill(

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.core.ink
 
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
@@ -16,12 +17,14 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiAlmanac
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiCanvas
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiMonth
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiNoise
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiPoint
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiRoll
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalk
 import org.walktalkmeditate.pilgrim.core.emaki.clamp
 import org.walktalkmeditate.pilgrim.core.emaki.mix
 import org.walktalkmeditate.pilgrim.core.emaki.smoothstep
 import org.walktalkmeditate.pilgrim.core.threads.LunationCalendar
+import org.walktalkmeditate.pilgrim.data.weather.WeatherCondition
 import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.Hemisphere
 
@@ -49,7 +52,25 @@ internal data class InkToday(
     val marks: List<Mark>,
     val landHeight: Double,
     val passes: List<InkPage.Pass>,
+    val weather: Weather? = null,
 ) {
+    /** What the last walk was made in. It stays for a day. */
+    enum class Weather {
+        RAIN, SNOW, MIST;
+
+        companion object {
+            fun of(walk: EmakiWalk, now: Instant): Weather? {
+                if (Duration.between(walk.end, now).seconds !in 0 until 86_400) return null
+                return when (walk.condition) {
+                    WeatherCondition.LIGHT_RAIN, WeatherCondition.HEAVY_RAIN, WeatherCondition.THUNDERSTORM -> RAIN
+                    WeatherCondition.SNOW -> SNOW
+                    WeatherCondition.FOG, WeatherCondition.HAZE -> MIST
+                    WeatherCondition.CLEAR, WeatherCondition.PARTLY_CLOUDY, WeatherCondition.OVERCAST, WeatherCondition.WIND, null -> null
+                }
+            }
+        }
+    }
+
     /**
      * What the screen leaves for the painting.
      *
@@ -94,6 +115,12 @@ internal data class InkToday(
     val isDarkAbove: Boolean get() = paper != InkPaper.LIGHT || sunElevation < -3
     val isDarkBelow: Boolean get() = paper != InkPaper.LIGHT || night > 0.4
 
+    /** Where the trail comes into sight, and whoever is on it now. */
+    val farthest: EmakiPoint get() = EmakiPoint(trail(trailStart), trailStart - 5)
+
+    /** The lantern for a walk on this day in another year, afloat on the water, or beside the trail where there is none. */
+    val floating: EmakiPoint get() = EmakiPoint(735.0, room.stand - 250)
+
     val trailStart: Double get() = horizon + (if (mode == WalkMode.Seek) 197 else 138)
 
     /** From far away toward the walker, and from there on the land's own trail. */
@@ -116,6 +143,9 @@ internal data class InkToday(
 
     companion object {
         const val WATER_X = 700.0
+
+        /** The words of the lantern stand to the left of it, clear of what a walk left on the right. */
+        const val FLOATING_WORDS = 650.0
         const val WATER_WIDTH = 340.0
         val SPOTS = listOf(Spot(878.0, -55.0, 235.0), Spot(140.0, -165.0, 215.0))
 
@@ -139,6 +169,7 @@ internal data class InkToday(
                 water = here.filter { it.hasWater }.maxByOrNull { it.walk.km }?.let { roll?.book?.painted(it.walk, 0, 12.0) { null } },
                 marks = here.asReversed().mapNotNull { place -> place.trace?.let { Mark(it, InkLand.seed(place.walk)) } }.take(2),
                 landHeight = land?.height ?: 0.0, passes = land?.lastPasses.orEmpty(),
+                weather = roll?.book?.walks?.lastOrNull()?.let { Weather.of(it, now) },
             )
         }
 

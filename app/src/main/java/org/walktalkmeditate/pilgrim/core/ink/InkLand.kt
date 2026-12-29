@@ -9,6 +9,7 @@ import kotlin.math.min
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiAlmanac
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiBook
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiMonth
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiRule
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalk
 import org.walktalkmeditate.pilgrim.core.emaki.clamp
 import org.walktalkmeditate.pilgrim.core.threads.LunationCalendar
@@ -62,6 +63,8 @@ internal class InkLand private constructor(
         val hasSky: Boolean,
         val dayOfYear: Double,
         val sunElevation: Double,
+        /** Seldom: the moon had an eclipse, or was the second in its month. */
+        val rule: EmakiRule? = null,
     ) {
         /** Where its name stands. */
         val title: Double get() = if (hasSky) top - 205 else top - 150
@@ -78,10 +81,32 @@ internal class InkLand private constructor(
 
     /** The one the trail above the land may still feel. */
     val lastPasses: List<InkPage.Pass> get() = passes.filter { it.up > height - InkPage.PASS_REACH - 200 }
+
+    /** Where it all began. Null without a walk. */
+    val door: InkPage.Door? = moons.firstOrNull()?.takeIf { places.isNotEmpty() }?.let { first ->
+        val up = HOUSE + larger(stretch)
+        // On the left, because the branch hangs on the right.
+        InkPage.Door(trail(up) - 190, up, first.dayOfYear)
+    }
+
+    /** Those of the walks, then those of the moons, and last those of the house. */
     val words: List<Words> = places.map(::words) + moons.map { moon ->
         val (left, right) = if (!moon.hasSky) 72.0 to 430.0 else if (moon.isMoonLeft) 278.0 to 640.0 else 360.0 to 720.0
         Words(left, right, top = moon.title, bottom = moon.title - 120 * (1 + (stretch - 1) * 1.6))
-    }
+    } + listOfNotNull(door?.let { Words(270.0, 730.0, top = it.up - 95, bottom = 290.0) })
+
+    /** The house stands on bare land, too. */
+    private val bare = words + listOfNotNull(door?.let { Words(it.x - 130, it.x + 130, top = it.up + 190, bottom = it.up - 20) })
+
+    /**
+     * How many years before the newest moon this one was, five at most. A new
+     * moon moves these borders on by one moon, and everything between them
+     * stays as it is.
+     */
+    private fun years(moon: Moon): Int = min(5, ((moons.last().index - moon.index) / MOONS_IN_A_YEAR).toInt())
+
+    /** The heights below which the land is a year older. */
+    private val turns: List<Double> = moons.zipWithNext().flatMap { (older, newer) -> List(max(0, years(older) - years(newer))) { older.top } }
 
     private fun words(place: Place): Words {
         // Large words stand on two lines, and an intention on one or two of its own.
@@ -176,20 +201,24 @@ internal class InkLand private constructor(
             number = number,
             paper = paper,
             skies = near.filter { it.hasSky && shows(it.top, above = LIGHT_ABOVE, below = LIGHT_BELOW) }
-                .map { InkPage.Sky(it.index, it.top, it.dayOfYear, it.sunElevation, it.isMoonLeft) },
-            hills = near.flatMap { InkHills.of(it, words) }.filter { shows(it.base, above = it.height * 1.5, below = it.height * 0.6 + 40) },
+                .map { InkPage.Sky(it.index, it.top, it.dayOfYear, it.sunElevation, it.isMoonLeft, isEclipsed = it.rule == EmakiRule.ECLIPSE) },
+            hills = near.flatMap { InkHills.of(it, bare) }.filter { shows(it.base, above = it.height * 1.5, below = it.height * 0.6 + 40) },
             waters = here.mapNotNull { place ->
                 val walk = painted[place.walk.id] ?: return@mapNotNull null
                 val day = days[place.moon] ?: return@mapNotNull null
                 InkPage.Water(place.x, place.up, place.width, day, walk, place.visits, isMirror = place.walk.sitMinutes >= 5)
             },
             passes = passes.filter { shows(it.up, above = passReach, below = passReach) },
-            trailFrom = max(0.0, bottom - 120),
+            trailFrom = max(door?.bend ?: 0.0, bottom - 120),
             trailTo = min(height + 600, top + 120),
             dots = here.map { it.up }.filter { shows(it, above = 20.0, below = 20.0) },
             marks = beside.asReversed().mapNotNull { index -> days[places[index].moon]?.let { mark(index, it) } }
                 .filter { shows(it.base, above = it.height * 1.6 + 20, below = 60.0) },
             birds = beside.asReversed().mapNotNull(::birds).filter { shows(it.up, above = 300.0, below = 300.0) },
+            door = door?.takeIf { shows(it.up, above = 280.0, below = 100.0) },
+            rares = near.mapNotNull { moon -> moon.rule?.takeIf { it != EmakiRule.NO_WALKS }?.let { InkPage.Rare(it, moon.foot, moon.top) } },
+            years = turns.count { it >= top + 2 * InkPage.TURN_REACH },
+            turns = turns.filter { it < top + 2 * InkPage.TURN_REACH && it > bottom - 2 * InkPage.TURN_REACH },
         )
     }
 
@@ -212,8 +241,13 @@ internal class InkLand private constructor(
         const val HEADROOM = 600.0
         private const val FOOT = 180.0
 
-        /** Under the first walk of all there is the bar. */
-        private const val FIRST = 320.0
+        /** Under the first walk of all there is the house, and under that the bar. */
+        private const val FIRST = 820.0
+        private const val HOUSE = 512.0
+        private const val MOONS_IN_A_YEAR = 12.3683
+
+        /** The house and what is under it need this much more for larger words. */
+        private fun larger(stretch: Double) = (stretch - 1) * 220
         private const val WATER = 245.0
         private const val DOT = 200.0
 
@@ -251,7 +285,7 @@ internal class InkLand private constructor(
             if (isNewest) NO_SKY * (1 + (stretch - 1) * 2.5)
             else (if (leaf.range.isEmpty()) EMPTY_MOON - FOOT else SKY) + (stretch - 1) * 600
 
-        private fun height(book: EmakiBook, stretch: Double): Double = FIRST - FOOT + book.leaves.sumOf { leaf ->
+        private fun height(book: EmakiBook, stretch: Double): Double = FIRST + larger(stretch) - FOOT + book.leaves.sumOf { leaf ->
             FOOT + book.walks.slice(leaf.range).sumOf { room(it, stretch) } +
                 head(leaf, isNewest = leaf.moon == book.leaves.last().moon, stretch = stretch)
         }
@@ -279,7 +313,7 @@ internal class InkLand private constructor(
             for (leaf in book.leaves) {
                 val foot = if (moons.isEmpty()) 0.0 else up
                 val isNewest = leaf.moon == book.leaves.last().moon
-                up += if (moons.isEmpty()) FIRST else FOOT
+                up += if (moons.isEmpty()) FIRST + larger(stretch) else FOOT
                 for (index in leaf.range) {
                     val walk = book.walks[index]
                     val room = room(walk, stretch)
@@ -300,7 +334,9 @@ internal class InkLand private constructor(
                 moons += Moon(
                     index = leaf.moon, foot = foot, top = up, hasSky = !isNewest,
                     dayOfYear = EmakiAlmanac.dayOfYear(LunationCalendar.lunation(leaf.moon), leaf.decided.isSouthern),
-                    sunElevation = leaf.decided.sun,
+                    // Under an eclipse it is always night, or its copper moon would hang in a bright sky.
+                    sunElevation = if (leaf.decided.rule == EmakiRule.ECLIPSE) min(leaf.decided.sun, -16.0) else leaf.decided.sun,
+                    rule = leaf.decided.rule.takeUnless { isNewest },
                 )
             }
             return InkLand(moons, places, isSouthern = book.leaves.lastOrNull()?.decided?.isSouthern == true, stretch = stretch, painted = painted)

@@ -50,7 +50,7 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         private set
 
     /** Two colors for the photos whose flowers grow on the land, the walk whose photos come next, and those seen on the way. */
-    private var colors: Map<String, List<List<Double>>> = emptyMap()
+    var colors: Map<String, List<List<Double>>> = emptyMap()
     private var photosFrom: Int? = 0
     private var seen: Map<String, List<List<Double>>> = emptyMap()
 

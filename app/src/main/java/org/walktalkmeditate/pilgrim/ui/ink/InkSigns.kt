@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -102,6 +103,35 @@ internal fun InkTitle(moon: InkLand.Moon, count: Int, paper: InkPaper, unit: Dp,
             color = if (isNight) InkColors.ink(InkPaper.DARK) else InkColors.ink(paper),
         )
         Text(below, style = pilgrimType.caption, textAlign = align, color = if (isNight) InkColors.ink(InkPaper.DARK) else InkColors.quiet(paper))
+    }
+}
+
+/**
+ * Under the house: when it all began. Touching the house opens the years.
+ * [y] is where the house begins and [words] where the words do.
+ */
+@Composable
+internal fun InkDoorSign(start: Instant, y: Dp, words: Dp, unit: Dp, paper: InkPaper, strength: (down: Float) -> Float, onOpen: () -> Unit) {
+    val name = stringResource(R.string.ink_where_it_began)
+    val day = remember(start) { day("MMMM d, yyyy", start) }
+    Column(
+        Modifier.offset(x = unit * 270, y = y).width(unit * 460).testTag("ink_doorstep")
+            .clickable(
+                remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClickLabel = stringResource(R.string.ink_open_years), onClick = onOpen,
+            )
+            .semantics(mergeDescendants = true) { contentDescription = "$name, $day" },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(words - y))
+        val fading = Modifier.graphicsLayer { alpha = strength(words.toPx()) }
+        Text(
+            name, fading.clearAndSetSemantics {}, style = pilgrimType.heading.copy(fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+            color = InkColors.ink(paper), maxLines = 1, autoSize = TextAutoSize.StepBased(10.sp, 20.sp, 0.5.sp),
+        )
+        Text(
+            day, fading.clearAndSetSemantics {}, style = pilgrimType.caption, color = InkColors.quiet(paper), maxLines = 1,
+            autoSize = TextAutoSize.StepBased(7.sp, pilgrimType.caption.fontSize, 0.25.sp),
+        )
     }
 }
 

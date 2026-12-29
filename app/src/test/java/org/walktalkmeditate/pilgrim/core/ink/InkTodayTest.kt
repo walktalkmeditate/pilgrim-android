@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import java.io.File
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
@@ -25,6 +27,7 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiRoll
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalk
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWishes
+import org.walktalkmeditate.pilgrim.data.weather.WeatherCondition
 import org.walktalkmeditate.pilgrim.domain.WalkMode
 
 /** `UnitTests/Ink/InkTodayTests.swift` */
@@ -65,6 +68,42 @@ class InkTodayTest {
         val marks = listOf(null, EmakiMark.PEACEFUL, EmakiMark.EXTRAORDINARY, null, EmakiMark.TRANSFORMATIVE, null)
         val left = today(EmakiWalks.moon(MOON, 6) { copy(mark = marks[it]) }).marks.map { it.trace.kind }
         assertEquals(listOf(InkTrace.Kind.RED_TREE, InkTrace.Kind.GOLDEN_TREE), left)
+    }
+
+    @Test
+    fun `the weather of the last walk stays for a day`() {
+        fun weather(condition: WeatherCondition?, hours: Long): InkToday.Weather? {
+            val walks = EmakiWalks.moon(MOON, 3) { copy(condition = if (it == 2) condition else WeatherCondition.SNOW) }
+            return today(walks, walks[2].end.plusSeconds(hours * 3600)).weather
+        }
+        assertEquals(InkToday.Weather.RAIN, weather(WeatherCondition.HEAVY_RAIN, 1))
+        assertEquals(InkToday.Weather.SNOW, weather(WeatherCondition.SNOW, 23))
+        assertEquals(InkToday.Weather.MIST, weather(WeatherCondition.HAZE, 5))
+        assertNull(weather(WeatherCondition.LIGHT_RAIN, 25))
+        assertNull("and not that of the walk before", weather(WeatherCondition.CLEAR, 1))
+        assertNull(weather(null, 1))
+    }
+
+    @Test
+    fun `a walk on this day in another year is remembered`() {
+        val zone = ZoneId.of("Asia/Tokyo")
+        fun day(year: Int, month: Int, day: Int, hour: Int = 9) = LocalDateTime.of(year, month, day, hour, 0).atZone(zone).toInstant()
+        fun walk(start: Instant, km: Double = 3.0, intention: String? = null, isReleased: Boolean = false) =
+            EmakiWalk("$start", start, start.plusSeconds(3600), km = km, intention = intention, isReleased = isReleased)
+        fun remembered(walks: List<EmakiWalk>, now: Instant) = InkRemembered.of(walks, now, zone)
+        val now = day(2028, 5, 4, 23)
+        val old = walk(day(2025, 5, 4))
+        val long = walk(day(2027, 5, 4), km = 20.0)
+        val short = walk(day(2027, 5, 4, 18), km = 2.0, intention = "For my grandmother")
+        assertEquals("the latest year, and there the one with words", short.id, remembered(listOf(old, long, short), now)?.walk)
+        assertEquals(long.id, remembered(listOf(old, long), now)?.walk)
+        assertEquals(3, remembered(listOf(old), now)?.years)
+        assertNull(remembered(listOf(walk(day(2027, 5, 4), isReleased = true)), now))
+        assertNull(remembered(listOf(walk(day(2028, 5, 4)), walk(day(2027, 5, 5)), walk(day(2027, 4, 4))), now))
+        val leap = walk(day(2024, 2, 29))
+        assertEquals(3, remembered(listOf(leap), day(2027, 2, 28))?.years)
+        assertNull("in a leap year it has a day of its own", remembered(listOf(leap), day(2028, 2, 28)))
+        assertEquals(4, remembered(listOf(leap), day(2028, 2, 29))?.years)
     }
 
     /** Or it would be painted again with every look. */

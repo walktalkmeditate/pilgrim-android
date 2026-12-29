@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -33,9 +34,29 @@ internal class InkPreferences @Inject constructor(private val dataStore: DataSto
         .map { it[KEY] ?: false }
         .distinctUntilChanged()
 
+    /** The Journal invites to Ink once. */
+    suspend fun isInvited(): Boolean = try {
+        dataStore.data.first()[INVITED] ?: false
+    } catch (e: IOException) {
+        Log.w(TAG, "Could not read", e)
+        true
+    }
+
+    suspend fun invited() {
+        try {
+            dataStore.edit { it[INVITED] = true }
+        } catch (e: IOException) {
+            Log.w(TAG, "Could not write", e)
+        }
+    }
+
     suspend fun set(isOn: Boolean) {
         try {
-            dataStore.edit { it[KEY] = isOn }
+            dataStore.edit {
+                it[KEY] = isOn
+                // Who has found it needs no invitation.
+                it[INVITED] = true
+            }
         } catch (e: IOException) {
             Log.w(TAG, "Could not write", e)
         }
@@ -44,6 +65,7 @@ internal class InkPreferences @Inject constructor(private val dataStore: DataSto
     private companion object {
         const val TAG = "InkPreferences"
         val KEY = booleanPreferencesKey("inkEnabled")
+        val INVITED = booleanPreferencesKey("inkInvited")
     }
 }
 

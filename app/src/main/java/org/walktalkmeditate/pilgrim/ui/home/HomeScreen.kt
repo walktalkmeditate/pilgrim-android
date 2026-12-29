@@ -95,6 +95,7 @@ import org.walktalkmeditate.pilgrim.ui.home.scenery.sceneryParallaxXPx
 import org.walktalkmeditate.pilgrim.ui.home.scroll.DotHapticKind
 import org.walktalkmeditate.pilgrim.ui.home.scroll.JournalHapticDispatcher
 import org.walktalkmeditate.pilgrim.ui.home.scroll.ScrollHapticState
+import org.walktalkmeditate.pilgrim.ui.ink.InkInvitation
 import org.walktalkmeditate.pilgrim.ui.theme.LocalPilgrimDarkTheme
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
@@ -754,6 +755,9 @@ fun HomeScreen(
         ) {
             GoshuinFab(seal = latestSealBitmap, onClick = onEnterGoshuin)
         }
+        // The seal is in the other corner.
+        val walks = (journalState as? JournalUiState.Loaded)?.snapshots?.size ?: 0
+        InkInvitation(walks, isHidden = expandedId != null, Modifier.align(Alignment.BottomStart).padding(start = PilgrimSpacing.normal, end = 80.dp, bottom = 96.dp))
     }
 }
 

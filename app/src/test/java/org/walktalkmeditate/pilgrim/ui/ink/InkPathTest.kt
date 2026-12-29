@@ -11,8 +11,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -67,6 +69,26 @@ class InkPathTest {
         journal.open(now)
         until { path.state.value.images.size == 3 }
         work(path)
+    }
+
+    /** The app counts the walker's own walk, too. */
+    @Test
+    fun `somebody else is out for an hour`() = opened { path ->
+        val own = fakes.walks.last().end
+        fun isOut(walkedAt: Instant?): Boolean {
+            path.look(walkedAt)
+            return path.state.value.isSomeoneOut
+        }
+        assertFalse(isOut(null))
+        assertTrue(isOut(now.minusSeconds(1800)))
+        assertFalse(isOut(now.minusSeconds(3700)))
+        now = own.plusSeconds(600)
+        assertFalse(isOut(own.plusSeconds(20)))
+        assertTrue(isOut(own.minusSeconds(1500)))
+        // The next look at the clock puts it out.
+        now = own.plusSeconds(4000)
+        path.refresh()
+        assertFalse(path.state.value.isSomeoneOut)
     }
 
     @Test

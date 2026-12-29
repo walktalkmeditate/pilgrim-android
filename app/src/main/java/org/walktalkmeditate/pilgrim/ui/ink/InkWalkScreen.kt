@@ -110,6 +110,8 @@ internal class InkOpened(
  * then the numbers.
  *
  * Ported from `Pilgrim/Scenes/Ink/InkWalkView.swift`.
+ *
+ * @param way where the way back leads.
  */
 @Composable
 internal fun InkWalkScreen(
@@ -119,6 +121,7 @@ internal fun InkWalkScreen(
     top: Dp,
     bottom: Dp,
     image: suspend (InkScene) -> Bitmap?,
+    way: String,
     onClose: () -> Unit,
     onOpenSummary: () -> Unit,
 ) {
@@ -141,7 +144,7 @@ internal fun InkWalkScreen(
         val far = with(LocalDensity.current) { 50.dp.toPx() }
         val isOverSky by remember(far) { derivedStateOf { scroll.value < far / 2 } }
         ClockColor(isDark = if (isOverSky) isDarkAbove else scene.paper != InkPaper.LIGHT)
-        Back(top, paper, above, ink, cover = { (scroll.value / far).coerceIn(0f, 1f) }, onClose)
+        Back(way, top, paper, above, ink, cover = { (scroll.value / far).coerceIn(0f, 1f) }, onClose)
     }
 }
 
@@ -252,7 +255,7 @@ private fun whenAndWeather(walk: Walk, units: UnitSystem): String {
 }
 
 @Composable
-private fun Back(top: Dp, paper: Color, above: Color, ink: Color, cover: () -> Float, onClose: () -> Unit) {
+private fun Back(way: String, top: Dp, paper: Color, above: Color, ink: Color, cover: () -> Float, onClose: () -> Unit) {
     val density = LocalDensity.current
     Box(
         Modifier.fillMaxWidth().drawBehind {
@@ -270,7 +273,7 @@ private fun Back(top: Dp, paper: Color, above: Color, ink: Color, cover: () -> F
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
             // It must not reach the words below it, however large those are.
             val most = 1.6f / density.fontScale.coerceAtLeast(1.6f)
-            Text(stringResource(R.string.tab_journal), style = pilgrimType.button.copy(fontSize = pilgrimType.button.fontSize * most), color = color)
+            Text(way, style = pilgrimType.button.copy(fontSize = pilgrimType.button.fontSize * most), color = color)
         }
     }
 }

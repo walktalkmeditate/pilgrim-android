@@ -8,8 +8,10 @@ import kotlin.math.sin
 import kotlinx.serialization.Serializable
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiCanvas
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiMonth
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiRule
 import org.walktalkmeditate.pilgrim.core.emaki.clamp
 import org.walktalkmeditate.pilgrim.core.emaki.mix
+import org.walktalkmeditate.pilgrim.core.emaki.smoothstep
 
 /** The light the land is seen in, chosen by the theme. */
 internal enum class InkPaper { LIGHT, DARK, CONSTELLATION }
@@ -28,6 +30,8 @@ internal enum class InkPaper { LIGHT, DARK, CONSTELLATION }
  * @property hills from back to front.
  * @property trailFrom the part of the trail that shows here, with a little beyond both edges, ends at [trailTo].
  * @property marks from the farthest to the nearest.
+ * @property door the house the trail begins at, where it stands on this page.
+ * @property years how many years ago the land above this page was walked, and [turns] the heights below which it is one more.
  * @property dots walks without water are a dot on the trail, and so is the place where water belongs to it.
  */
 @Serializable
@@ -43,10 +47,33 @@ internal data class InkPage(
     val dots: List<Double>,
     val marks: List<Mark> = emptyList(),
     val birds: List<Birds> = emptyList(),
+    val door: Door? = null,
+    val rares: List<Rare> = emptyList(),
+    val years: Int = 0,
+    val turns: List<Double> = emptyList(),
 ) {
     /** A clearing in the land, with its moon. */
     @Serializable
-    data class Sky(val moon: Int, val top: Double, val dayOfYear: Double, val sunElevation: Double, val isMoonLeft: Boolean)
+    data class Sky(
+        val moon: Int,
+        val top: Double,
+        val dayOfYear: Double,
+        val sunElevation: Double,
+        val isMoonLeft: Boolean,
+        /** The sky goes dark and the moon copper. */
+        val isEclipsed: Boolean = false,
+    )
+
+    /** The house the trail begins at. Its last bend leads from below it to the door. */
+    @Serializable
+    data class Door(val x: Double, val up: Double, val dayOfYear: Double) {
+        /** Beside the house, where the trail turns to the door. */
+        val bend: Double get() = up + 10
+    }
+
+    /** The land of a moon that is painted by a rule of its own. */
+    @Serializable
+    data class Rare(val rule: EmakiRule, val foot: Double, val top: Double)
 
     @Serializable
     data class Hill(
@@ -111,11 +138,15 @@ internal data class InkPage(
 
     fun trail(up: Double): Double = trail(up, passes)
 
+    /** Years back, going over softly from one to the next. */
+    fun age(up: Double): Double = turns.fold(years.toDouble()) { age, turn -> age + 1 - smoothstep(turn - TURN_REACH, turn + TURN_REACH, up) }
+
     companion object {
         const val HEIGHT = EmakiCanvas.H
 
         /** Farther from a pass than this the trail does not feel it. */
         const val PASS_REACH = 600.0
+        const val TURN_REACH = 280.0
 
         fun trail(up: Double, passes: List<Pass>): Double {
             var x = 500 + 78 * sin(up / 170 + 0.7) + 50 * sin(up / 97 + 2) + 20 * sin(up / 41)

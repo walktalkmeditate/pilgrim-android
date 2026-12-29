@@ -23,13 +23,14 @@ import org.walktalkmeditate.pilgrim.core.emaki.span
 // Ported from `Pilgrim/Models/Ink/InkSky.swift`.
 
 private const val REACH = 520.0
-private const val MOON_RADIUS = 88.0
+private val COPPER = EmakiPigment(0.2, 0.92, 1.5)
+internal const val MOON_RADIUS = 88.0
 
 /** Where the moon hangs, and how far its clearing opens. */
-private class InkMoon(sky: InkPage.Sky, val start: Double) {
+internal class InkMoon(sky: InkPage.Sky, val start: Double) {
     private val isLeft = sky.isMoonLeft
-    private val x = if (isLeft) 178.0 else 822.0
-    private val y = start + 250
+    val x = if (isLeft) 178.0 else 822.0
+    val y = start + 250
     private val pass = if (isLeft) 742.0 else 262.0
 
     fun distance(x: Double, y: Double) = sqrt((x - this.x) * (x - this.x) + (y - this.y) * (y - this.y))
@@ -79,6 +80,11 @@ internal fun EmakiCanvas.paintSky(sky: InkPage.Sky, page: InkPage) {
                 glow *= 1 - inside
             }
             ink(index, wash, high)
+            if (sky.isEclipsed && inside > 0) {
+                // The shadow of the earth lies deeper on one side.
+                val deep = smoothstep(-MOON_RADIUS, MOON_RADIUS, (x - moon.x) * 0.7 + (y - moon.y) * 0.7)
+                ink(index, inside * (0.75 + 0.55 * deep), COPPER)
+            }
             if (glow > 0.002) ink(index, glow, low)
         }
     }

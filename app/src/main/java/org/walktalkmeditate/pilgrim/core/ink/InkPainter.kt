@@ -85,6 +85,9 @@ internal object InkPainter {
             if (isNight) stage.veiled(NIGHT_WATER) { stage.paintVeil(birds.x, y, radiusX = 110.0, radiusY = 44.0, amount = 0.4) }
             stage.paintTalk(birds.minutes, birds.x, y, flock = 0.0, few = 0.2, r = EmakiRandom(birds.seed))
         }
+        page.door?.let { stage.paintDoorstep(it, page) }
+        for (rare in page.rares) canvas.retint(rare, page)
+        canvas.grow(page)
         return canvas.image()
     }
 
@@ -124,7 +127,7 @@ internal object InkPainter {
             val up = step * 9.0
             EmakiRiverPoint(page.trail(up), page.top - up, halfWidth = 8.5 * (0.7 + 0.7 * EmakiNoise(up * 0.012, 4.0)))
         }
-        paintFlow(steps, tone)
+        paintFlow(steps + bend(page.door, page), tone)
         ground = before
     }
 

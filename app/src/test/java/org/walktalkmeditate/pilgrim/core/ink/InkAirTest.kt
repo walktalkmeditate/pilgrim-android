@@ -60,10 +60,12 @@ class InkAirTest {
     fun `nothing jumps`() {
         for (air in InkAir.entries) for (index in 0 until air.count) {
             (0..400).map { air.mote(index, it * 0.05, 0.0, height) }.zipWithNext { one, next ->
-                if (one.alpha > 0.05 && next.alpha > 0.05 && abs(one.x - next.x) < 500) {
-                    assertEquals(one.x, next.x, 6.0)
-                    assertEquals(one.y, next.y, 6.0)
-                    assertEquals(one.alpha, next.alpha, 0.13)
+                // Rain falls by less than its own length, and is gone below and back above in one step.
+                val isRain = air == InkAir.RAIN
+                if (one.alpha > 0.05 && next.alpha > 0.05 && abs(one.x - next.x) < 500 && !(isRain && one.y > next.y)) {
+                    assertEquals(one.x, next.x, if (isRain) 12.0 else 6.0)
+                    assertEquals(one.y, next.y, if (isRain) 55.0 else 6.0)
+                    assertEquals(one.alpha, next.alpha, if (isRain) 0.45 else 0.13)
                 }
             }
         }

@@ -302,6 +302,7 @@ fun PilgrimNavHost(
     val isOnInkPaper = isInk == true && currentRoute in INK_PAPER_ROUTES
     val landList = rememberLazyListState()
     val openedOnLand = rememberSaveable { mutableStateOf<String?>(null) }
+    val rememberedOnLand = rememberSaveable { mutableStateOf<String?>(null) }
     val onEnterActiveWalk = { mode: org.walktalkmeditate.pilgrim.domain.WalkMode ->
         navController.navigate(Routes.activeWalk(mode)) { launchSingleTop = true }
     }
@@ -346,6 +347,7 @@ fun PilgrimNavHost(
                 isOn = isInk == true,
                 side = landSide,
                 opened = openedOnLand,
+                remembered = rememberedOnLand,
                 onArrive = { side -> navController.navigateToTab(if (side == InkSide.PATH) Routes.PATH else Routes.HOME) },
                 onBegin = { mode ->
                     when (pathButtonAction(mode, honorEnabled)) {
@@ -405,7 +407,11 @@ fun PilgrimNavHost(
                 // Not read yet. Showing one Path and then the other would flash.
                 null -> Unit
                 // The land lies below, and this only does what Path has to do.
-                true -> org.walktalkmeditate.pilgrim.ui.path.WalkStartEffects(onEnterActiveWalk)
+                true -> {
+                    org.walktalkmeditate.pilgrim.ui.path.WalkStartEffects(onEnterActiveWalk)
+                    // After the other, because the later one is asked first.
+                    BackHandler(enabled = rememberedOnLand.value != null) { rememberedOnLand.value = null }
+                }
                 false -> org.walktalkmeditate.pilgrim.ui.path.WalkStartScreen(
                     onEnterActiveWalk = onEnterActiveWalk,
                     onChooseWay = onChooseWay,

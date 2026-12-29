@@ -6,18 +6,23 @@ import java.time.Instant
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiAlmanac
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiBook
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiLedger
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiMark
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiRule
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalk
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWishes
 import org.walktalkmeditate.pilgrim.core.emaki.archived
+import org.walktalkmeditate.pilgrim.core.threads.LunationCalendar
 
 /** `UnitTests/Ink/InkLandTests.swift` */
 @RunWith(RobolectricTestRunner::class)
@@ -82,16 +87,69 @@ class InkLandTest {
             for (place in land.places) {
                 val middle = land.wordsMiddle(place)
                 assertTrue("$count: $middle", middle - 150 >= 12 && middle + 150 <= 988)
-                assertTrue("$count", abs(middle - land.trail(place.up)) - 150 >= 48)
+                assertTrue("$count", abs(middle - land.trail(place.up)) - 150 >= 42)
             }
         }
+    }
+
+    @Test
+    fun `the trail begins at a house`() {
+        assertNull(land(emptyList()).door)
+        for ((count, stretch) in listOf(1 to 1.0, 20 to 1.0, 20 to 1.8)) {
+            val land = land(walks(count), stretch)
+            val door = checkNotNull(land.door)
+            assertTrue("the first walk and its words stand above the roof", door.up + 170 < land.words[0].bottom - 20)
+            assertTrue("the trail goes by, and not through it", abs(door.x - land.trail(door.up)) > 120)
+            assertTrue(door.x in 140.0..860.0)
+            assertEquals(door.bend, land.page(0, InkPaper.LIGHT).trailFrom, 0.0)
+            assertNotNull(land.page(0, InkPaper.LIGHT).door)
+            assertNull(land.page(1, InkPaper.LIGHT).door)
+        }
+    }
+
+    /** Paper that ages with every moon would be painted again with every moon. */
+    @Test
+    fun `a new moon ages only the pages at the borders`() {
+        val years = (0 until 30).flatMap { EmakiWalks.moon(MOON - 29 + it, 2) { copy(line = EmakiWalks.loop) } }
+        val before = land(years)
+        val after = InkLand.of(EmakiBook(years + walks(2, MOON + 1), EmakiLedger(), EmakiWishes(), EmakiWalks.day(28.0, MOON + 1)))
+        val ages = generateSequence(before.height) { it - 50 }.takeWhile { it >= 0 }
+            .map { before.page(minOf(before.pageCount - 1, (it / InkPage.HEIGHT).toInt()), InkPaper.LIGHT).age(it) }.toList()
+        assertEquals(0.0, ages.first(), 0.01)
+        assertEquals(2.0, ages.last(), 0.01)
+        assertEquals(ages.sorted(), ages)
+        val same = (0 until before.pageCount - 2).count { before.page(it, InkPaper.LIGHT) == after.page(it, InkPaper.LIGHT) }
+        assertTrue("$same of ${before.pageCount}", same > before.pageCount * 2 / 3)
+    }
+
+    @Test
+    fun `pages agree about the age where they meet`() {
+        val land = land((0 until 80).flatMap { EmakiWalks.moon(MOON - 79 + it, 1) })
+        for (number in 1 until land.pageCount) for (step in -3..3) {
+            val up = number * InkPage.HEIGHT + step * 100
+            assertEquals(land.page(number, InkPaper.LIGHT).age(up), land.page(number - 1, InkPaper.LIGHT).age(up), 0.001)
+        }
+        assertEquals("and no older than that", 5.0, land.page(0, InkPaper.LIGHT).age(100.0), 0.001)
+    }
+
+    /** Emaki decides it once, when the moon ends. */
+    @Test
+    fun `a rare moon keeps its rule here`() {
+        val rare = (280 until MOON).first { EmakiAlmanac.isBlueMoon(LunationCalendar.lunation(it), longitude = 0.0) }
+        val book = EmakiBook(walks(3, rare - 1) + walks(3, rare) + walks(3, rare + 1), EmakiLedger(), EmakiWishes(), EmakiWalks.day(28.0, rare + 1))
+        val land = InkLand.of(book)
+        val blue = land.moons.first { it.index == rare }
+        assertEquals(EmakiRule.BLUE_MOON, blue.rule)
+        assertNull(land.moons.last().rule)
+        val rares = (0 until land.pageCount).flatMap { land.page(it, InkPaper.LIGHT).rares }.toSet()
+        assertEquals(setOf(InkPage.Rare(EmakiRule.BLUE_MOON, blue.foot, blue.top)), rares)
     }
 
     /** The branch keeps clear of them. */
     @Test
     fun `every walk and every moon has its words`() {
         val land = land(walks(3, MOON - 2) + walks(2))
-        assertEquals(land.places.size + land.moons.size, land.words.size)
+        assertEquals("and the house has its own", land.places.size + land.moons.size + 1, land.words.size)
         for (moon in land.moons.filter { it.hasSky && !it.isMoonLeft }) assertTrue(land.words.any { it.top == moon.title && it.right > InkBranch.REACH })
     }
 

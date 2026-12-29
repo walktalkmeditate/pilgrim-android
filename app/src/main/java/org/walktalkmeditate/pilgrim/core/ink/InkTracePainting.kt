@@ -81,7 +81,7 @@ private fun EmakiStage.paintMound(mark: InkPage.Mark, y: Double) = canvas.paintR
 private fun box(x: Double, y: Double, reach: Double) = EmakiCanvas.Box(x - reach, y - reach * 1.5, x + reach, y + reach * 0.4)
 
 /** Clears the paper under a shape and paints it as one loaded brush, with an edge. */
-private fun EmakiStage.paintSolid(shape: EmakiShape, pigment: EmakiPigment, strength: Double, edge: Double, box: EmakiCanvas.Box) {
+internal fun EmakiStage.paintSolid(shape: EmakiShape, pigment: EmakiPigment, strength: Double, edge: Double, box: EmakiCanvas.Box) {
     brush.alpha = 1.0
     brush.fill(shape)
     canvas.wipe(canvas.paper, 0.95, box)
@@ -178,7 +178,7 @@ private fun EmakiStage.paintStaffs(x: Double, y: Double, h: Double) {
     canvas.press(EmakiPigment.GATE_RED, 1.3, box, grain = 0.2)
 }
 
-private fun EmakiShape.rect(left: Double, top: Double, width: Double, height: Double) =
+internal fun EmakiShape.rect(left: Double, top: Double, width: Double, height: Double) =
     path.addRect(left.toFloat(), top.toFloat(), (left + width).toFloat(), (top + height).toFloat(), android.graphics.Path.Direction.CW)
 
 private fun EmakiStage.paintStoneLantern(x: Double, y: Double, h: Double) {

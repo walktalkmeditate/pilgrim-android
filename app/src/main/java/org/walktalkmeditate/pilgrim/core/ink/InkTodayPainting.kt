@@ -23,6 +23,7 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiInk
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiLight
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiNoise
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiPigment
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiPoint
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiRandom
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiRidge
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiRiverPoint
@@ -64,7 +65,10 @@ internal fun InkPainter.paint(today: InkToday, window: Int, isWanted: () -> Bool
     stage.ground = EmakiGround.on(today.dayOfYear)
     canvas.paintSky(today)
     stage.paintMountains(today)
+    canvas.paintWeather(today, if (isDark) NIGHT_WATER else land)
     canvas.darken(today)
+    if (today.weather == InkToday.Weather.RAIN) stage.paintRain(today)
+    if (today.weather == InkToday.Weather.SNOW) canvas.paintFlakes(today)
     stage.veiled(if (isDark) NIGHT_WATER else land) { stage.paintWater(today, tone = if (isDark) 0.75 else 0.95) }
     stage.veiled(land) { stage.paintLowLand(today) }
     stage.veiled(if (isDark) NIGHT_TRAIL else land) { stage.paintTrail(today, tone = if (isDark) 0.45 else 0.75) }
@@ -84,7 +88,7 @@ private fun ground(today: InkToday): EmakiPigment {
     return EmakiPigment(paper.x * exp(-dusk * ink.x), paper.y * exp(-dusk * ink.y), paper.z * exp(-dusk * ink.z))
 }
 
-private fun isWinter(today: InkToday) = today.dayOfYear > 335 || today.dayOfYear < 60
+private fun hasSnow(today: InkToday) = today.dayOfYear > 335 || today.dayOfYear < 60 || today.weather == InkToday.Weather.SNOW
 
 private fun EmakiStage.paintRidge(
     x: Double, width: Double, height: Double, base: Double, seed: Double, tone: Double, sharp: Double = 1.3, mist: Double = 1.0, snow: Double = 0.0,
@@ -102,7 +106,7 @@ private fun EmakiStage.paintRidge(
 private fun EmakiStage.paintMountains(today: InkToday) {
     val far = today.horizon
     val k = today.scale
-    val snow = if (isWinter(today)) 0.75 else 0.0
+    val snow = if (hasSnow(today)) 0.75 else 0.0
     paintRidge(120.0, 330.0, 250 * k, far + 10, seed = 8.7, tone = 0.34, sharp = 1.3, mist = 1.2, snow = snow)
     paintRidge(860.0, 360.0, 330 * k, far + 14, seed = 2.1, tone = 0.38, sharp = 1.7, mist = 1.2, snow = snow)
     paintRidge(480.0, 300.0, 130 * k, far + 16, seed = 5.4, tone = 0.36, sharp = 1.3, mist = 1.2, snow = snow)
@@ -125,7 +129,7 @@ private fun EmakiStage.paintLowLand(today: InkToday) {
         if (today.room.stand + hill.down >= today.end) continue
         paintRidge(
             hill.x, hill.width, hill.height, today.room.stand + hill.down, seed = hill.x * 0.01 + hill.down * 0.003, tone = 0.3, sharp = 0.45,
-            mist = 1.05, snow = if (isWinter(today)) 0.38 else 0.0,
+            mist = 1.05, snow = if (hasSnow(today)) 0.38 else 0.0,
         )
     }
 }
@@ -285,6 +289,61 @@ private fun EmakiCanvas.darken(today: InkToday) {
         val amount = 0.3 + r() * 0.65
         if (moon.distance(x, y) > radius * 1.3) paintDot(x, y - start, size, amount, EmakiPigment(0.93, 0.9, 1.0))
     }
+}
+
+/** Clouds for rain and snow, and mist that lies between the mountains. */
+private fun EmakiCanvas.paintWeather(today: InkToday, land: EmakiPigment) {
+    val weather = today.weather ?: return
+    val start = top
+    val far = today.horizon
+    val moon = InkMoonDisc(today)
+    val isDark = today.isDarkAbove
+    rows(span(-start, far + 680 - start, EmakiCanvas.HEIGHT)) { row ->
+        val y = row + start
+        for (column in 0 until EmakiCanvas.WIDTH) {
+            val x = column.toDouble()
+            val index = row * EmakiCanvas.WIDTH + column
+            if (weather == InkToday.Weather.MIST) {
+                val at = (y - far - 40 + (EmakiNoise.fractal(x * 0.003, y * 0.008) - 0.5) * 300) / 210
+                lift(index, 0.82 * exp(-at * at) * (0.75 + 0.4 * EmakiNoise.fractal(x * 0.004 + 7, y * 0.012, 3)), land)
+            } else {
+                val cloud = smoothstep(0.34, 0.62, EmakiNoise.fractal(x * 0.0022 + 3, y * 0.006)) * (1 - smoothstep(far * 0.75, far * 1.12, y))
+                val light = exp(-max(0.0, moon.distance(x, y) - today.moonRadius) / 90)
+                // By day clouds are darker than the sky, and at night there is none to see but where the moon is.
+                ink(index, cloud * (if (isDark) 0.5 else 0.3) * (1 - 0.7 * light), EmakiPigment.SLATE)
+            }
+        }
+    }
+}
+
+/** Whole flakes that hang in the air of the picture. The falling ones come in front of them. */
+private fun EmakiCanvas.paintFlakes(today: InkToday) {
+    val r = EmakiRandom(43)
+    val color = if (today.isDarkAbove) EmakiPigment(0.95, 0.96, 1.0) else EmakiPigment(1.0, 1.0, 1.0)
+    repeat(230) {
+        val x = r() * EmakiCanvas.W
+        val y = r() * (today.horizon + 160) - top
+        val radius = 1.2 + r() * r() * 4
+        paintDot(x, y, radius, amount = 0.35 + r() * 0.5, color = color)
+    }
+}
+
+/** Far away and slanting, where the mountains stand. */
+private fun EmakiStage.paintRain(today: InkToday) {
+    val r = EmakiRandom(41)
+    val top = canvas.top
+    repeat(420) {
+        val x = r() * 1100 - 20
+        val y = today.horizon * (0.18 + 0.9 * r()) - top
+        val length = 46 + r() * 90
+        val thin = 0.7 + r() * 1.1
+        val alpha = 0.14 + r() * 0.3
+        if (y <= -160 || y >= EmakiCanvas.H + 20) return@repeat
+        brush.alpha = alpha
+        brush.lineWidth = thin
+        brush.stroke(EmakiPoint(x, y), EmakiPoint(x - length * 0.2, y + length))
+    }
+    if (today.isDarkAbove) canvas.wipe(EmakiPigment(0.72, 0.78, 0.86), 0.7) else canvas.press(EmakiPigment.SLATE, 0.8, grain = 0.2)
 }
 
 /** The trail goes on behind the choices, in mist, so that it can be seen and they can be read. */

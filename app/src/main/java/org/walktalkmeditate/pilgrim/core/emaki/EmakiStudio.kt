@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
+import org.walktalkmeditate.pilgrim.core.ink.InkFloatingLantern
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPainter
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
@@ -161,6 +162,25 @@ internal class EmakiStudio(
     suspend fun walker(paper: InkPaper, isNight: Boolean): List<Bitmap>? = atWork {
         try {
             InkWalker.paint(paper, isNight)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    /** Null when there is no memory for it. Path does without it then. */
+    suspend fun lantern(isDark: Boolean): Bitmap? = atWork {
+        try {
+            InkFloatingLantern.paint(isDark)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    /** A page that is not kept, because it is seldom looked at. Null when it is no longer wanted, or there is no memory for it. */
+    suspend fun passingImage(page: InkPage, edition: Int): Bitmap? = atWork { isWanted ->
+        if (!isWanted() || edition != shelf.edition) return@atWork null
+        try {
+            sources.paintPage(page, isWanted).takeIf { edition == shelf.edition }
         } catch (_: OutOfMemoryError) {
             null
         }

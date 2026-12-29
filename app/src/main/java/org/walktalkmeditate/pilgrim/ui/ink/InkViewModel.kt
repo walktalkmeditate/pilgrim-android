@@ -23,6 +23,8 @@ import org.walktalkmeditate.pilgrim.audio.VoicePlaybackController
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.data.WalkRepository
+import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
+import org.walktalkmeditate.pilgrim.data.collective.CollectiveStats
 import org.walktalkmeditate.pilgrim.data.dao.WalkDao
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.share.CachedShareStore
@@ -47,6 +49,7 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
     @param:ApplicationContext private val context: Context,
     unitsPreferences: UnitsPreferencesRepository,
     shares: CachedShareStore,
+    collective: CollectiveRepository,
     private val saved: SavedStateHandle,
 ) : ViewModel() {
     val journal = InkJournal(studio, viewModelScope)
@@ -57,6 +60,7 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
         first = WalkMode.fromWire(saved[MODE]),
     )
     val units: StateFlow<UnitSystem> = unitsPreferences.distanceUnits
+    val lastElsewhere: StateFlow<CollectiveStats?> = collective.stats
 
     private val finished = repository.observeAllWalks().map { walks -> walks.filter { it.endTimestamp != null } }.distinctUntilChanged()
 
@@ -99,6 +103,8 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
         painted = Triple(season, isNight, picture)
         return picture
     }
+
+    fun years() = InkYears(journal, studio)
 
     /** Null when the walk is gone. */
     suspend fun opened(uuid: String, km: Double, units: UnitSystem): InkOpened? = withContext(Dispatchers.IO) {

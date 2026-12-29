@@ -35,6 +35,20 @@ class InkWayTest {
     @Test
     fun `the walker stops where the land ends`() = assertEquals(5000.0, way.copy(last = 5000.0).walker(8000.0), 0.0)
 
+    /** The house lies far below the middle of the last screen. */
+    @Test
+    fun `at the end the walker goes on alone to the house`() {
+        for (room in ways.map { it.room }) for (height in listOf(9000.0, 2500.0)) {
+            val end = room.clock + height
+            val way = InkWay(room, last = room.foot + room.clock + height - 480, end = end)
+            assertEquals(way.last, way.walker(end), 0.5)
+            val steps = generateSequence(way.journal) { it + 5 }.takeWhile { it <= end }.map(way::walker).zipWithNext { before, after -> after - before }.toList()
+            assertTrue(steps.all { it >= 0 })
+            assertTrue("and they are on the screen", way.last - end < room.foot)
+            if (height > 5000) assertTrue("without running", steps.max() < 5 * 2.2)
+        }
+    }
+
     @Test
     fun `the choices are gone after a quarter of the way`() {
         assertEquals(1.0, way.strength(0.0), 0.0)

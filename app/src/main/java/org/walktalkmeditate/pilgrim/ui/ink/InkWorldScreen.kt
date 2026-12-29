@@ -50,6 +50,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -80,6 +81,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -115,7 +118,7 @@ import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
  * @param isOn false while the land goes, because Ink was switched off.
  * @param side where the walker wants to be, null while another screen lies over the land.
  * @param onArrive a finger brought the land to the other side.
- * @param opened the walk that is opened.
+ * @param opened the walk that is opened in the Journal, and [remembered] the one that is opened on Path.
  */
 @Composable
 internal fun InkWorldScreen(
@@ -123,6 +126,7 @@ internal fun InkWorldScreen(
     isOn: Boolean,
     side: InkSide?,
     opened: MutableState<String?>,
+    remembered: MutableState<String?>,
     onArrive: (InkSide) -> Unit,
     onBegin: (WalkMode) -> Unit,
     onEnterWalkSummary: (Long) -> Unit,
@@ -143,6 +147,8 @@ internal fun InkWorldScreen(
     val context = LocalContext.current
 
     LaunchedEffect(paper, stretch) { journal.use(paper, stretch) }
+    LaunchedEffect(viewModel) { viewModel.lastElsewhere.collect { viewModel.path.look(it?.lastWalk) } }
+    var year by rememberSaveable { mutableStateOf<Int?>(null) }
     LaunchedEffect(changes) {
         viewModel.path.open()
         journal.open()
@@ -194,7 +200,10 @@ internal fun InkWorldScreen(
             InkToday.Room(stand = stand.roundToInt().toDouble(), foot = tall, clock = clockPx / unitPx.toDouble())
         }
         LaunchedEffect(room) { if (choicesTop > 0) viewModel.path.fit(room) }
-        val way = remember(room, land) { InkWay(room, last = if (land == null) room.foot else room.foot + room.clock + land.height - 260) }
+        val way = remember(room, land) { 
+            if (land == null) InkWay(room, last = room.foot)
+            else InkWay(room, last = room.foot + room.clock + land.height - (land.door?.bend ?: 260.0), end = room.clock + land.height)
+        }
         val topPage = land?.topPage(room.clock) ?: 0
         val first = land?.let { with(density) { (unit * (it.height - topPage * InkPage.HEIGHT).toFloat() + clock).roundToPx() } } ?: 0
         val page = with(density) { (unit * EmakiCanvas.HEIGHT).roundToPx() }
@@ -255,15 +264,24 @@ internal fun InkWorldScreen(
             }
         }
         Box(
-            Modifier.fillMaxSize().touched(isTouched).nestedScroll(push)
+            Modifier.fillMaxSize().touched(isTouched)
+                .pinched {
+                    // Whoever steps back far enough sees the whole year.
+                    if (land != null && ride.position >= way.journal * 0.9) {
+                        val middle = land.height - (ride.position + foot / 2 / unitPx - room.foot - room.clock)
+                        land.places.minByOrNull { abs(it.up - middle) }?.let { year = it.walk.start.atZone(ZoneId.systemDefault()).year }
+                    }
+                }
+                .nestedScroll(push)
                 // A pull that begins on the choices moves the land all the same, and goes on when they have melted away.
                 .scrollable(list, Orientation.Vertical, enabled = land != null, reverseDirection = true, flingBehavior = fling),
         ) {
-            InkLandList(state, land, topPage, units, list, ride, way, unit, clock, bar, fling, hanging, touches, onShow = journal::show) { uuid ->
+            InkLandList(state, land, topPage, units, list, ride, way, unit, clock, bar, fling, hanging, touches, onShow = journal::show, onOpenYears = { year = it }) { uuid ->
                 touches.dispatch(HapticEvent.LightDot(0))
                 opened.value = uuid
             }
             InkPathPainting(path, { ride.position }, unitPx)
+            InkPathLights(path, beat, { ride.position }, unitPx)
             InkLife(beat, prints, land, path.shown ?: path.today, paper, landTop = room.foot + room.clock, { ride.position }, unitPx)
             InkWalkerView(path, land, way, steps, beat, { ride.position }, unitPx)
             val isOnPath by remember(ride, way) { derivedStateOf { way.strength(ride.position) > 0 } }
@@ -278,13 +296,13 @@ internal fun InkWorldScreen(
                     fun isMeant() = way.strength(ride.position) > 0.6
                     InkPathChoices(
                         path, paper, clock, bar, onTop = { choicesTop = it }, onChoose = { if (isMeant()) viewModel.choose(it) },
-                        onBegin = { if (isMeant()) onBegin(it) },
+                        onBegin = { if (isMeant()) onBegin(it) }, onRemember = { if (isMeant()) remembered.value = it },
                     )
                 }
             }
         }
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-        InkBeating(beat, isWanted = !isStill && !isSaving && side != null && lifecycle == Lifecycle.State.RESUMED && (side == InkSide.PATH || opened.value == null)) {
+        InkBeating(beat, isWanted = !isStill && !isSaving && side != null && lifecycle == Lifecycle.State.RESUMED && (if (side == InkSide.PATH) remembered else opened).value == null && year == null) {
             steps.pass(it, isMoving = list.isScrollInProgress || isTouched.value, isOnPath = ride.position < way.journal * 0.9)
         }
         val isNear by remember(ride, way) { derivedStateOf { ride.position < way.journal * 0.7 } }
@@ -303,22 +321,25 @@ internal fun InkWorldScreen(
                 )
             }
             // Gone from the land means closed, too: it may have been released or deleted from its summary.
-            val scene = remember(opened.value, land, state.paper) { opened.value?.let(journal::scene) }
+            val here = if (lastSide == InkSide.JOURNAL) opened else remembered
+            val scene = remember(here.value, land, state.paper) { here.value?.let(journal::scene) }
             // Back would otherwise close what nobody sees.
-            LaunchedEffect(scene) { if (scene == null) opened.value = null }
+            LaunchedEffect(scene, here) { if (scene == null) here.value = null }
             AnimatedContent(
-                scene.takeIf { lastSide == InkSide.JOURNAL }, label = "opened walk", contentKey = { it != null },
+                scene, label = "opened walk", contentKey = { it != null },
                 transitionSpec = {
                     val size = if (isStill) 1f else 0.96f
                     (fadeIn(tween(450)) + scaleIn(tween(450), size)) togetherWith (fadeOut(tween(350)) + scaleOut(tween(350), size))
                 },
             ) { shown ->
                 if (shown == null) return@AnimatedContent
-                val uuid = remember { opened.value.orEmpty() }
+                val place = remember { here }
+                val uuid = remember { here.value.orEmpty() }
                 val km = land.places.firstOrNull { it.walk.id == uuid }?.walk?.km ?: 0.0
                 val about by produceState<InkOpened?>(null, uuid, units) { value = viewModel.opened(uuid, km, units) ?: value }
                 InkWalkScreen(
-                    shown, about, units, top = clock, bottom = bar, image = journal::image, onClose = { opened.value = null },
+                    shown, about, units, top = clock, bottom = bar, image = journal::image,
+                    way = stringResource(if (place === remembered) R.string.tab_path else R.string.tab_journal), onClose = { place.value = null },
                     onOpenSummary = { scope.launch { viewModel.walkId(uuid)?.let(onEnterWalkSummary) } },
                 )
             }
@@ -327,6 +348,10 @@ internal fun InkWorldScreen(
                 // Without the land there is no branch, and the seals must stay within reach.
                 if (seal != null) GoshuinFab(null, onEnterGoshuin, Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 24.dp + bar))
             }
+        }
+        year?.let { first ->
+            val years = remember(land != null) { viewModel.years() }
+            if (years.all.isNotEmpty()) InkYearsDialog(years, first, paper, units, onClose = { year = null })
         }
         val isMisty by remember { derivedStateOf { underWay.mist.value > 0f } }
         if (isMisty) {
@@ -347,6 +372,30 @@ private fun Modifier.touched(isTouched: MutableState<Boolean>) = pointerInput(is
             do { val event = awaitPointerEvent(PointerEventPass.Final) } while (event.changes.any { it.pressed })
         } finally {
             isTouched.value = false
+        }
+    }
+}
+
+/** Two fingers that come together, once for each time they are set down. The land may move with them all the while. */
+@Composable
+private fun Modifier.pinched(onPinch: () -> Unit): Modifier {
+    val now by rememberUpdatedState(onPinch)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var first = 0f
+            do {
+                val fingers = awaitPointerEvent(PointerEventPass.Initial).changes.filter { it.pressed }
+                if (fingers.size == 2) {
+                    val apart = (fingers[0].position - fingers[1].position).getDistance()
+                    if (first == 0f) first = apart
+                    // Fingers that begin close together mean nothing by it.
+                    if (first > 100.dp.toPx() && apart < first * 0.72f) {
+                        now()
+                        break
+                    }
+                }
+            } while (fingers.isNotEmpty())
         }
     }
 }
@@ -408,6 +457,7 @@ private fun InkLandList(
     hanging: InkHanging,
     touches: JournalHapticDispatcher,
     onShow: (IntRange) -> Unit,
+    onOpenYears: (Int) -> Unit,
     onOpenWalk: (String) -> Unit,
 ) {
     val numbers = remember(land, topPage) { if (land == null) emptyList() else (topPage downTo 0).toList() }
@@ -465,7 +515,7 @@ private fun InkLandList(
         if (land != null) items(numbers, key = { it }) { number ->
             // The page on top ends where the land does, with room for the clock.
             val shown = if (number == topPage) unit * (land.height - number * InkPage.HEIGHT).toFloat() + clock else unit * EmakiCanvas.HEIGHT
-            InkPageItem(number, shown, unit, state, land, units, { strength(number, it) }, onOpenWalk)
+            InkPageItem(number, shown, unit, state, land, units, { strength(number, it) }, onOpenYears, onOpenWalk)
         }
     }
 }
@@ -479,6 +529,7 @@ private fun InkPageItem(
     land: InkLand,
     units: UnitSystem,
     strength: (down: Float) -> Float,
+    onOpenYears: (Int) -> Unit,
     onOpenWalk: (String) -> Unit,
 ) {
     val whole = unit * EmakiCanvas.HEIGHT
@@ -508,6 +559,11 @@ private fun InkPageItem(
             for (index in land.placesOn(number).asReversed()) {
                 val place = land.places[index]
                 InkWalkSign(place, land.wordsMiddle(place), y(place.up), unit, state.paper, units, strength, onOpenWalk)
+            }
+            val door = land.door?.takeIf { it.up >= bottom && it.up < top }
+            if (door != null) {
+                val start = land.places.first().walk.start
+                InkDoorSign(start, y(door.up + 170), y(door.up - 95), unit, state.paper, strength) { onOpenYears(start.atZone(ZoneId.systemDefault()).year) }
             }
         }
     }

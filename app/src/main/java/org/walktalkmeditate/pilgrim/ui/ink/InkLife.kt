@@ -207,7 +207,12 @@ internal fun InkLife(
         val isOnPath = today != null && middle < today.end
         val isDark = paper != InkPaper.LIGHT || isOnPath && today.night > 0.5
         val day = if (isOnPath) today.dayOfYear else today?.let { land?.day(it.up(middle)) }
-        val air = day?.let { InkAir.of(it, isDark) }
+        // On Path the weather of the last walk goes before the season.
+        val air = when (today?.weather?.takeIf { isOnPath }) {
+            InkToday.Weather.RAIN -> InkAir.RAIN
+            InkToday.Weather.SNOW -> InkAir.SNOW
+            else -> day?.let { InkAir.of(it, isDark) }
+        }
         val seconds = (time - last[0]).coerceIn(0.0, 0.2)
         last[0] = time
         fun x(x: Double) = (x * unit).toFloat()
@@ -277,6 +282,9 @@ private fun DrawScope.drawMote(kind: InkAir, at: Offset, size: Float, turn: Doub
     }) {
         when (kind) {
             InkAir.PETALS -> drawOval(if (isDark) Color(0.62f, 0.4f, 0.5f) else Color(0.9f, 0.6f, 0.7f), Offset(-3f, -1.6f), Size(6f, 3.2f), alpha)
+            InkAir.RAIN -> drawLine(
+                if (isDark) Color(0.8f, 0.86f, 0.95f) else Color(0.3f, 0.4f, 0.48f), Offset(0f, -15f), Offset(0f, 15f), 0.7f, StrokeCap.Round, alpha = alpha,
+            )
             InkAir.LEAVES -> drawPath(LEAF, if (isDark) Color(0.5f, 0.2f, 0.14f) else Color(0.77f, 0.28f, 0.16f), alpha)
             InkAir.DRAGONFLIES -> {
                 drawLine(Color(0.72f, 0.27f, 0.18f), Offset(-6.5f, 0f), Offset(5.5f, 0f), 1.3f, StrokeCap.Round, alpha = alpha)
