@@ -8,8 +8,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.time.Instant
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -24,7 +26,6 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
-import org.walktalkmeditate.pilgrim.data.collective.CollectiveStats
 import org.walktalkmeditate.pilgrim.data.dao.WalkDao
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.share.CachedShareStore
@@ -60,7 +61,6 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
         first = WalkMode.fromWire(saved[MODE]),
     )
     val units: StateFlow<UnitSystem> = unitsPreferences.distanceUnits
-    val lastElsewhere: StateFlow<CollectiveStats?> = collective.stats
 
     private val finished = repository.observeAllWalks().map { walks -> walks.filter { it.endTimestamp != null } }.distinctUntilChanged()
 
@@ -71,6 +71,11 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
      */
     val changes: StateFlow<Int> = combine(finished, shares.observeAll()) { walks, pages -> walks to pages }.distinctUntilChanged()
         .runningFold(0) { count, _ -> count + 1 }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    /** When anybody walked last, and when the walker did. */
+    val lastWalks: Flow<Pair<Instant?, Instant?>> = combine(collective.stats, finished) { stats, walks ->
+        stats?.lastWalk to walks.mapNotNull { it.endTimestamp }.maxOrNull()?.let(Instant::ofEpochMilli)
+    }.distinctUntilChanged()
 
     /** The latest walk's. */
     val seal: StateFlow<SealSpec?> = combine(finished.map { walks -> walks.maxByOrNull { it.endTimestamp ?: it.startTimestamp } }.distinctUntilChanged(), units) { walk, units ->

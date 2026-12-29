@@ -64,6 +64,7 @@ internal class InkPath(
     private var figures: Pair<InkPaper, Boolean>? = null
     private var work: Job? = null
     private var lastElsewhere: Instant? = null
+    private var lastOwn: Instant? = null
 
     init {
         scope.launch {
@@ -123,15 +124,21 @@ internal class InkPath(
         mutable.update { it.copy(today = today, remembered = InkRemembered.of(journal.roll?.book?.walks.orEmpty(), now())) }
         look(lastElsewhere)
         val isSame = painted?.copy(mode = mode) == today
+        val isLanternDue = state.value.remembered != null && state.value.lantern == null
         // After a walk only one choice is left, and the others are painted again.
-        if (isSame && (work != null || state.value.images.size == WalkMode.entries.size)) return
+        if (isSame && (work != null || state.value.images.size == WalkMode.entries.size && !isLanternDue)) return
         paint(today, isSame)
     }
 
-    /** [walkedAt] is when anybody walked last, as the app hears it. The walker's own last walk is no company. */
-    fun look(walkedAt: Instant?) {
+    /**
+     * [walkedAt] is when anybody walked last, as the app hears it. The
+     * walker's own last walk is no company, and the app hears of it before the
+     * land has it, so [ownEnd] may say when it ended.
+     */
+    fun look(walkedAt: Instant?, ownEnd: Instant? = null) {
         lastElsewhere = walkedAt
-        val own = journal.roll?.book?.walks?.lastOrNull()?.end
+        val own = listOfNotNull(lastOwn, ownEnd, journal.roll?.book?.walks?.lastOrNull()?.end).maxOrNull()
+        lastOwn = own
         val isOut = walkedAt != null && Duration.between(walkedAt, now()).seconds in -600 until 3600 &&
             (own == null || Duration.between(own, walkedAt).abs().seconds > 600)
         mutable.update { it.copy(isSomeoneOut = isOut) }

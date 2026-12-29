@@ -93,7 +93,7 @@ internal class InkLand private constructor(
     val words: List<Words> = places.map(::words) + moons.map { moon ->
         val (left, right) = if (!moon.hasSky) 72.0 to 430.0 else if (moon.isMoonLeft) 278.0 to 640.0 else 360.0 to 720.0
         Words(left, right, top = moon.title, bottom = moon.title - 120 * (1 + (stretch - 1) * 1.6))
-    } + listOfNotNull(door?.let { Words(270.0, 730.0, top = it.up - 95, bottom = 290.0) })
+    } + listOfNotNull(door?.let { Words(270.0, 730.0, top = it.up - 95, bottom = 320.0) })
 
     /** The house stands on bare land, too. */
     private val bare = words + listOfNotNull(door?.let { Words(it.x - 130, it.x + 130, top = it.up + 190, bottom = it.up - 20) })
@@ -242,8 +242,8 @@ internal class InkLand private constructor(
         private const val FOOT = 180.0
 
         /** Under the first walk of all there is the house, and under that the bar. */
-        private const val FIRST = 820.0
-        private const val HOUSE = 512.0
+        private const val FIRST = 864.0
+        private const val HOUSE = 556.0
         private const val MOONS_IN_A_YEAR = 12.3683
 
         /** The house and what is under it need this much more for larger words. */

@@ -15,6 +15,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiBook
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiLedger
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiRandom
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiRule
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStage
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWishes
@@ -44,6 +45,27 @@ class InkPainterTest {
         for (paper in listOf(InkPaper.LIGHT, InkPaper.DARK)) {
             val pages = (0 until land.pageCount).map { number -> checkNotNull(InkPainter.paint(land.page(number, paper))).also { keep(it, "$paper-$number") } }
             pages.zipWithNext().forEachIndexed { number, (lower, upper) -> assertMeets(upper, lower, "$paper above page $number") }
+        }
+    }
+
+    /** Years, rare moons and the house, laid across an edge. */
+    @Test
+    fun `time and rare moons have no edge either`() {
+        val land = land(MOON - 2 to 4, MOON - 1 to 5, MOON to 6)
+        for (paper in listOf(InkPaper.LIGHT, InkPaper.DARK)) for (rule in listOf(EmakiRule.BLUE_MOON, EmakiRule.ECLIPSE, null)) {
+            fun page(number: Int) = checkNotNull(
+                InkPainter.paint(
+                    land.page(number, paper).copy(
+                        rares = listOfNotNull(rule?.let { InkPage.Rare(it, foot = InkPage.HEIGHT - 700, top = InkPage.HEIGHT + 60) }),
+                        years = 1, turns = listOf(InkPage.HEIGHT + 90), door = InkPage.Door(400.0, InkPage.HEIGHT - 60, 100.0),
+                        trailFrom = InkPage.HEIGHT - 50, trailTo = InkPage.HEIGHT + 1600,
+                    ),
+                ),
+            ).also { keep(it, "time-$paper-$rule-$number") }
+            val upper = page(1)
+            val lower = page(0)
+            val inside = (1380 until 1499).map { difference(upper, it, upper, it + 1) } + (0 until 40).map { difference(lower, it, lower, it + 1) }
+            assertTrue("$rule on $paper", difference(upper, 1499, lower, 0) <= inside.max() * 1.1 + 0.1)
         }
     }
 

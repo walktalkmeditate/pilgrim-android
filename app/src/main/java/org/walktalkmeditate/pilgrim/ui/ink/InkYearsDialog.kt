@@ -80,12 +80,12 @@ import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
 
 /**
  * The years as tall pictures, one beside the other, each seen whole at first
- * and larger after a touch.
+ * and larger after a touch. Another [edition] means that a walk is gone.
  *
  * Ported from `Pilgrim/Scenes/Ink/InkYearsView.swift`.
  */
 @Composable
-internal fun InkYearsDialog(years: InkYears, first: Int, paper: InkPaper, units: UnitSystem, onClose: () -> Unit) {
+internal fun InkYearsDialog(years: InkYears, edition: Int, first: Int, paper: InkPaper, units: UnitSystem, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect {
@@ -96,7 +96,7 @@ internal fun InkYearsDialog(years: InkYears, first: Int, paper: InkPaper, units:
                 }
             }
         }
-        InkYearsContent(years, first, paper, units, onClose)
+        InkYearsContent(years, edition, first, paper, units, onClose)
     }
 }
 
@@ -105,18 +105,18 @@ private fun line(year: InkYear?, units: UnitSystem) =
     year?.let { "${EmakiWords.count(it.walkCount)} · ${EmakiWords.distance(it.km, units)}" }.orEmpty()
 
 @Composable
-internal fun InkYearsContent(years: InkYears, first: Int, paper: InkPaper, units: UnitSystem, onClose: () -> Unit) {
+internal fun InkYearsContent(years: InkYears, edition: Int, first: Int, paper: InkPaper, units: UnitSystem, onClose: () -> Unit) {
     val state by years.state.collectAsStateWithLifecycle()
-    val pager = rememberPagerState(initialPage = years.all.indexOf(first).takeIf { it >= 0 } ?: years.all.lastIndex.coerceAtLeast(0)) { years.all.size }
-    val chosen = years.all.getOrNull(pager.settledPage) ?: return
+    val pager = rememberPagerState(initialPage = state.all.indexOf(first).takeIf { it >= 0 } ?: state.all.lastIndex.coerceAtLeast(0)) { state.all.size }
+    val chosen = state.all.getOrNull(pager.settledPage) ?: return
     var isLarge by rememberSaveable { mutableStateOf(false) }
     var hasWords by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(chosen, paper) { years.look(chosen, paper) }
+    LaunchedEffect(chosen, paper, edition) { years.look(chosen, paper) }
     LaunchedEffect(pager.settledPage) { isLarge = false }
     Column(Modifier.fillMaxSize().background(InkColors.paper(paper)).systemBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Header(years, years.all[pager.targetPage], chosen, state, paper, units, hasWords, onClose)
+        Header(years, state.all.getOrElse(pager.targetPage) { chosen }, chosen, state, paper, units, hasWords, onClose)
         HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { number ->
-            val year = years.all[number]
+            val year = state.all.getOrNull(number) ?: return@HorizontalPager
             Page(year, state, units, isLarge = isLarge && year == chosen) { isLarge = !isLarge }
         }
         Text(line(state.years[chosen], units), Modifier.padding(top = PilgrimSpacing.small), style = pilgrimType.caption, color = InkColors.quiet(paper))
@@ -142,10 +142,14 @@ private fun Header(
     val canShare = chosen in state.finished && !isSharing
     Box(Modifier.fillMaxWidth().padding(horizontal = PilgrimSpacing.small)) {
         IconButton(onClose, Modifier.align(Alignment.CenterStart)) { Icon(Icons.Filled.Close, stringResource(R.string.ink_close), tint = InkColors.ink(paper)) }
-        Text(
-            "$name", Modifier.align(Alignment.Center).semantics { heading() },
-            style = pilgrimType.heading.copy(fontSize = 26.sp, fontWeight = FontWeight.SemiBold), color = InkColors.ink(paper),
-        )
+        Box(Modifier.align(Alignment.Center)) {
+            CappedText(1.6f) {
+                Text(
+                    "$name", Modifier.semantics { heading() }, style = pilgrimType.heading.copy(fontSize = 26.sp, fontWeight = FontWeight.SemiBold),
+                    color = InkColors.ink(paper),
+                )
+            }
+        }
         IconButton(
             enabled = canShare, modifier = Modifier.align(Alignment.CenterEnd).testTag("ink_years_share"),
             onClick = {

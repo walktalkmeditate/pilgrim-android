@@ -38,6 +38,8 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         val land: InkLand? = null,
         val images: Map<Int, Bitmap> = emptyMap(),
         val paper: InkPaper = InkPaper.LIGHT,
+        /** Another one means that the walks were read again because one is gone. */
+        val edition: Int = 0,
     )
 
     private val mutable = MutableStateFlow(State())
@@ -51,6 +53,7 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
 
     /** Two colors for the photos whose flowers grow on the land, the walk whose photos come next, and those seen on the way. */
     var colors: Map<String, List<List<Double>>> = emptyMap()
+        private set
     private var photosFrom: Int? = 0
     private var seen: Map<String, List<List<Double>>> = emptyMap()
 
@@ -117,7 +120,7 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         this.roll = roll
         mutable.update {
             it.copy(
-                phase = if (land.places.isEmpty()) Phase.EMPTY else Phase.OPEN, land = land,
+                phase = if (land.places.isEmpty()) Phase.EMPTY else Phase.OPEN, land = land, edition = roll.edition,
                 images = if (it.paper == old.paper) same else emptyMap(),
             )
         }

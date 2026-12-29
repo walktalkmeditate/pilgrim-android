@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -68,6 +69,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -96,6 +98,7 @@ import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.core.ink.InkLand
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
+import org.walktalkmeditate.pilgrim.core.ink.InkScene
 import org.walktalkmeditate.pilgrim.core.ink.InkToday
 import org.walktalkmeditate.pilgrim.core.ink.InkTouch
 import org.walktalkmeditate.pilgrim.core.ink.InkWay
@@ -147,8 +150,15 @@ internal fun InkWorldScreen(
     val context = LocalContext.current
 
     LaunchedEffect(paper, stretch) { journal.use(paper, stretch) }
-    LaunchedEffect(viewModel) { viewModel.lastElsewhere.collect { viewModel.path.look(it?.lastWalk) } }
+    LaunchedEffect(viewModel) { viewModel.lastWalks.collect { (anybody, own) -> viewModel.path.look(anybody, own) } }
     var year by rememberSaveable { mutableStateOf<Int?>(null) }
+    // A link leads to a screen of its own, and it would open below the years.
+    LaunchedEffect(side) { if (side != InkSide.JOURNAL) year = null }
+    val haptics = LocalHapticFeedback.current
+    val openYears = { wanted: Int ->
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        year = wanted
+    }
     LaunchedEffect(changes) {
         viewModel.path.open()
         journal.open()
@@ -269,14 +279,14 @@ internal fun InkWorldScreen(
                     // Whoever steps back far enough sees the whole year.
                     if (land != null && ride.position >= way.journal * 0.9) {
                         val middle = land.height - (ride.position + foot / 2 / unitPx - room.foot - room.clock)
-                        land.places.minByOrNull { abs(it.up - middle) }?.let { year = it.walk.start.atZone(ZoneId.systemDefault()).year }
+                        land.places.minByOrNull { abs(it.up - middle) }?.let { openYears(it.walk.start.atZone(ZoneId.systemDefault()).year) }
                     }
                 }
                 .nestedScroll(push)
                 // A pull that begins on the choices moves the land all the same, and goes on when they have melted away.
                 .scrollable(list, Orientation.Vertical, enabled = land != null, reverseDirection = true, flingBehavior = fling),
         ) {
-            InkLandList(state, land, topPage, units, list, ride, way, unit, clock, bar, fling, hanging, touches, onShow = journal::show, onOpenYears = { year = it }) { uuid ->
+            InkLandList(state, land, topPage, units, list, ride, way, unit, clock, bar, fling, hanging, touches, onShow = journal::show, onOpenYears = openYears) { uuid ->
                 touches.dispatch(HapticEvent.LightDot(0))
                 opened.value = uuid
             }
@@ -326,19 +336,19 @@ internal fun InkWorldScreen(
             // Back would otherwise close what nobody sees.
             LaunchedEffect(scene, here) { if (scene == null) here.value = null }
             AnimatedContent(
-                scene, label = "opened walk", contentKey = { it != null },
+                scene?.let { InkShownWalk(it, here, here.value.orEmpty()) }, label = "opened walk", contentKey = { shown -> shown?.let { it.place to it.id } },
                 transitionSpec = {
                     val size = if (isStill) 1f else 0.96f
                     (fadeIn(tween(450)) + scaleIn(tween(450), size)) togetherWith (fadeOut(tween(350)) + scaleOut(tween(350), size))
                 },
             ) { shown ->
                 if (shown == null) return@AnimatedContent
-                val place = remember { here }
-                val uuid = remember { here.value.orEmpty() }
+                val place = shown.place
+                val uuid = shown.id
                 val km = land.places.firstOrNull { it.walk.id == uuid }?.walk?.km ?: 0.0
                 val about by produceState<InkOpened?>(null, uuid, units) { value = viewModel.opened(uuid, km, units) ?: value }
                 InkWalkScreen(
-                    shown, about, units, top = clock, bottom = bar, image = journal::image,
+                    shown.scene, about, units, top = clock, bottom = bar, image = journal::image,
                     way = stringResource(if (place === remembered) R.string.tab_path else R.string.tab_journal), onClose = { place.value = null },
                     onOpenSummary = { scope.launch { viewModel.walkId(uuid)?.let(onEnterWalkSummary) } },
                 )
@@ -351,7 +361,7 @@ internal fun InkWorldScreen(
         }
         year?.let { first ->
             val years = remember(land != null) { viewModel.years() }
-            if (years.all.isNotEmpty()) InkYearsDialog(years, first, paper, units, onClose = { year = null })
+            if (journal.roll != null) InkYearsDialog(years, state.edition, first, paper, units, onClose = { year = null })
         }
         val isMisty by remember { derivedStateOf { underWay.mist.value > 0f } }
         if (isMisty) {
@@ -362,6 +372,9 @@ internal fun InkWorldScreen(
         }
     }
 }
+
+/** An opened walk, and which side of the land it was opened on. Each side has its own. */
+private class InkShownWalk(val scene: InkScene, val place: MutableState<String?>, val id: String)
 
 /** Knows when a finger is on the land, whatever else it does there. */
 private fun Modifier.touched(isTouched: MutableState<Boolean>) = pointerInput(isTouched) {
@@ -376,9 +389,13 @@ private fun Modifier.touched(isTouched: MutableState<Boolean>) = pointerInput(is
     }
 }
 
-/** Two fingers that come together, once for each time they are set down. The land may move with them all the while. */
+/**
+ * Two fingers that come together, once for each time they are set down. The
+ * land may move with them until then. Afterward they mean nothing else, or a
+ * walk below one of them would open, too.
+ */
 @Composable
-private fun Modifier.pinched(onPinch: () -> Unit): Modifier {
+internal fun Modifier.pinched(onPinch: () -> Unit): Modifier {
     val now by rememberUpdatedState(onPinch)
     return pointerInput(Unit) {
         awaitEachGesture {
@@ -392,7 +409,8 @@ private fun Modifier.pinched(onPinch: () -> Unit): Modifier {
                     // Fingers that begin close together mean nothing by it.
                     if (first > 100.dp.toPx() && apart < first * 0.72f) {
                         now()
-                        break
+                        do { val rest = awaitPointerEvent(PointerEventPass.Initial).changes.onEach { it.consume() } } while (rest.any { it.pressed })
+                        return@awaitEachGesture
                     }
                 }
             } while (fingers.isNotEmpty())

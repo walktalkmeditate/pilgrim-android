@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.R
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiRoll
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.ink.InkLand
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
@@ -101,6 +102,12 @@ internal class InkFinishing(private val studio: EmakiStudio) {
             State.None
         }
     }
+}
+
+/** As small as a stamp, for the invitation. Null when it cannot be painted. */
+internal suspend fun inkStamp(walk: String, roll: EmakiRoll, studio: EmakiStudio, paper: InkPaper): Bitmap? {
+    val scene = withContext(Dispatchers.Default) { InkScene.of(walk, roll, InkLand.of(roll.book, 1.0, roll.shared), paper) } ?: return null
+    return studio.image(scene)?.let { Bitmap.createScaledBitmap(it, 186, 279, true) }
 }
 
 @HiltViewModel

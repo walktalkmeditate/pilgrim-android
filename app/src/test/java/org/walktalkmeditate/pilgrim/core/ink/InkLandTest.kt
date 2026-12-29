@@ -125,8 +125,9 @@ class InkLandTest {
     @Test
     fun `pages agree about the age where they meet`() {
         val land = land((0 until 80).flatMap { EmakiWalks.moon(MOON - 79 + it, 1) })
-        for (number in 1 until land.pageCount) for (step in -3..3) {
-            val up = number * InkPage.HEIGHT + step * 100
+        // The ragged border reaches 150 beyond its page.
+        for (number in 1 until land.pageCount) for (step in -4..4) {
+            val up = number * InkPage.HEIGHT + step * 50
             assertEquals(land.page(number, InkPaper.LIGHT).age(up), land.page(number - 1, InkPaper.LIGHT).age(up), 0.001)
         }
         assertEquals("and no older than that", 5.0, land.page(0, InkPaper.LIGHT).age(100.0), 0.001)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.ui.ink
 
+import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -43,7 +43,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -60,13 +59,15 @@ import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
 
 @HiltViewModel
 internal class InkInvitationViewModel @Inject constructor(private val studio: EmakiStudio, private val preferences: InkPreferences) : ViewModel() {
-    val finishing = InkFinishing(studio)
+    var stamp by mutableStateOf<Bitmap?>(null)
+        private set
 
     /** Whether to invite now. One of the walker's own walks is painted by then, if it could be. */
     suspend fun isDue(walks: Int, paper: InkPaper): Boolean {
         if (!isDue(walks, preferences.isOn.first(), preferences.isInvited())) return false
         try {
-            studio.open().book.walks.lastOrNull { !it.isReleased && it.line != null }?.let { finishing.paint(it.id, paper) }
+            val roll = studio.open()
+            roll.book.walks.lastOrNull { !it.isReleased && it.line != null }?.let { stamp = inkStamp(it.id, roll, studio, paper) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -100,15 +101,15 @@ private const val GLANCE = 2_000L
  */
 @Composable
 internal fun InkInvitation(walks: Int, isHidden: Boolean, modifier: Modifier = Modifier, viewModel: InkInvitationViewModel = hiltViewModel()) {
-    val state by viewModel.finishing.state.collectAsStateWithLifecycle()
     val paper = inkPaper()
     val isStill = LocalReduceMotion.current
     val switch = LocalInkSwitch.current
     var isShown by remember { mutableStateOf(false) }
     var door by remember { mutableStateOf(Offset.Zero) }
     LaunchedEffect(walks) {
-        if (isShown || !viewModel.isDue(walks, paper)) return@LaunchedEffect
+        if (!isShown && !viewModel.isDue(walks, paper)) return@LaunchedEffect
         isShown = true
+        // Whoever left before that has not seen it, and the glance begins anew.
         delay(GLANCE)
         viewModel.seen()
     }
@@ -118,14 +119,14 @@ internal fun InkInvitation(walks: Int, isHidden: Boolean, modifier: Modifier = M
             Modifier.shadow(6.dp, shape).background(pilgrimColors.parchmentSecondary, shape).padding(start = 10.dp, top = 10.dp, bottom = 10.dp).testTag("ink_invitation"),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            (state as? InkFinishing.State.Painted)?.let {
+            viewModel.stamp?.let {
                 Image(
-                    remember(it) { it.whole.asImageBitmap() }, contentDescription = null, contentScale = ContentScale.Crop,
+                    remember(it) { it.asImageBitmap() }, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.size(62.dp, 88.dp).clip(RoundedCornerShape(8.dp)),
                 )
             }
-            Column(Modifier.width(136.dp)) {
-                Text(stringResource(R.string.ink_invitation), style = pilgrimType.body, color = pilgrimColors.ink)
+            Column(Modifier.weight(1f, fill = false)) {
+                CappedText(1.6f) { Text(stringResource(R.string.ink_invitation), style = pilgrimType.body, color = pilgrimColors.ink) }
                 Box(
                     Modifier.heightIn(min = 48.dp).onGloballyPositioned { door = it.boundsInWindow().center }
                         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.ink_invitation_hint)) {

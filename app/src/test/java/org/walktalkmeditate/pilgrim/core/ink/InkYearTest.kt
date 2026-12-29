@@ -8,7 +8,9 @@ import java.time.ZoneOffset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -65,7 +67,10 @@ class InkYearTest {
     /** Whatever leaves the phone must not show where a released walk went. */
     @Test
     fun `a released walk has no water`() {
-        val year = checkNotNull(year(roll(walk(date(2026, 3, 1), isReleased = true), walk(date(2026, 3, 3), isReleased = true))))
+        // As if its route had been left behind by mistake.
+        val released = walk(date(2026, 3, 1), 30.0, isReleased = true).copy(line = EmakiWalks.loop)
+        assertEquals(2.0, checkNotNull(year(roll(released, walk(date(2026, 3, 3), 2.0)))).moons[0].water?.km)
+        val year = checkNotNull(year(roll(released, walk(date(2026, 3, 3), isReleased = true))))
         assertNull(year.moons[0].water)
         assertTrue(year.pages(InkPaper.LIGHT).all { it.waters.isEmpty() })
         assertEquals(2, year.walkCount)
@@ -90,7 +95,7 @@ class InkYearTest {
             val journal = InkJournal(studio, scope)
             journal.open(date(2026, 12, 20))
             val years = InkYears(journal, studio)
-            assertEquals(listOf(2026), years.all)
+            assertEquals(listOf(2026), years.state.value.all)
             years.look(2026, InkPaper.LIGHT)
             val year = checkNotNull(years.state.value.years[2026])
             assertEquals(1000 to year.height.toInt(), years.state.value.pictures[2026]?.let { it.width to it.height })
@@ -104,6 +109,33 @@ class InkYearTest {
             val bare = InkYearPrint.image(context, picture, InkPaper.LIGHT, words = null)
             assertEquals(picture.height + 120, bare.height)
             assertTrue(InkYearPrint.image(context, picture, InkPaper.LIGHT, "2026" to "12 walks").height > bare.height)
+        } finally {
+            scope.cancel()
+            fakes.rest()
+        }
+    }
+
+    /** A walk was deleted while they were open. */
+    @Test
+    fun `the years are read again when a walk is gone`() = runBlocking {
+        val fakes = EmakiStudioFakes(folder.root)
+        fakes.walks = listOf(walk(date(2025, 6, 10)), walk(date(2026, 6, 10)))
+        val scope = CoroutineScope(coroutineContext + Job())
+        try {
+            val studio = fakes.studio()
+            val journal = InkJournal(studio, scope)
+            journal.open(date(2026, 12, 20))
+            val before = journal.state.value.edition
+            val years = InkYears(journal, studio)
+            assertEquals(listOf(2025, 2026), years.state.value.all)
+            years.look(2026, InkPaper.LIGHT)
+            fakes.shelf.forget(listOf(fakes.walks[0].start))
+            fakes.walks = fakes.walks.drop(1)
+            // The journal hears of it and reads by itself.
+            withTimeout(10_000) { while (journal.state.value.edition == before) delay(10) }
+            years.look(2026, InkPaper.LIGHT)
+            assertEquals(listOf(2026), years.state.value.all)
+            assertEquals(setOf(2026), years.state.value.finished)
         } finally {
             scope.cancel()
             fakes.rest()

@@ -85,8 +85,13 @@ class InkPathTest {
         now = own.plusSeconds(600)
         assertFalse(isOut(own.plusSeconds(20)))
         assertTrue(isOut(own.minusSeconds(1500)))
+        // They have just come home, and the land does not know it yet.
+        now = own.plusSeconds(7200)
+        path.look(own.plusSeconds(7100), ownEnd = own.plusSeconds(7090))
+        assertFalse(path.state.value.isSomeoneOut)
+        assertTrue(isOut(own.plusSeconds(4000)))
         // The next look at the clock puts it out.
-        now = own.plusSeconds(4000)
+        now = own.plusSeconds(9000)
         path.refresh()
         assertFalse(path.state.value.isSomeoneOut)
     }

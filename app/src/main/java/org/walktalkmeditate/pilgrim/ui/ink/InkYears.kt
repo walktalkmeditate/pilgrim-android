@@ -28,15 +28,25 @@ import org.walktalkmeditate.pilgrim.core.ink.InkYear
  * Ported from `Pilgrim/Models/Ink/InkYears.swift`.
  */
 internal class InkYears(private val journal: InkJournal, private val studio: EmakiStudio) {
-    /** @property finished the others are still being painted, from the first moon up. */
-    data class State(val years: Map<Int, InkYear> = emptyMap(), val pictures: Map<Int, Bitmap> = emptyMap(), val finished: Set<Int> = emptySet())
+    /** @property all the years somebody walked in.
+     * @property finished the others are still being painted, from the first moon up. */
+    data class State(
+        val all: List<Int> = emptyList(),
+        val years: Map<Int, InkYear> = emptyMap(), val pictures: Map<Int, Bitmap> = emptyMap(),
+        val finished: Set<Int> = emptySet(),
+    )
 
-    private val mutable = MutableStateFlow(State())
+    private val mutable = MutableStateFlow(State(all = journal.roll?.book?.let { InkYear.years(it) }.orEmpty()))
     val state: StateFlow<State> = mutable.asStateFlow()
-    val all: List<Int> = journal.roll?.book?.let { InkYear.years(it) }.orEmpty()
+    private var edition = journal.roll?.edition
 
     suspend fun look(number: Int, paper: InkPaper) {
         val roll = journal.roll ?: return
+        if (roll.edition != edition) {
+            // A walk is gone, and it may be in here.
+            edition = roll.edition
+            mutable.value = State(all = InkYear.years(roll.book))
+        }
         if (number in state.value.finished) return
         val year = withContext(Dispatchers.Default) { InkYear.of(number, roll, journal.colors) } ?: return
         // They are large, and nobody sees more than one and its neighbors.
