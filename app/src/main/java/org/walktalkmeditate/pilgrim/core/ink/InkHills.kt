@@ -1,18 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.core.ink
 
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.pow
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiRandom
+import org.walktalkmeditate.pilgrim.core.emaki.mix
 
 /**
- * The hills of one moon, from back to front. They depend only on the moon and
- * on how high it has grown, and are counted from its foot, so a new walk adds
- * hills above and leaves the others.
+ * The hills of one moon, from back to front. They depend only on the
+ * moon, on how high it has grown and on the words between them, and are
+ * counted from its foot, so a new walk adds hills above and leaves the ones
+ * farther down.
  *
  * Ported from `Pilgrim/Models/Ink/InkHills.swift`.
  */
 internal object InkHills {
-    fun of(moon: InkLand.Moon): List<InkPage.Hill> = (if (moon.hasSky) range(moon) else emptyList()) + low(moon)
+    fun of(moon: InkLand.Moon, words: List<InkLand.Words> = emptyList()): List<InkPage.Hill> =
+        (if (moon.hasSky) range(moon) else emptyList()) + low(moon).mapNotNull { clear(it, words) }.sortedByDescending { it.base }
+
+    /**
+     * Moves a hill by as little as it takes to leave the words on bare paper.
+     * Between large words only a low one has room, or none.
+     */
+    private fun clear(hill: InkPage.Hill, words: List<InkLand.Words>): InkPage.Hill? =
+        listOf(1.0, 0.75, 0.5, 0.3).firstNotNullOfOrNull { size -> moved(hill.copy(height = hill.height * size), words) }
+
+    private fun moved(hill: InkPage.Hill, words: List<InkLand.Words>): InkPage.Hill? {
+        val near = words.filter { it.top > hill.base - FARTHEST && it.bottom < hill.base + hill.height * 1.1 + FARTHEST }
+            .mapNotNull { word -> hill.crest(word.left..word.right)?.let { it to word } }
+        fun isFree(step: Int) = near.none { (crest, word) -> crest.start + step <= word.top && crest.endInclusive + step >= word.bottom }
+        for (step in 0..FARTHEST step 8) {
+            val free = listOf(-step, step).firstOrNull(::isFree) ?: continue
+            return hill.copy(base = hill.base + free)
+        }
+        return null
+    }
+
+    private const val FARTHEST = 200
 
     private class Shape(val x: Double, val width: Double, val height: Double, val below: Double, val tone: Double, val sharp: Double)
 
@@ -59,4 +84,12 @@ internal object InkHills {
             )
         }.asReversed()
     }
+}
+
+/** How high the dark part of the ridge reaches over this stretch of the page. Null where the hill has run out. */
+internal fun InkPage.Hill.crest(span: ClosedFloatingPointRange<Double>): ClosedFloatingPointRange<Double>? {
+    val away = abs(x.coerceIn(span) - x) / width
+    if (away >= 1) return null
+    val most = height * (1 - away.pow(1.25)).pow(mix(1.05, 1.9, sharp * 0.5)) * 1.1
+    return if (most < 12) null else base + most * 0.25..base + most
 }

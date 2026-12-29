@@ -724,8 +724,13 @@ fun PilgrimNavHost(
             currentRoute.startsWith("honor_overview") -> false
             else -> true
         }
-        org.walktalkmeditate.pilgrim.ui.design
-            .ConstellationDecoration(includesNebulae = nebulaeOn)
+        // The painted Journal has stars of its own, and these would dim its words.
+        val isInk by hiltViewModel<InkSwitchViewModel>().isOn.collectAsState()
+        val isOverPainting = currentRoute == Routes.HOME && isInk == true
+        if (!isOverPainting) {
+            org.walktalkmeditate.pilgrim.ui.design
+                .ConstellationDecoration(includesNebulae = nebulaeOn)
+        }
 
         // iOS's one top overlay on the tab view (`MainTabView.swift:146-159@7c200bf`,
         // S2 §7.2): the recovery banner, then the link toast under it, 4 apart.
@@ -756,6 +761,7 @@ fun PilgrimNavHost(
             PilgrimBottomBar(
                 currentRoute = currentRoute,
                 onSelectTab = { route -> navController.navigateToTab(route) },
+                isOverPainting = isOverPainting,
             )
         }
         }

@@ -23,13 +23,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -43,15 +49,17 @@ import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.LocalDate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiCanvas
+import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.core.ink.InkLand
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
-import org.walktalkmeditate.pilgrim.ui.home.GoshuinFab
+import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
 import org.walktalkmeditate.pilgrim.ui.home.HomeViewModel
 import org.walktalkmeditate.pilgrim.ui.theme.LocalIsConstellation
 import org.walktalkmeditate.pilgrim.ui.theme.LocalPilgrimDarkTheme
@@ -70,7 +78,7 @@ internal fun InkJournalScreen(
     val state by journal.state.collectAsStateWithLifecycle()
     val walks by homeViewModel.journalState.collectAsStateWithLifecycle()
     val units by homeViewModel.distanceUnits.collectAsStateWithLifecycle()
-    val seal by homeViewModel.latestSealBitmap.collectAsStateWithLifecycle()
+    val seal by homeViewModel.latestSealSpec.collectAsStateWithLifecycle()
     val isDark = LocalPilgrimDarkTheme.current
     val paper = when {
         LocalIsConstellation.current -> InkPaper.CONSTELLATION
@@ -79,10 +87,11 @@ internal fun InkJournalScreen(
     }
     val stretch = inkStretch(LocalDensity.current.fontScale)
     val scope = rememberCoroutineScope()
+    val isStill = LocalReduceMotion.current
+    val hanging = remember(isStill) { InkHanging(isStill) }
 
     LaunchedEffect(paper, stretch) { journal.use(paper, stretch) }
     LaunchedEffect(walks) { journal.open() }
-    LaunchedEffect(isDark) { homeViewModel.setFabSealDark(isDark) }
     LifecycleResumeEffect(journal) {
         journal.resume()
         onPauseOrDispose { journal.rest() }
@@ -94,18 +103,23 @@ internal fun InkJournalScreen(
         when (state.phase) {
             InkJournal.Phase.OPENING -> Unit
             InkJournal.Phase.OPEN -> if (land != null) {
-                InkLandList(state, land, units, onShow = journal::show) { uuid ->
+                // The bar of the app lies over the land, and the branch hangs above it.
+                val bar = BAR + bars.calculateBottomPadding()
+                InkLandList(state, land, units, hanging, bar, onShow = journal::show) { uuid ->
                     scope.launch { viewModel.walkId(uuid)?.let(onEnterWalkSummary) }
                 }
+                val season = InkBranch.Season.on(LocalDate.now(), land.isSouthern)
+                val picture by produceState<InkBranchPicture?>(null, season, paper) { value = viewModel.branch(season, isNight = paper != InkPaper.LIGHT) }
+                InkBranchView(hanging, picture, seal, onOpenSeals = onEnterGoshuin, Modifier.padding(bottom = bar))
             }
             InkJournal.Phase.EMPTY -> Words(stringResource(R.string.ink_empty), paper)
             InkJournal.Phase.FAILED -> Words(stringResource(R.string.ink_failed), paper)
         }
-        if (state.phase == InkJournal.Phase.OPEN) {
-            GoshuinFab(seal = seal, onClick = onEnterGoshuin, Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 96.dp + bars.calculateBottomPadding()))
-        }
     }
 }
+
+/** From the lower edge of the screen to the top of the app's own bar. */
+private val BAR = 72.dp
 
 /** The app keeps every screen between the bars. The land goes on behind them. */
 private fun Modifier.behindBars(bars: PaddingValues) = layout { measurable, constraints ->
@@ -134,6 +148,8 @@ private fun InkLandList(
     state: InkJournal.State,
     land: InkLand,
     units: UnitSystem,
+    hanging: InkHanging,
+    bar: Dp,
     onShow: (IntRange) -> Unit,
     onOpenWalk: (String) -> Unit,
 ) {
@@ -150,12 +166,43 @@ private fun InkLandList(
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val unit = maxWidth / EmakiCanvas.WIDTH
-        LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("ink_journal")) {
+        val density = LocalDensity.current
+        val unitPx = with(density) { unit.toPx() }
+        // How high the top of the bar is on the land.
+        val barUp = {
+            list.layoutInfo.visibleItemsInfo.lastOrNull()?.let { page ->
+                (page.key as Int) * InkPage.HEIGHT + (page.offset + page.size - list.layoutInfo.viewportEndOffset + with(density) { bar.toPx() }) / unitPx
+            }
+        }
+        LaunchedEffect(list, land, unitPx, hanging) {
+            snapshotFlow { list.isScrollInProgress to list.layoutInfo.visibleItemsInfo.isEmpty() }.collect { (isMoving, isEmpty) ->
+                val edge = barUp()
+                if (isMoving || isEmpty || edge == null) return@collect
+                hanging.settle(land.words.filter { it.right > InkBranch.REACH }.map { it.bottom - edge..it.top - edge })
+            }
+        }
+        // Every bit the land really moved, by hand or on its own.
+        val push = remember(hanging, unitPx) {
+            object : NestedScrollConnection {
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    hanging.push(-consumed.y / unitPx.toDouble())
+                    return Offset.Zero
+                }
+            }
+        }
+        val clock = with(density) { statusBar.toPx() }
+        val fading = with(density) { 16.dp.toPx() }
+        // Words are gone before they reach the clock. `down` is where they stand on their page.
+        fun strength(number: Int, down: Float): Float {
+            val page = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == number } ?: return 1f
+            return ((page.offset + page.size - EmakiCanvas.HEIGHT * unitPx + down - clock) / fading).coerceIn(0f, 1f)
+        }
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(push).testTag("ink_journal")) {
             items(numbers, key = { it }) { number ->
                 val isTop = number == land.pageCount - 1
                 // The page on top ends where the land does, with room for the clock.
                 val shown = if (isTop) unit * (land.height - number * InkPage.HEIGHT).toFloat().coerceAtLeast(0f) + statusBar else unit * EmakiCanvas.HEIGHT
-                InkPageItem(number, shown, unit, state, land, units, onOpenWalk)
+                InkPageItem(number, shown, unit, state, land, units, { strength(number, it) }, onOpenWalk)
             }
         }
     }
@@ -169,6 +216,7 @@ private fun InkPageItem(
     state: InkJournal.State,
     land: InkLand,
     units: UnitSystem,
+    strength: (down: Float) -> Float,
     onOpenWalk: (String) -> Unit,
 ) {
     val whole = unit * EmakiCanvas.HEIGHT
@@ -188,11 +236,17 @@ private fun InkPageItem(
             fun y(up: Double) = unit * (top - up).toFloat()
             for (moon in land.moons.asReversed()) {
                 if (moon.title >= bottom && moon.title < top) {
-                    InkTitle(moon, land.places.count { it.moon == moon.index }, state.paper, unit, Modifier.offset(y = y(moon.title)))
+                    val down = y(moon.title)
+                    InkTitle(
+                        moon, land.places.count { it.moon == moon.index }, state.paper, unit,
+                        Modifier.offset(y = down).graphicsLayer { alpha = strength(down.toPx()) },
+                    )
                 }
             }
             for (place in land.places.asReversed()) {
-                if (place.up >= bottom && place.up < top) InkWalkSign(place, land.trail(place.up), y(place.up), unit, state.paper, units, onOpenWalk)
+                if (place.up >= bottom && place.up < top) {
+                    InkWalkSign(place, land.trail(place.up), y(place.up), unit, state.paper, units, strength, onOpenWalk)
+                }
             }
         }
     }

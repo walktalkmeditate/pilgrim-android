@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -92,6 +93,7 @@ internal fun InkWalkSign(
     unit: Dp,
     paper: InkPaper,
     units: UnitSystem,
+    strength: (down: Float) -> Float,
     onOpen: (String) -> Unit,
 ) {
     val walk = place.walk
@@ -133,6 +135,8 @@ internal fun InkWalkSign(
         Spacer(Modifier.height(water * 2))
         Text(
             text, style = pilgrimType.caption, textAlign = TextAlign.Center,
+            // The water stays, and so does the touch.
+            modifier = Modifier.graphicsLayer { alpha = strength(if (place.hasWater) (y + water).toPx() else y.toPx() - size.height / 2) },
             color = InkColors.quiet(paper).copy(alpha = if (walk.isReleased) 0.75f else 1f),
         )
     }

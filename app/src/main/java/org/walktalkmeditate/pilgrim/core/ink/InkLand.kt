@@ -22,8 +22,14 @@ import org.walktalkmeditate.pilgrim.core.threads.LunationCalendar
 internal class InkLand private constructor(
     val moons: List<Moon>,
     val places: List<Place>,
+    /** On which half of the world the newest walks are. */
+    val isSouthern: Boolean,
+    private val stretch: Double,
     private val painted: Map<String, EmakiMonth.Walk>,
 ) {
+    /** Where the words about a walk or a moon stand, as wide as they usually are. */
+    data class Words(val left: Double, val right: Double, val top: Double, val bottom: Double)
+
     /**
      * One walk and its place. Heights count upward from the first walk, so a new one moves nothing.
      *
@@ -52,6 +58,18 @@ internal class InkLand private constructor(
     /** With a little land beyond the top, which shows behind the clock. */
     val pageCount: Int get() = if (places.isEmpty() && moons.isEmpty()) 0 else ceil((height + HEADROOM) / InkPage.HEIGHT).toInt()
     private val passes = moons.filter { it.hasSky }.map { it.pass }
+    val words: List<Words> = places.map(::words) + moons.map { moon ->
+        val (left, right) = if (!moon.hasSky) 72.0 to 430.0 else if (moon.isMoonLeft) 278.0 to 640.0 else 360.0 to 720.0
+        Words(left, right, top = moon.title, bottom = moon.title - 120 * (1 + (stretch - 1) * 1.6))
+    }
+
+    private fun words(place: Place): Words {
+        // Large words stand on two lines.
+        val height = 46 + (stretch - 1) * 245
+        if (place.hasWater) return Words(place.x - 150, place.x + 150, top = place.up - 92, bottom = place.up - 92 - height)
+        val middle = trail(place.up) + (if (place.x < 500) -175 else 175)
+        return Words(middle - 130, middle + 130, top = place.up + height / 2, bottom = place.up - height / 2)
+    }
 
     override fun equals(other: Any?): Boolean = other is InkLand && moons == other.moons && places == other.places
 
@@ -74,7 +92,7 @@ internal class InkLand private constructor(
             paper = paper,
             skies = near.filter { it.hasSky && shows(it.top, above = LIGHT_ABOVE, below = LIGHT_BELOW) }
                 .map { InkPage.Sky(it.index, it.top, it.dayOfYear, it.sunElevation, it.isMoonLeft) },
-            hills = near.flatMap(InkHills::of).filter { shows(it.base, above = it.height * 1.5, below = it.height * 0.6 + 40) },
+            hills = near.flatMap { InkHills.of(it, words) }.filter { shows(it.base, above = it.height * 1.5, below = it.height * 0.6 + 40) },
             waters = here.mapNotNull { place ->
                 val walk = painted[place.walk.id] ?: return@mapNotNull null
                 val day = days[place.moon] ?: return@mapNotNull null
@@ -90,6 +108,9 @@ internal class InkLand private constructor(
     companion object {
         const val HEADROOM = 600.0
         private const val FOOT = 180.0
+
+        /** Under the first walk of all there is the bar. */
+        private const val FIRST = 320.0
         private const val WATER = 245.0
         private const val DOT = 200.0
 
@@ -112,7 +133,7 @@ internal class InkLand private constructor(
             if (isNewest) NO_SKY * (1 + (stretch - 1) * 2.5)
             else (if (leaf.range.isEmpty()) EMPTY_MOON - FOOT else SKY) + (stretch - 1) * 600
 
-        private fun height(book: EmakiBook, stretch: Double): Double = book.leaves.sumOf { leaf ->
+        private fun height(book: EmakiBook, stretch: Double): Double = FIRST - FOOT + book.leaves.sumOf { leaf ->
             FOOT + book.walks.slice(leaf.range).sumOf { (if (hasWater(it)) WATER else DOT) * stretch } +
                 head(leaf, isNewest = leaf.moon == book.leaves.last().moon, stretch = stretch)
         }
@@ -128,7 +149,7 @@ internal class InkLand private constructor(
             for (leaf in book.leaves) {
                 val foot = if (moons.isEmpty()) 0.0 else up
                 val isNewest = leaf.moon == book.leaves.last().moon
-                up += FOOT
+                up += if (moons.isEmpty()) FIRST else FOOT
                 for (walk in book.walks.slice(leaf.range)) {
                     val hasWater = hasWater(walk)
                     val usual = if (hasWater) WATER else DOT
@@ -149,7 +170,7 @@ internal class InkLand private constructor(
                     sunElevation = leaf.decided.sun,
                 )
             }
-            return InkLand(moons, places, painted)
+            return InkLand(moons, places, isSouthern = book.leaves.lastOrNull()?.decided?.isSouthern == true, stretch = stretch, painted = painted)
         }
     }
 }

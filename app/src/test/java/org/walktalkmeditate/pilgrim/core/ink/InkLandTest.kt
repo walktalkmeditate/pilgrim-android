@@ -56,6 +56,37 @@ class InkLandTest {
         for (count in 1..12) land(walks(count)).let { assertTrue(it.pageCount * InkPage.HEIGHT >= it.height + 500) }
     }
 
+    /** The land runs on behind the bar, and the words of the first walk must not. */
+    @Test
+    fun `the first walk stands clear of the bar`() {
+        for (stretch in listOf(1.0, 1.8)) assertTrue(land(walks(20), stretch).words.minOf { it.bottom } > 240)
+    }
+
+    /** The branch keeps clear of them. */
+    @Test
+    fun `every walk and every moon has its words`() {
+        val land = land(walks(3, MOON - 2) + walks(2))
+        assertEquals(land.places.size + land.moons.size, land.words.size)
+        for (moon in land.moons.filter { it.hasSky && !it.isMoonLeft }) assertTrue(land.words.any { it.top == moon.title && it.right > InkBranch.REACH })
+    }
+
+    /** A ridge through a date makes it hard to read. */
+    @Test
+    fun `no ridge runs through the words`() {
+        for (stretch in listOf(1.0, 1.8)) for (count in listOf(1, 6, 15, 28)) {
+            val older = EmakiWalks.moon(MOON - 1, count) { index -> copy(line = if (index % 3 == 0) EmakiWalks.loop else null) }
+            val land = land(older + walks(9), stretch)
+            val hills = (0 until land.pageCount).flatMap { land.page(it, InkPaper.LIGHT).hills }
+            assertTrue(hills.size > count / 2)
+            // A moon's name stands in its own sky, with mountains around it.
+            val inSky = land.moons.filter { it.hasSky }.map { it.title }
+            for (words in land.words.filter { it.top !in inSky }) for (hill in hills) {
+                val crest = hill.crest(words.left..words.right) ?: continue
+                assertFalse("$count walks, words at ${words.top}, hill at ${hill.base}", crest.start <= words.top && crest.endInclusive >= words.bottom)
+            }
+        }
+    }
+
     @Test
     fun `larger words get more land`() {
         val walks = walks(5)

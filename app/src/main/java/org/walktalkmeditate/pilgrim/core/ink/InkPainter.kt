@@ -36,8 +36,11 @@ internal object InkPainter {
     private val NIGHT_WATER = EmakiPigment(0.52, 0.6, 0.7)
     private val NIGHT_TRAIL = EmakiPigment(0.52, 0.52, 0.48)
 
+    /** Bare paper with a brush. */
+    fun stage(isWanted: () -> Boolean = { true }) = EmakiStage(BLANK, EmakiSetting(horizon = 0.3, isBare = true), isWanted)
+
     fun paint(page: InkPage, isWanted: () -> Boolean = { true }): Bitmap? {
-        val stage = EmakiStage(BLANK, EmakiSetting(horizon = 0.3, isBare = true), isWanted)
+        val stage = stage(isWanted)
         val canvas = stage.canvas
         canvas.paper = PAPER
         canvas.damp = 1.0

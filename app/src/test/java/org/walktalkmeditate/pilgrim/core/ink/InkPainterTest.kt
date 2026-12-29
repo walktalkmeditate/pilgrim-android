@@ -43,7 +43,7 @@ class InkPainterTest {
     /** Moonlight reaches beyond the moon's own sky, onto a page that has none of it. */
     @Test
     fun `moonlight has no edge either`() {
-        val land = (1..12).map { land(MOON - 1 to it, MOON to 4) }.first { InkPage.HEIGHT - it.moons[0].top % InkPage.HEIGHT in 1.0..160.0 }
+        val land = (1..28).map { land(MOON - 1 to it, MOON to 4) }.first { InkPage.HEIGHT - it.moons[0].top % InkPage.HEIGHT in 1.0..160.0 }
         val number = (land.moons[0].top / InkPage.HEIGHT).toInt()
         assertMeets(
             checkNotNull(InkPainter.paint(land.page(number + 1, InkPaper.DARK))), checkNotNull(InkPainter.paint(land.page(number, InkPaper.DARK))), "moonlight",

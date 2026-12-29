@@ -28,9 +28,12 @@ internal object EmakiWords {
 
     fun day(date: Instant): String = format("EEEE, MMMM d", date)
 
-    fun distance(km: Double, units: UnitSystem): String = when (units) {
-        UnitSystem.Metric -> String.format(Locale.US, "%.1f km", km)
-        UnitSystem.Imperial -> String.format(Locale.US, "%.1f mi", km / KM_PER_MILE)
+    fun distance(km: Double, units: UnitSystem): String {
+        val isMiles = units == UnitSystem.Imperial
+        val length = if (isMiles) km / KM_PER_MILE else km
+        // "0.0" would say that nobody walked.
+        if (length < 0.1) return String.format(Locale.US, if (isMiles) "%.0f ft" else "%.0f m", length * (if (isMiles) 5280 else 1000))
+        return String.format(Locale.US, if (isMiles) "%.1f mi" else "%.1f km", length)
     }
 
     /**

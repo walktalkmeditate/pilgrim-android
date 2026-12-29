@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.walktalkmeditate.pilgrim.ui.ink
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.times
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.min
+import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.walktalkmeditate.pilgrim.R
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiCanvas
+import org.walktalkmeditate.pilgrim.core.ink.InkBranch
+import org.walktalkmeditate.pilgrim.core.ink.InkSway
+import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
+import org.walktalkmeditate.pilgrim.ui.design.seals.SealSpec
+import org.walktalkmeditate.pilgrim.ui.etegami.EtegamiSealBitmapRenderer
+
+/** What moves the branch. It asks for frames only until everything hangs still again. */
+@Stable
+internal class InkHanging(private val isStill: Boolean) {
+    private val sway = InkSway()
+    private val awake = Channel<Unit>(Channel.CONFLATED)
+    private var wantedLift = 0.0
+    var bend by mutableDoubleStateOf(0.0)
+        private set
+    var swing by mutableDoubleStateOf(0.0)
+        private set
+
+    /** How much higher than usual the branch is, in thousandths of the page's width. */
+    var lift by mutableDoubleStateOf(0.0)
+        private set
+
+    /** False where the branch must lie over words, which are then read through it. */
+    var isClear by mutableStateOf(true)
+        private set
+
+    /** In thousandths of the page's width, positive when the land moves up. */
+    fun push(distance: Double) {
+        if (isStill) return
+        sway.push(distance)
+        awake.trySend(Unit)
+    }
+
+    /** The land has come to rest with these words on it. */
+    fun settle(words: List<ClosedFloatingPointRange<Double>>) {
+        val free = InkBranch.lift(words)
+        isClear = free != null
+        wantedLift = free ?: 0.0
+        if (isStill) lift = wantedLift else awake.trySend(Unit)
+    }
+
+    suspend fun run() {
+        for (call in awake) {
+            var last = withFrameNanos { it }
+            do {
+                withFrameNanos { now ->
+                    val seconds = (now - last) / 1e9
+                    last = now
+                    sway.step(seconds)
+                    lift += (wantedLift - lift) * (1 - exp(-min(seconds, 0.1) * 3.5))
+                    if (abs(wantedLift - lift) < 0.3) lift = wantedLift
+                    bend = sway.bend
+                    swing = sway.swing
+                }
+            } while (!sway.isStill || lift != wantedLift)
+        }
+    }
+
+    suspend fun breezes() {
+        while (!isStill) {
+            delay(14_000)
+            if (sway.isStill) sway.breeze()
+            awake.trySend(Unit)
+        }
+    }
+}
+
+/** The painted parts, made once for each season and light. */
+internal class InkBranchPicture(val leaves: ImageBitmap, val wood: ImageBitmap)
+
+/**
+ * The branch with the latest seal on its thread, in the corner of the painted
+ * Journal. Only the seal can be touched. Its lower edge is where the bar
+ * begins.
+ *
+ * Ported from `Pilgrim/Scenes/Ink/InkBranchView.swift`.
+ */
+@Composable
+internal fun InkBranchView(hanging: InkHanging, picture: InkBranchPicture?, seal: SealSpec?, onOpenSeals: () -> Unit, modifier: Modifier = Modifier) {
+    LaunchedEffect(hanging) { hanging.run() }
+    LaunchedEffect(hanging) { hanging.breezes() }
+    val strength by animateFloatAsState(if (hanging.isClear) 1f else 0.3f, tween(400), label = "branch")
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val unit = maxWidth / EmakiCanvas.WIDTH
+        val px = with(LocalDensity.current) { unit.toPx() }
+        fun y(page: Double) = maxHeight - (EmakiCanvas.H - page).toFloat() * unit
+        val radius = InkBranch.TAG_RADIUS.toFloat() * unit
+        val length = (InkBranch.TAG.y - InkBranch.KNOT.y).toFloat() * unit
+        Box(
+            Modifier
+                .offset(x = InkBranch.KNOT.x.toFloat() * unit - radius, y = y(InkBranch.KNOT.y))
+                .requiredSize(radius * 2, length + radius)
+                .graphicsLayer {
+                    // The knot goes where the branch takes it.
+                    val across = InkBranch.KNOT.x - InkBranch.ROOT.x
+                    val down = InkBranch.KNOT.y - InkBranch.ROOT.y
+                    translationX = ((across * cos(hanging.bend) - down * sin(hanging.bend) - across) * px).toFloat()
+                    translationY = ((across * sin(hanging.bend) + down * cos(hanging.bend) - down - hanging.lift) * px).toFloat()
+                    rotationZ = Math.toDegrees(hanging.swing).toFloat()
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                }
+                .drawBehind {
+                    // As much longer as the branch is higher, so the seal stays under the same thumb.
+                    val end = size.height - radius.toPx() * 2 + (hanging.lift * px).toFloat() + 10 * px
+                    drawLine(THREAD, Offset(size.width / 2, 0f), Offset(size.width / 2, end), strokeWidth = 4 * px)
+                },
+        ) {
+            Box(Modifier.offset(y = length - radius).graphicsLayer { translationY = (hanging.lift * px).toFloat() }) {
+                InkSealTag(picture?.wood, seal, Modifier.size(radius * 2), onOpenSeals)
+            }
+        }
+        if (picture != null) {
+            val box = InkBranch.FRAME
+            Image(
+                picture.leaves, contentDescription = null, contentScale = ContentScale.FillBounds,
+                modifier = Modifier
+                    .offset(x = box.x0.toFloat() * unit, y = y(box.y0))
+                    .requiredSize((box.x1 - box.x0).toFloat() * unit, (box.y1 - box.y0).toFloat() * unit)
+                    .graphicsLayer {
+                        translationY = -(hanging.lift * px).toFloat()
+                        rotationZ = Math.toDegrees(hanging.bend).toFloat()
+                        transformOrigin = TransformOrigin(
+                            ((InkBranch.ROOT.x - box.x0) / (box.x1 - box.x0)).toFloat(), ((InkBranch.ROOT.y - box.y0) / (box.y1 - box.y0)).toFloat(),
+                        )
+                        alpha = strength
+                    },
+            )
+        }
+    }
+}
+
+/** The round of wood with the seal of the latest walk. A new seal turns it over. */
+@Composable
+private fun InkSealTag(wood: ImageBitmap?, seal: SealSpec?, modifier: Modifier, onOpen: () -> Unit) {
+    val context = LocalContext.current
+    val isStill = LocalReduceMotion.current
+    val turn = remember { Animatable(0f) }
+    var print by remember { mutableStateOf<Pair<String, ImageBitmap>?>(null) }
+    LaunchedEffect(seal) {
+        if (seal == null) {
+            print = null
+            return@LaunchedEffect
+        }
+        val next = seal.uuid to withContext(Dispatchers.Default) { sealPrint(seal, context) }
+        val isNew = print != null && print?.first != next.first && !isStill
+        if (isNew) turn.animateTo(90f, tween(450, easing = FastOutLinearInEasing))
+        print = next
+        if (isNew) {
+            turn.snapTo(-90f)
+            turn.animateTo(0f, tween(450, easing = LinearOutSlowInEasing))
+        }
+    }
+    val label = stringResource(R.string.home_action_view_goshuin)
+    Box(
+        modifier
+            .clip(CircleShape)
+            .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onOpen)
+            .semantics { contentDescription = label }
+            .testTag("ink_seal"),
+    )
+    BoxWithConstraints(
+        modifier.graphicsLayer {
+            rotationY = turn.value
+            cameraDistance = 12 * density
+        },
+    ) {
+        // The painting of the wood has room around it for its shadow.
+        val reach = maxWidth * ((InkBranch.TAG_FRAME.x1 - InkBranch.TAG_FRAME.x0) / (InkBranch.TAG_RADIUS * 2)).toFloat()
+        if (wood != null) Image(wood, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.requiredSize(reach))
+        print?.let { (_, image) ->
+            Image(image, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.requiredSize(maxWidth * 0.89f))
+        }
+    }
+}
+
+/** A seal as it comes out on wood: in vermilion, with its fine lines thick enough to be read this small. */
+internal fun sealPrint(seal: SealSpec, context: Context): ImageBitmap {
+    val size = 216
+    val once = EtegamiSealBitmapRenderer.renderToBitmap(seal, PRINT, size, context)
+    val print = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(print)
+    for ((x, y) in listOf(0f to 0f, 1.2f to 0f, -1.2f to 0f, 0f to 1.2f, 0f to -1.2f)) canvas.drawBitmap(once, x, y, null)
+    once.recycle()
+    return print.asImageBitmap()
+}
+
+private val THREAD = Color(0.72f, 0.2f, 0.14f)
+private val PRINT = Color(0.62f, 0.16f, 0.1f)
