@@ -62,6 +62,9 @@ internal class EmakiStudioFakes(root: File) {
 
     /** Windows of Path, in the order they were painted. */
     val windows: MutableList<Pair<InkToday, Int>> = java.util.Collections.synchronizedList(mutableListOf<Pair<InkToday, Int>>())
+
+    /** Single walks, and whether they were painted without what they brought. */
+    val scenes: MutableList<Boolean> = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
     val known = mutableListOf<Int>()
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
 
@@ -94,6 +97,10 @@ internal class EmakiStudioFakes(root: File) {
                 if (isWanted() && !fails) samplePainting() else null
             },
             resting = resting,
+            paintScene = { _, isBare, isWanted ->
+                scenes += isBare
+                if (isWanted() && !fails) samplePainting().image else null
+            },
             paintToday = { today, window, isWanted ->
                 windows += today to window
                 whilePainting()

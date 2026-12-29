@@ -33,7 +33,7 @@ class InkBranchViewTest {
             uuid = "a", startMillis = 0, distanceMeters = 4000.0, durationSeconds = 3600.0, displayDistance = "4.0", unitLabel = "KM", ink = Color.Transparent,
         )
         compose.setContent {
-            InkBranchView(InkHanging(isStill = true), picture = null, seal = seal, onOpenSeals = {}, modifier = Modifier.size(400.dp, 800.dp))
+            InkBranchView(InkHanging(isStill = true), picture = null, seal = seal, hasAir = { false }, onOpenSeals = {}, modifier = Modifier.size(400.dp, 800.dp))
         }
         compose.waitUntilExactlyOneExists(hasTestTag("ink_seal_print"), timeoutMillis = 10_000)
         val wood = compose.onNodeWithTag("ink_seal").getUnclippedBoundsInRoot()

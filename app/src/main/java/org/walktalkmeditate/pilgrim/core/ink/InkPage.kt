@@ -8,6 +8,7 @@ import kotlin.math.sin
 import kotlinx.serialization.Serializable
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiCanvas
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiMonth
+import org.walktalkmeditate.pilgrim.core.emaki.clamp
 import org.walktalkmeditate.pilgrim.core.emaki.mix
 
 /** The light the land is seen in, chosen by the theme. */
@@ -72,7 +73,16 @@ internal data class InkPage(
         val visits: Int = 1,
         /** Whoever sat still beside it made it a mirror, and it holds the moon. */
         val isMirror: Boolean = false,
-    )
+    ) {
+        /** A loop keeps the proportions it was walked in, a little flattened, as land is from a hill. */
+        val tilt: Double
+            get() {
+                if (!walk.isLoop) return 0.8
+                val across = walk.route.maxOf { it[0] } - walk.route.minOf { it[0] }
+                val down = walk.route.maxOf { it[1] } - walk.route.minOf { it[1] }
+                return clamp(if (across > 0) down / across * 0.8 else 0.5, 0.2, 0.75)
+            }
+    }
 
     /**
      * What a walk left beside its water, standing on [base].
@@ -80,7 +90,13 @@ internal data class InkPage(
      * @property seed from the walk, so that its tree always grows the same way.
      */
     @Serializable
-    data class Mark(val x: Double, val base: Double, val height: Double, val trace: InkTrace, val dayOfYear: Double, val seed: Int)
+    data class Mark(val x: Double, val base: Double, val height: Double, val trace: InkTrace, val dayOfYear: Double, val seed: Int) {
+        /** The light of a stone lantern stands a little over half its height. */
+        val light: Light get() = Light(x, base + height * 0.56 * 0.64, height * 0.56 * 0.2)
+    }
+
+    /** The middle of a lantern's light, and how far it reaches. */
+    data class Light(val x: Double, val up: Double, val radius: Double)
 
     /** What was said on a walk, in the air over it. */
     @Serializable

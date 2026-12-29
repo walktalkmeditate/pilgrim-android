@@ -74,6 +74,19 @@ class InkLandTest {
         for (stretch in listOf(1.0, 1.8)) assertTrue(land(walks(20), stretch).words.minOf { it.bottom } > 240)
     }
 
+    /** Somebody who sits down at a walk must not hide its date. */
+    @Test
+    fun `the words are clear of the walker and on the page`() {
+        for (count in 1..29) {
+            val land = land(EmakiWalks.moon(MOON - count % 7, count) { copy(line = null) })
+            for (place in land.places) {
+                val middle = land.wordsMiddle(place)
+                assertTrue("$count: $middle", middle - 150 >= 12 && middle + 150 <= 988)
+                assertTrue("$count", abs(middle - land.trail(place.up)) - 150 >= 48)
+            }
+        }
+    }
+
     /** The branch keeps clear of them. */
     @Test
     fun `every walk and every moon has its words`() {

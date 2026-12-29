@@ -63,6 +63,13 @@ internal object InkColors {
         InkPaper.CONSTELLATION -> Color(0.12f, 0.16f, 0.3f)
     }
 
+    /** A card on that paper, for the pages that are read. */
+    fun card(paper: InkPaper) = when (paper) {
+        InkPaper.LIGHT -> Color(0.918f, 0.903f, 0.862f)
+        InkPaper.DARK -> Color(0.13f, 0.185f, 0.235f)
+        InkPaper.CONSTELLATION -> Color(0.085f, 0.115f, 0.225f)
+    }
+
     fun ink(paper: InkPaper) = if (paper == InkPaper.LIGHT) Color(0.17f, 0.14f, 0.12f) else Color(0.96f, 0.94f, 0.88f)
 
     fun quiet(paper: InkPaper) = if (paper == InkPaper.LIGHT) Color(0.33f, 0.3f, 0.27f) else Color(0.83f, 0.84f, 0.84f)

@@ -4,17 +4,21 @@ package org.walktalkmeditate.pilgrim.ui.settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -25,28 +29,47 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.background
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
-import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.walktalkmeditate.pilgrim.BuildConfig
 import org.walktalkmeditate.pilgrim.R
+import org.walktalkmeditate.pilgrim.core.ink.InkPaper
+import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
+import org.walktalkmeditate.pilgrim.ui.ink.ClockColor
+import org.walktalkmeditate.pilgrim.ui.ink.INK_TOP_WORDS
+import org.walktalkmeditate.pilgrim.ui.ink.InkSettingsTop
+import org.walktalkmeditate.pilgrim.ui.ink.InkSwitchViewModel
+import org.walktalkmeditate.pilgrim.ui.ink.InkThemes
+import org.walktalkmeditate.pilgrim.ui.ink.InkViewsViewModel
+import org.walktalkmeditate.pilgrim.ui.ink.LocalInkSwitch
+import org.walktalkmeditate.pilgrim.ui.ink.behindBars
+import org.walktalkmeditate.pilgrim.ui.ink.inkPaper
 import org.walktalkmeditate.pilgrim.ui.settings.about.PilgrimLogo
 import org.walktalkmeditate.pilgrim.ui.settings.connect.ConnectCard
 import org.walktalkmeditate.pilgrim.ui.settings.data.DataCard
@@ -57,7 +80,6 @@ import org.walktalkmeditate.pilgrim.ui.settings.practice.PracticeCard
 import org.walktalkmeditate.pilgrim.ui.settings.voice.VoiceCard
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
-import org.walktalkmeditate.pilgrim.ui.ink.InkSwitchViewModel
 import org.walktalkmeditate.pilgrim.ui.walk.ModelDownloadSheet
 import org.walktalkmeditate.pilgrim.ui.walk.ModelDownloadViewModel
 import org.walktalkmeditate.pilgrim.ui.walk.reliquary.isPhotosPermissionGranted
@@ -77,13 +99,14 @@ import org.walktalkmeditate.pilgrim.ui.walk.reliquary.photoPermissionsToRequest
  * without changing this signature.
  */
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     onAction: (SettingsAction) -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
     modelDownloadViewModel: ModelDownloadViewModel = hiltViewModel(),
     waysRowViewModel: WaysRowViewModel = hiltViewModel(),
     mapsRowViewModel: MapsRowViewModel = hiltViewModel(),
     inkSwitchViewModel: InkSwitchViewModel = hiltViewModel(),
+    inkViewsViewModel: InkViewsViewModel = hiltViewModel(),
 ) {
     val inkEnabled by inkSwitchViewModel.isOn.collectAsStateWithLifecycle()
     val showsWays by waysRowViewModel.shown.collectAsStateWithLifecycle()
@@ -133,6 +156,16 @@ fun SettingsScreen(
     // it, rotating the device would yank the user back to the top of
     // Settings instead of preserving their scroll position.
     val listState = rememberLazyListState()
+    val isInk = inkEnabled == true
+    val paper = inkPaper()
+    val inkViews = inkViewsViewModel.views
+    val views by inkViews.state.collectAsStateWithLifecycle()
+    LaunchedEffect(isInk, paper) { if (isInk) inkViews.paint(paper) }
+    val inkSwitch = LocalInkSwitch.current
+    val isStill = LocalReduceMotion.current
+    var inkSwitchPlace by remember { mutableStateOf(Offset.Zero) }
+    val bars = WindowInsets.systemBars.asPaddingValues()
+    val clock = bars.calculateTopPadding()
     LaunchedEffect(Unit) { viewModel.fetchOnAppear() }
     Scaffold(
         // Stage 9.5-A: PilgrimNavHost's outer Scaffold already consumed
@@ -142,6 +175,8 @@ fun SettingsScreen(
         // status bar. Pass WindowInsets(0) so the inner Scaffold doesn't
         // double-count.
         contentWindowInsets = WindowInsets(0),
+        // With Ink on, today's mountains reach up behind the clock.
+        modifier = if (isInk) Modifier.behindBars(bars) else Modifier,
         containerColor = pilgrimColors.parchment,
     ) { padding ->
         // Reserve just past the glyph baseline (16+8+22 ≈ 48dp) — same
@@ -149,21 +184,39 @@ fun SettingsScreen(
         // below the title without iOS-mismatch over-padding.
         val titleHeightDp = 48.dp
         val hazeState = remember { HazeState() }
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            val land = if (isInk) (maxWidth * INK_TOP_WORDS - clock - titleHeightDp).coerceAtLeast(0.dp) else 0.dp
+            // The land comes and goes above, and the switch stays under the finger.
+            val landPx = with(LocalDensity.current) { land.toPx() }
+            var laid by remember { mutableFloatStateOf(landPx) }
+            LaunchedEffect(landPx) {
+                val gone = landPx - laid
+                laid = landPx
+                if (gone != 0f && listState.firstVisibleItemIndex == 0) listState.scrollBy(gone)
+            }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .hazeSource(hazeState),
                 state = listState,
-                contentPadding = PaddingValues(top = titleHeightDp, bottom = 120.dp),
+                contentPadding = PaddingValues(top = titleHeightDp + (if (isInk) clock else 0.dp), bottom = 120.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
             item {
+                Box {
+                    if (isInk) {
+                        InkSettingsTop(views, paper, Modifier.layout { measurable, constraints ->
+                            // It takes no room, and begins at the top of the screen.
+                            val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                            layout(placeable.width, 0) { placeable.place(0, -(titleHeightDp + clock).roundToPx()) }
+                        })
+                    }
                 PracticeSummaryHeader(
+                    modifier = Modifier.padding(top = land),
                     walkCount = practiceSummary.walkCount,
                     totalDistanceMeters = practiceSummary.totalDistanceMeters,
                     totalMeditationSeconds = practiceSummary.totalMeditationSeconds,
@@ -175,6 +228,7 @@ fun SettingsScreen(
                     onMilestoneShown = viewModel::onMilestoneShown,
                     onMilestoneDismiss = viewModel::dismissMilestone,
                 )
+                }
             }
             item {
                 PracticeCard(
@@ -221,7 +275,11 @@ fun SettingsScreen(
                     onSetSoundsEnabled = viewModel::setSoundsEnabled,
                     onAction = onAction,
                     inkEnabled = inkEnabled ?: false,
-                    onSetInkEnabled = inkSwitchViewModel::set,
+                    onSetInkEnabled = { isOn ->
+                        inkSwitch?.turn(isOn, inkSwitchPlace, isStill) { inkSwitchViewModel.set(isOn) } ?: inkSwitchViewModel.set(isOn)
+                    },
+                    onPlaceInkSwitch = { inkSwitchPlace = it },
+                    themes = if (isInk) ({ InkThemes(views, appearanceMode, viewModel::setAppearanceMode) }) else null,
                 )
             }
             item {
@@ -289,7 +347,16 @@ fun SettingsScreen(
             // 24dp past the title bottom; transparent tint + zero noise
             // make the gradient tail fully invisible (no hard edge).
             val parchmentColor = pilgrimColors.parchment
-            Box(
+            // The sky needs no name over it, and the tab below has it. Farther down, paper lies behind the clock again.
+            val top = with(LocalDensity.current) { (maxWidth * INK_TOP_WORDS - clock - titleHeightDp).toPx() }
+            val isUnderSky by remember(top) { derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < top } }
+            ClockColor(isDark = if (isInk && isUnderSky) views.today?.isDarkAbove ?: (paper != InkPaper.LIGHT) else paper != InkPaper.LIGHT, usual = paper != InkPaper.LIGHT)
+            if (isInk) {
+                if (!isUnderSky) Box(
+                    Modifier.fillMaxWidth().height(clock + 24.dp).zIndex(1f)
+                        .background(Brush.verticalGradient(0f to parchmentColor, 0.6f to parchmentColor, 1f to parchmentColor.copy(alpha = 0f))),
+                )
+            } else Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(titleHeightDp + 12.dp)
@@ -304,7 +371,7 @@ fun SettingsScreen(
                         noiseFactor = 0f
                     },
             )
-            Text(
+            if (!isInk) Text(
                 text = stringResource(R.string.settings_title),
                 style = pilgrimType.heading,
                 color = pilgrimColors.ink,

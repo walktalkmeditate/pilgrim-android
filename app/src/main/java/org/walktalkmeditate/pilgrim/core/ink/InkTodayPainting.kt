@@ -148,18 +148,14 @@ private fun EmakiStage.paintTrail(today: InkToday, tone: Double) {
 
 private fun EmakiStage.paintWater(today: InkToday, tone: Double) {
     val walk = today.water ?: return
-    val y = today.room.stand - 262 - canvas.top
+    val y = today.waterY - canvas.top
     if (y <= -150 || y >= EmakiCanvas.H + 150) return
-    paintLake(walk, x = 700.0, y = y, width = 340.0, tilt = if (walk.isLoop) 0.24 else 0.36, depth = 0.5, tone = tone)
+    paintLake(walk, x = InkToday.WATER_X, y = y, width = InkToday.WATER_WIDTH, tilt = today.waterTilt, depth = 0.5, tone = tone)
 }
-
-private class Spot(val x: Double, val down: Double, val height: Double)
-
-private val SPOTS = listOf(Spot(878.0, -55.0, 235.0), Spot(140.0, -165.0, 215.0))
 
 private fun EmakiStage.paintMarks(today: InkToday, land: EmakiPigment) {
     val isDark = today.paper != InkPaper.LIGHT || today.night > 0.5
-    for ((left, spot) in today.marks.zip(SPOTS)) {
+    for ((left, spot) in today.marks.zip(InkToday.SPOTS)) {
         val y = today.room.stand + spot.down - canvas.top
         if (y <= -60 || y - spot.height * 1.6 >= EmakiCanvas.H) continue
         val mark = InkPage.Mark(x = spot.x, base = 0.0, height = spot.height, trace = left.trace, dayOfYear = today.dayOfYear, seed = left.seed)

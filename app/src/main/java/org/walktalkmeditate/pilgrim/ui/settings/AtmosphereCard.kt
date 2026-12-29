@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.walktalkmeditate.pilgrim.R
@@ -39,6 +42,10 @@ fun AtmosphereCard(
     modifier: Modifier = Modifier,
     inkEnabled: Boolean = false,
     onSetInkEnabled: (Boolean) -> Unit = {},
+    /** Hears where the switch of Ink is, in the window. */
+    onPlaceInkSwitch: (Offset) -> Unit = {},
+    /** With Ink on, the themes are chosen by their pictures. */
+    themes: (@Composable () -> Unit)? = null,
 ) {
     // `settingsCard()` bakes in both the 16dp horizontal screen indent
     // AND the 16dp card-internal padding (32dp total content-from-edge).
@@ -60,6 +67,7 @@ fun AtmosphereCard(
             description = stringResource(R.string.settings_ink_description),
             checked = inkEnabled,
             onCheckedChange = onSetInkEnabled,
+            modifier = Modifier.onGloballyPositioned { row -> row.boundsInWindow().let { onPlaceInkSwitch(Offset(it.right - it.height * 0.45f, it.center.y)) } },
         )
         SettingsDivider()
         // Resolve string resources once, then remember the resulting
@@ -78,12 +86,16 @@ fun AtmosphereCard(
             AppearanceMode.Constellation ->
                 stringResource(R.string.settings_appearance_constellation)
         }
-        SettingNavRow(
-            label = stringResource(R.string.settings_appearance_label),
-            detail = modeLabel,
-            onClick = { onAction(SettingsAction.OpenAppearance) },
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (themes != null) {
+            themes()
+        } else {
+            SettingNavRow(
+                label = stringResource(R.string.settings_appearance_label),
+                detail = modeLabel,
+                onClick = { onAction(SettingsAction.OpenAppearance) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         SettingsDivider()
         SettingToggle(
             label = stringResource(R.string.settings_sounds_label),

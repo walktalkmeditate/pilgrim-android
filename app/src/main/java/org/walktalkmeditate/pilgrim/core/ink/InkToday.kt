@@ -80,6 +80,13 @@ internal data class InkToday(
     val end: Double get() = landTop + 110
     val windowCount: Int get() = ceil(end / EmakiCanvas.H).toInt()
 
+    /** Where its water lies. */
+    val waterY: Double get() = room.stand - 262
+    val waterTilt: Double get() = if (water?.isLoop == true) 0.24 else 0.36
+
+    /** Where what a walk left stands: beside the trail, near and far. */
+    class Spot(val x: Double, val down: Double, val height: Double)
+
     /** 1 at night, 0 by day. */
     val night: Double = 1 - smoothstep(-9.0, -3.0, sunElevation)
 
@@ -108,6 +115,10 @@ internal data class InkToday(
     private fun becomesLand(y: Double) = smoothstep(room.stand + 56, min(room.stand + 556, room.foot - 30), y)
 
     companion object {
+        const val WATER_X = 700.0
+        const val WATER_WIDTH = 340.0
+        val SPOTS = listOf(Spot(878.0, -55.0, 235.0), Spot(140.0, -165.0, 215.0))
+
         /** Without walks, or when they could not be read, it is this hour over bare land. */
         fun of(
             roll: EmakiRoll?, land: InkLand?, paper: InkPaper, mode: WalkMode, room: Room, now: Instant,

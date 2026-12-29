@@ -95,7 +95,7 @@ internal class InkLand private constructor(
     fun wordsMiddle(place: Place): Double {
         if (place.hasWater) return place.x
         val bends = (-70..70 step 35).map { trail(place.up + it) }
-        return if (place.isLeft) bends.min() - 178 else bends.max() + 178
+        return if (place.isLeft) max(bends.min() - 200, 165.0) else min(bends.max() + 200, 835.0)
     }
 
     /**
@@ -192,6 +192,21 @@ internal class InkLand private constructor(
             birds = beside.asReversed().mapNotNull(::birds).filter { shows(it.up, above = 300.0, below = 300.0) },
         )
     }
+
+    // What moves
+
+    /** Every water, as it is painted. */
+    fun waters(): List<InkPage.Water> =
+        places.mapNotNull { place -> painted[place.walk.id]?.let { InkPage.Water(place.x, place.up, place.width, dayOfYear = 0.0, walk = it) } }
+
+    fun lanterns(): List<InkPage.Light> =
+        places.indices.filter { places[it].trace?.kind == InkTrace.Kind.LANTERN }.mapNotNull { mark(it, dayOfYear = 0.0)?.light }
+
+    /** The season at a height, as a day of the northern year. */
+    fun day(up: Double): Double? = (moons.firstOrNull { it.top >= up } ?: moons.lastOrNull())?.dayOfYear
+
+    /** Heights of the walks that followed somebody. */
+    val honored: List<Double> = places.filter { it.walk.isHonor && !it.walk.isReleased }.map { it.up }
 
     companion object {
         const val HEADROOM = 600.0

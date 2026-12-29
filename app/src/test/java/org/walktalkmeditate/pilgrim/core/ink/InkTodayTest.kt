@@ -137,7 +137,7 @@ class InkTodayTest {
     @Test
     fun `the walker has every step and nothing behind`() {
         val frames = InkWalker.paint(InkPaper.LIGHT, isNight = false)
-        assertEquals(9, frames.size)
+        assertEquals(12, frames.size)
         for (frame in frames) assertEquals(0, Color.alpha(frame.getPixel(3, 3)))
     }
 

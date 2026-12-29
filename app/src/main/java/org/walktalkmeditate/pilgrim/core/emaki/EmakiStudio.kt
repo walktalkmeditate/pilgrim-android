@@ -50,7 +50,7 @@ internal class EmakiStudio(
         val paint: (EmakiComposition, () -> Boolean) -> EmakiPainting?,
         val resting: StateFlow<Boolean>,
         val paintPage: (InkPage, () -> Boolean) -> Bitmap? = InkPainter::paint,
-        val paintScene: (InkScene, () -> Boolean) -> Bitmap? = { scene, isWanted -> InkPainter.paint(scene, isWanted) },
+        val paintScene: (InkScene, Boolean, () -> Boolean) -> Bitmap? = { scene, isBare, isWanted -> InkPainter.paint(scene, isBare, isWanted) },
         val paintToday: (InkToday, Int, () -> Boolean) -> Bitmap? = { today, window, isWanted -> InkPainter.paint(today, window, isWanted) },
         val shared: suspend () -> Set<String> = { emptySet() },
         val paintBranch: (InkBranch.Season, Boolean) -> InkBranch.Picture = InkBranch::picture,
@@ -135,9 +135,9 @@ internal class EmakiStudio(
      * Null when it is no longer wanted, or there is no memory for it. It is
      * not kept: it takes a moment, and only one is ever looked at.
      */
-    suspend fun image(scene: InkScene): Bitmap? = atWork { isWanted ->
+    suspend fun image(scene: InkScene, isBare: Boolean = false): Bitmap? = atWork { isWanted ->
         try {
-            sources.paintScene(scene, isWanted)
+            sources.paintScene(scene, isBare, isWanted)
         } catch (_: OutOfMemoryError) {
             null
         }

@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -74,7 +75,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.times
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import kotlin.math.max
@@ -85,6 +88,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiCanvas
+import org.walktalkmeditate.pilgrim.core.ink.InkAir
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.core.ink.InkLand
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
@@ -99,8 +103,6 @@ import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
 import org.walktalkmeditate.pilgrim.ui.home.GoshuinFab
 import org.walktalkmeditate.pilgrim.ui.home.scroll.HapticEvent
 import org.walktalkmeditate.pilgrim.ui.home.scroll.JournalHapticDispatcher
-import org.walktalkmeditate.pilgrim.ui.theme.LocalIsConstellation
-import org.walktalkmeditate.pilgrim.ui.theme.LocalPilgrimDarkTheme
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
 
@@ -133,12 +135,7 @@ internal fun InkWorldScreen(
     val changes by viewModel.changes.collectAsStateWithLifecycle()
     val units by viewModel.units.collectAsStateWithLifecycle()
     val seal by viewModel.seal.collectAsStateWithLifecycle()
-    val isDark = LocalPilgrimDarkTheme.current
-    val paper = when {
-        LocalIsConstellation.current -> InkPaper.CONSTELLATION
-        isDark -> InkPaper.DARK
-        else -> InkPaper.LIGHT
-    }
+    val paper = inkPaper()
     val stretch = inkStretch(LocalDensity.current.fontScale)
     val scope = rememberCoroutineScope()
     val isStill = LocalReduceMotion.current
@@ -207,6 +204,9 @@ internal fun InkWorldScreen(
         }
         val steps = remember(isStill) { InkSteps(isStill) }
         val isTouched = remember { mutableStateOf(false) }
+        val beat = remember { InkBeat() }
+        val prints = remember { InkPrints() }
+        val isSaving by isSavingPower()
 
         val hasLand = land != null
         var before by remember { mutableStateOf<InkSide?>(null) }
@@ -228,7 +228,14 @@ internal fun InkWorldScreen(
             var last = ride.position
             snapshotFlow { ride.position }.collect { position ->
                 val today = path.shown ?: path.today
-                if (today != null) steps.stand(way.walker(position), way) { inkTrail(it, today, land) }
+                if (position != last) beat.touch()
+                if (today != null) {
+                    val feet = way.walker(position)
+                    val trail = { y: Double -> inkTrail(y, today, land) }
+                    steps.stand(feet, way, trail)
+                    val day = if (feet < today.end) today.dayOfYear else land?.day(today.up(feet))
+                    if (!isStill && day != null && InkAir.of(day, isDark = false) == InkAir.SNOW) prints.pass(feet, System.nanoTime() / 1e9, trail)
+                }
                 // The hand moves the branch by itself, and the ride has none.
                 if (ride.isRiding) hanging.push(position - last)
                 last = position
@@ -257,7 +264,8 @@ internal fun InkWorldScreen(
                 opened.value = uuid
             }
             InkPathPainting(path, { ride.position }, unitPx)
-            InkWalkerView(path, land, way, steps, { ride.position }, unitPx)
+            InkLife(beat, prints, land, path.shown ?: path.today, paper, landTop = room.foot + room.clock, { ride.position }, unitPx)
+            InkWalkerView(path, land, way, steps, beat, { ride.position }, unitPx)
             val isOnPath by remember(ride, way) { derivedStateOf { way.strength(ride.position) > 0 } }
             if (isOnPath) {
                 Box(
@@ -275,6 +283,10 @@ internal fun InkWorldScreen(
                 }
             }
         }
+        val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+        InkBeating(beat, isWanted = !isStill && !isSaving && side != null && lifecycle == Lifecycle.State.RESUMED && (side == InkSide.PATH || opened.value == null)) {
+            steps.pass(it, isMoving = list.isScrollInProgress || isTouched.value, isOnPath = ride.position < way.journal * 0.9)
+        }
         val isNear by remember(ride, way) { derivedStateOf { ride.position < way.journal * 0.7 } }
         val isPathSeen = isNear && if (land == null) lastSide == InkSide.PATH else opened.value == null || lastSide == InkSide.PATH
         val isDarkAbove = path.shown?.takeIf { isPathSeen }?.isDarkAbove ?: (paper != InkPaper.LIGHT)
@@ -286,7 +298,7 @@ internal fun InkWorldScreen(
             val picture by produceState<InkBranchPicture?>(null, season, paper) { value = viewModel.branch(season, isNight = paper != InkPaper.LIGHT) }
             if (isInJournal) {
                 InkBranchView(
-                    hanging, picture, seal, onOpenSeals = onEnterGoshuin,
+                    hanging, picture, seal, hasAir = { beat.strength > 0 }, onOpenSeals = onEnterGoshuin,
                     Modifier.padding(bottom = bar).graphicsLayer { alpha = way.arrived(ride.position).toFloat() },
                 )
             }
@@ -358,7 +370,7 @@ private fun WithoutLand(phase: InkJournal.Phase, paper: InkPaper, seals: @Compos
 private val BAR = 72.dp
 
 /** The app keeps every screen between the bars. The land goes on behind them. */
-private fun Modifier.behindBars(bars: PaddingValues) = layout { measurable, constraints ->
+internal fun Modifier.behindBars(bars: PaddingValues) = layout { measurable, constraints ->
     val top = bars.calculateTopPadding().roundToPx()
     val bottom = bars.calculateBottomPadding().roundToPx()
     val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = constraints.maxHeight + top + bottom))

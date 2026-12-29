@@ -79,6 +79,8 @@ internal class InkHanging(private val isStill: Boolean) {
     var lift by mutableDoubleStateOf(0.0)
         private set
 
+    val hangsStill: Boolean get() = sway.isStill
+
     /** False where the branch must lie over words, which are then read through it. */
     var isClear by mutableStateOf(true)
         private set
@@ -115,9 +117,11 @@ internal class InkHanging(private val isStill: Boolean) {
         }
     }
 
-    suspend fun breezes() {
+    /** While [hasAir], like everything else that moves by itself. */
+    suspend fun breezes(hasAir: () -> Boolean) {
         while (!isStill) {
             delay(14_000)
+            if (!hasAir()) continue
             if (sway.isStill) sway.breeze()
             awake.trySend(Unit)
         }
@@ -135,9 +139,16 @@ internal class InkBranchPicture(val leaves: ImageBitmap, val wood: ImageBitmap)
  * Ported from `Pilgrim/Scenes/Ink/InkBranchView.swift`.
  */
 @Composable
-internal fun InkBranchView(hanging: InkHanging, picture: InkBranchPicture?, seal: SealSpec?, onOpenSeals: () -> Unit, modifier: Modifier = Modifier) {
+internal fun InkBranchView(
+    hanging: InkHanging,
+    picture: InkBranchPicture?,
+    seal: SealSpec?,
+    hasAir: () -> Boolean,
+    onOpenSeals: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     LaunchedEffect(hanging) { hanging.run() }
-    LaunchedEffect(hanging) { hanging.breezes() }
+    LaunchedEffect(hanging) { hanging.breezes(hasAir) }
     val strength by animateFloatAsState(if (hanging.isClear) 1f else 0.3f, tween(400), label = "branch")
     BoxWithConstraints(modifier.fillMaxSize()) {
         val unit = maxWidth / EmakiCanvas.WIDTH

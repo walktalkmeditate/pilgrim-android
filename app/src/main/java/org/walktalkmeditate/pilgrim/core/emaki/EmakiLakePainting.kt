@@ -121,7 +121,7 @@ private fun floats(x: Double, y: Double, outline: List<EmakiPoint>, halfWidth: D
     return if (halfWidth != null) nearest < halfWidth - shore else isInside && nearest > shore
 }
 
-private fun shore(route: List<List<Double>>, x: Double, y: Double, width: Double, tilt: Double): List<EmakiPoint> {
+internal fun shore(route: List<List<Double>>, x: Double, y: Double, width: Double, tilt: Double): List<EmakiPoint> {
     if (route.isEmpty()) return emptyList()
     val left = route.minOf { it[0] }
     val top = route.minOf { it[1] }
@@ -134,7 +134,7 @@ private fun shore(route: List<List<Double>>, x: Double, y: Double, width: Double
 }
 
 /** Keeps the line's proportions, and lays its longer side across the page. */
-private fun middleLine(route: List<List<Double>>, x: Double, y: Double, width: Double, tilt: Double): List<EmakiPoint> {
+internal fun middleLine(route: List<List<Double>>, x: Double, y: Double, width: Double, tilt: Double): List<EmakiPoint> {
     if (route.isEmpty()) return emptyList()
     val left = route.minOf { it[0] }
     val right = route.maxOf { it[0] }

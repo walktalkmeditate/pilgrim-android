@@ -61,10 +61,13 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiCanvas
+import org.walktalkmeditate.pilgrim.core.emaki.smoothstep
 import org.walktalkmeditate.pilgrim.core.ink.InkLand
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
+import org.walktalkmeditate.pilgrim.core.ink.InkRest
 import org.walktalkmeditate.pilgrim.core.ink.InkToday
 import org.walktalkmeditate.pilgrim.core.ink.InkWalker
 import org.walktalkmeditate.pilgrim.core.ink.InkWay
@@ -88,6 +91,7 @@ internal class InkSteps(private val isStill: Boolean) {
         private set
     private var pace = 0.0
     private var before: Double? = null
+    private val resting = InkRest()
 
     /** Their feet are at [feet] now. */
     fun stand(feet: Double, way: InkWay, trail: (Double) -> Double) {
@@ -105,6 +109,12 @@ internal class InkSteps(private val isStill: Boolean) {
     fun rest() {
         picture = 0
         isTurned = false
+    }
+
+    /** [seconds] went by. */
+    fun pass(seconds: Double, isMoving: Boolean, isOnPath: Boolean) {
+        resting.pass(seconds, isMoving, isOnPath)
+        if (!isMoving) picture = resting.picture.let { if (it == 0) 0 else InkWalker.STEPS + it }
     }
 }
 
@@ -154,7 +164,7 @@ internal fun InkPathPainting(state: InkPath.State, position: () -> Double, unit:
 
 /** The one who walks, from Path through the whole Journal. */
 @Composable
-internal fun InkWalkerView(state: InkPath.State, land: InkLand?, way: InkWay, steps: InkSteps, position: () -> Double, unit: Float) {
+internal fun InkWalkerView(state: InkPath.State, land: InkLand?, way: InkWay, steps: InkSteps, beat: InkBeat, position: () -> Double, unit: Float) {
     val today = state.shown ?: state.today ?: return
     if (state.here.isEmpty()) return
     val here = remember(state.here) { state.here.map { it.asImageBitmap() } }
@@ -167,17 +177,30 @@ internal fun InkWalkerView(state: InkPath.State, land: InkLand?, way: InkWay, st
         val height = (way.walkerHeight(at) * unit).toFloat()
         val lantern = if (today.sunElevation < 0) (1 - at / way.journal * 1.4).coerceIn(0.0, 1.0).toFloat() else 0f
         if (lantern > 0) drawLantern(Offset(x + height * 0.28f * (if (steps.isTurned) -1 else 1), y - height * 0.39f), height * 0.55f, lantern)
-        val figure = (if (at < way.journal / 2) here else below)[steps.picture]
-        val scale = height / InkWalker.HEIGHT.toFloat()
-        withTransform({
-            translate(x, y)
-            if (steps.isTurned) scale(-1f, 1f, Offset.Zero)
-        }) {
-            drawImage(
-                figure, dstOffset = IntOffset((-InkWalker.FEET.x * scale).roundToInt(), (-InkWalker.FEET.y * scale).roundToInt()),
-                dstSize = IntSize((InkWalker.WIDE * scale).roundToInt(), (InkWalker.TALL * scale).roundToInt()), filterQuality = FilterQuality.Medium,
-            )
+        // Beside a walk that followed somebody there are two of them. The other one turns off after it.
+        val company = if (land == null) 0.0 else 1 - smoothstep(130.0, 260.0, land.honored.minOfOrNull { abs(it - today.up(feet)) } ?: 1000.0)
+        if (company > 0) {
+            val there = feet - 66
+            val beside = (inkTrail(there, today, land) + 70 * (1 - company)) * unit
+            val picture = if (steps.picture in 1..InkWalker.STEPS) 1 + (steps.picture + 2) % InkWalker.STEPS else steps.picture
+            drawFigure(below[picture], Offset(beside.toFloat(), ((there - at) * unit).toFloat()), 112 * unit, steps.isTurned, 1f, company.toFloat())
         }
+        val isWalking = steps.picture in 1..InkWalker.STEPS
+        val breath = if (isWalking || beat.strength == 0.0) 1f else 1 + 0.007f * sin(beat.time * 1.1).toFloat()
+        drawFigure((if (at < way.journal / 2) here else below)[steps.picture], Offset(x, y), height, steps.isTurned, breath, 1f)
+    }
+}
+
+private fun DrawScope.drawFigure(figure: ImageBitmap, feet: Offset, height: Float, isTurned: Boolean, breath: Float, alpha: Float) {
+    val scale = height / InkWalker.HEIGHT.toFloat()
+    withTransform({
+        translate(feet.x, feet.y)
+        scale(if (isTurned) -1f else 1f, breath, Offset.Zero)
+    }) {
+        drawImage(
+            figure, dstOffset = IntOffset((-InkWalker.FEET.x * scale).roundToInt(), (-InkWalker.FEET.y * scale).roundToInt()),
+            dstSize = IntSize((InkWalker.WIDE * scale).roundToInt(), (InkWalker.TALL * scale).roundToInt()), alpha = alpha, filterQuality = FilterQuality.Medium,
+        )
     }
 }
 

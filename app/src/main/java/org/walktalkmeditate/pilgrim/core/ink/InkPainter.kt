@@ -14,7 +14,6 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiRidge
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiRiverPoint
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiSetting
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStage
-import org.walktalkmeditate.pilgrim.core.emaki.clamp
 import org.walktalkmeditate.pilgrim.core.emaki.paintBirds
 import org.walktalkmeditate.pilgrim.core.emaki.paintDot
 import org.walktalkmeditate.pilgrim.core.emaki.paintFlow
@@ -90,12 +89,7 @@ internal object InkPainter {
     }
 
     private fun EmakiStage.paint(water: InkPage.Water, page: InkPage, tone: Double) {
-        val xs = water.walk.route.map { it[0] }
-        val ys = water.walk.route.map { it[1] }
-        val across = (xs.maxOrNull() ?: 0.0) - (xs.minOrNull() ?: 0.0)
-        val down = (ys.maxOrNull() ?: 0.0) - (ys.minOrNull() ?: 0.0)
-        // A loop keeps the proportions it was walked in, a little flattened, as land is from a hill.
-        val tilt = if (water.walk.isLoop) clamp(if (across > 0) down / across * 0.8 else 0.5, 0.2, 0.75) else 0.8
+        val tilt = water.tilt
         val y = page.top - water.up
         if (!water.walk.isLoop) {
             paintLake(water.walk, x = water.x, y = y, width = water.width, tilt = tilt, depth = if (water.visits < 3) 0.5 else 0.8, tone = tone)
