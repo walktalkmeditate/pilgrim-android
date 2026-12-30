@@ -10,6 +10,7 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.createBitmap
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
+import org.walktalkmeditate.pilgrim.core.ink.InkFilm
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
 import org.walktalkmeditate.pilgrim.core.ink.InkYear
 
@@ -67,6 +69,31 @@ internal class InkYears(private val journal: InkJournal, private val studio: Ema
             mutable.update { it.copy(pictures = it.pictures + (number to picture)) }
         }
         mutable.update { it.copy(finished = it.finished + number) }
+    }
+
+    /** The walker for the film, painted when somebody first wants to see one. */
+    private val figures = mutableMapOf<InkPaper, List<Bitmap>>()
+
+    suspend fun film(context: Context, number: Int, paper: InkPaper, words: String?): InkFilmPainter? {
+        val now = state.value
+        val year = now.years[number] ?: return null
+        val picture = now.pictures[number]?.takeIf { number in now.finished } ?: return null
+        val walker = figures[paper] ?: ((studio.walker(paper, isNight = false) ?: return null) + (studio.greeting(paper, isNight = false) ?: return null)).also { figures[paper] = it }
+        return withContext(Dispatchers.Default) {
+            try {
+                InkFilmPainter(context, InkFilm(year), picture, walker, paper, words)
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+        }
+    }
+
+    /** Null when it could not be written, or a walk has gone in the meantime. */
+    suspend fun file(context: Context, painter: InkFilmPainter, onPart: (Double) -> Unit): File? {
+        val edition = journal.roll?.edition ?: return null
+        val passing = File(context.cacheDir, "film-${UUID.randomUUID()}.mp4")
+        if (!InkFilmWriter.write(painter, passing, onPart = onPart)) return null
+        return studio.shelf.shareFilm(passing, "Pilgrim ${painter.film.year.year}", edition)
     }
 
     /** Written where archiving a walk also deletes it. The words are the walker's to add. */

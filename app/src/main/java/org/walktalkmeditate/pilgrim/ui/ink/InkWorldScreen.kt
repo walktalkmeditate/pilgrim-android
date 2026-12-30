@@ -454,7 +454,7 @@ internal fun InkWorldScreen(
         }
         year?.let { first ->
             val years = remember(land != null) { viewModel.years() }
-            if (journal.roll != null) InkYearsDialog(years, state.edition, first, paper, units, onClose = { year = null })
+            if (journal.roll != null) InkYearsDialog(years, state.edition, first, paper, units, ambience = remember { InkAmbience(InkSilence(viewModel.audio) { audible.value }, viewModel::sound, usual = { viewModel.soundscapeVolume }) }, onClose = { year = null })
         }
         val isMisty by remember { derivedStateOf { underWay.mist.value > 0f } }
         if (isMisty) {

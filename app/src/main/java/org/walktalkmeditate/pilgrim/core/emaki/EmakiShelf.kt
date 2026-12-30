@@ -149,6 +149,18 @@ class EmakiShelf internal constructor(
         return file.takeIf { write(png, it, edition) }
     }
 
+    /** Takes a film that was written elsewhere in the meantime. Null when a walk has gone since then, and the film with it. */
+    internal fun shareFilm(film: File, name: String, edition: Int): File? = synchronized(lock) {
+        val file = File(folder, "$SHARED/$name.mp4")
+        if (edition != forgettings) {
+            film.delete()
+            return null
+        }
+        file.parentFile?.mkdirs()
+        file.delete()
+        file.takeIf { film.renameTo(it) }
+    }
+
     // The home screen
 
     /** Does [work] unless something was forgotten since [edition]. What it leaves there could still show it. */

@@ -37,10 +37,11 @@ internal object EtegamiShareIntentFactory {
         context: Context,
         pngFile: File,
         chooserTitle: CharSequence,
+        mime: String = "image/png",
     ): Intent {
         val authority = context.packageName + AUTHORITY_SUFFIX
         val uri: Uri = FileProvider.getUriForFile(context, authority, pngFile)
-        return buildFromUri(uri, pngFile.name, chooserTitle)
+        return buildFromUri(uri, pngFile.name, chooserTitle, mime)
     }
 
     /**
@@ -53,9 +54,10 @@ internal object EtegamiShareIntentFactory {
         uri: Uri,
         displayName: String,
         chooserTitle: CharSequence,
+        mime: String = "image/png",
     ): Intent {
         val send = Intent(Intent.ACTION_SEND).apply {
-            type = "image/png"
+            type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
             clipData = ClipData.newRawUri(displayName, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

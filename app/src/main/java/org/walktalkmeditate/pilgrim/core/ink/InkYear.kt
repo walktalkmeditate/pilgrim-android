@@ -48,6 +48,12 @@ internal data class InkYear(val year: Int, val moons: List<Moon>, val sunElevati
     /** A short year begins higher up, and the empty land is below it. */
     private fun bottom(number: Int): Double = height - HEAD - (moons.size - number) * BAND
 
+    /** Where the land of a moon begins. */
+    fun foot(number: Int): Double = bottom(number)
+
+    /** Where its trail goes over the last mountain. */
+    val passes: List<InkPage.Pass> get() = listOfNotNull(moons.lastOrNull()?.let { InkPage.Pass(up = height - 240, x = if (it.index % 2 != 0) 742.0 else 262.0) })
+
     /** Pages as those of the land, from the bottom up. */
     fun pages(paper: InkPaper): List<InkPage> {
         val last = moons.lastOrNull() ?: return emptyList()
@@ -64,7 +70,8 @@ internal data class InkYear(val year: Int, val moons: List<Moon>, val sunElevati
                 birds = all.mapNotNull(::birds),
                 rares = all.mapNotNull { index ->
                     val rule = moons[index].rule?.takeIf { it != EmakiRule.NO_WALKS } ?: return@mapNotNull null
-                    InkPage.Rare(rule, foot = bottom(index), top = if (index == moons.lastIndex) height else bottom(index) + BAND)
+                    InkPage.Rare(rule, foot = bottom(index), // The last one ends far above the picture, or its ink would fade toward the upper edge.
+                        top = if (index == moons.lastIndex) height + 400 else bottom(index) + BAND)
                 },
             )
         }
