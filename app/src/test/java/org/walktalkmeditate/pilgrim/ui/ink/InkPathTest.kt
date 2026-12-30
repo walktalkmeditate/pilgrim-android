@@ -140,7 +140,7 @@ class InkPathTest {
         path.refresh()
         path.rest()
         val before = fakes.windows.size
-        path.refresh()
+        path.resume()
         until { fakes.windows.size >= before + 6 }
         until { path.state.value.shown?.sunElevation == path.state.value.today?.sunElevation }
     }
@@ -193,5 +193,21 @@ class InkPathTest {
         fakes.fails = true
         fakes.shelf.forget(listOf(now))
         until { path.state.value.images.isEmpty() }
+    }
+
+    @Test
+    fun `while nobody looks nothing is painted, whatever changes`() = test { path, journal ->
+        journal.open(now)
+        until { path.state.value.images.size == 3 }
+        path.rest()
+        val before = fakes.windows.size
+        now = EmakiWalks.hour(23.0, day = 20, moon = 334)
+        fakes.walks += EmakiWalks.walk(now.minusSeconds(3600)) { copy(line = EmakiWalks.loop, km = 30.0) }
+        journal.open(now)
+        path.refresh()
+        delay(200)
+        assertEquals(before, fakes.windows.size)
+        path.resume()
+        until { path.state.value.shown?.water?.km == 30.0 }
     }
 }
