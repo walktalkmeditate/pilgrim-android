@@ -41,6 +41,7 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import java.io.File
 import java.time.Instant
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
@@ -114,7 +115,7 @@ internal class InkHomeWidget(
             val home = InkHomeSize.of(wide, high)
             if (wide <= 0 || high <= 0) return@withContext null
             val isOwn = InkHomePicture(keeper.home, own, isDark).isReady(home)
-            val note = if (isOwn) own else plain.note.copy(latitude = own.latitude, longitude = own.longitude, isSouthern = isSouthern(), walkingSince = own.walkingSince)
+            val note = if (isOwn) own else plain.note.copy(latitude = own.latitude, longitude = own.longitude, isSouthern = own.latitude?.let { it < 0 } ?: isSouthern(), walkingSince = own.walkingSince)
             val picture = InkHomePicture(if (isOwn) keeper.home else plain, note, isDark)
             val moment = InkHomeMoment.of(now(), note)
             val window = InkHomeWindow(home, high.toDouble() / wide, moment.walker)
@@ -169,6 +170,11 @@ internal class InkHomeWidget(
             val manager = GlanceAppWidgetManager(context)
             return manager.getGlanceIds(PilgrimWidget::class.java).flatMap { manager.getAppWidgetSizes(it) }
                 .mapTo(HashSet()) { InkHomeSize.of(it.width.value, it.height.value) }
+        }
+
+        /** Up to 2.2 the widget wrote down the last walk's distance and time. Nobody would delete that with the walk any more. */
+        fun forgetNumbers(context: Context) {
+            File(context.filesDir, "datastore/widget_state.preferences_pb").delete()
         }
 
         /** Draws every widget again, and on the hour from now on. */

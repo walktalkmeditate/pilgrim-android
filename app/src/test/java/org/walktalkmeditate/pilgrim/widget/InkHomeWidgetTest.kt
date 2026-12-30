@@ -96,6 +96,21 @@ class InkHomeWidgetTest {
     }
 
     @Test
+    fun `the place of the last walk decides which side of the moon is lit`() {
+        val north = checkNotNull(draw(medium)).image
+        keeper.home.change { it.copy(latitude = -34.0, longitude = 0.0) }
+        assertFalse(north.sameAs(checkNotNull(draw(medium)).image))
+    }
+
+    @Test
+    fun `the numbers that an earlier widget kept are gone`() {
+        val kept = File(context.filesDir, "datastore/widget_state.preferences_pb").apply { parentFile?.mkdirs(); writeText("a walk") }
+        InkHomeWidget.forgetNumbers(context)
+        assertFalse(kept.exists())
+        InkHomeWidget.forgetNumbers(context)
+    }
+
+    @Test
     fun `the land that comes with the app is there in every size, on both papers`() {
         val plain = InkHomeShelf.plain(context.assets)
         for (size in InkHomeSize.entries) {

@@ -21,15 +21,15 @@ import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.audio.MeditationBellObserver
 import org.walktalkmeditate.pilgrim.audio.OrphanSweeperScheduler
 import org.walktalkmeditate.pilgrim.audio.honor.ShareIdRedactingMedia3Logger
+import org.walktalkmeditate.pilgrim.audio.voiceguide.VoiceGuideOrchestrator
 import org.walktalkmeditate.pilgrim.core.flags.ReleaseFlags
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
 import org.walktalkmeditate.pilgrim.core.ink.InkWallKeeper
-import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesSeeder
-import org.walktalkmeditate.pilgrim.audio.voiceguide.VoiceGuideOrchestrator
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepoScope
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
 import org.walktalkmeditate.pilgrim.data.collective.routes.CollectiveRouteCatalogService
 import org.walktalkmeditate.pilgrim.data.launcher.IconSwitcher
+import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesSeeder
 import org.walktalkmeditate.pilgrim.data.soundscape.SoundscapeAutoDownloadObserver
 import org.walktalkmeditate.pilgrim.data.voiceguide.VoiceGuideDownloadObserver
 import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsBackfillCoordinator
@@ -288,10 +288,15 @@ class PilgrimApp : Application(), Configuration.Provider {
         val inkHome = inkHomeKeeperProvider.get()
         val inkHomeScope = walkFinalizationScopeProvider.get()
         inkHomeScope.launch {
-            val walks = walkRepositoryProvider.get().observeActiveWalk().map { walk -> walk?.startTimestamp?.let(Instant::ofEpochMilli) }
-            inkHome.follow(walks, inkPreferencesProvider.get().isOn)
+            val walks = walkRepositoryProvider.get()
+            val active = walks.observeActiveWalk().map { walk -> walk?.startTimestamp?.let(Instant::ofEpochMilli) }
+            val finished = walks.observeAllWalks().map { all -> all.filter { it.endTimestamp != null }.map { it.id } }
+            inkHome.follow(active, inkPreferencesProvider.get().isOn, finished) {
+                walks.lastStart()?.let { InkHomeKeeper.Place(it.latitude, it.longitude) }
+            }
         }
         InkHomeWidget.followPaper(this, inkHome, inkHomeScope)
+        inkHomeScope.launch(Dispatchers.IO) { InkHomeWidget.forgetNumbers(this@PilgrimApp) }
 
         // Force Hilt to instantiate the walk-lifecycle observer so
         // its `init { scope.launch { ... } }` block subscribes to the

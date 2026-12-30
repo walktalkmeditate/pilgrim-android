@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
@@ -60,8 +61,17 @@ internal class InkHomeKeeper(
     /** Ink may be switched off while a painting is on its way. */
     @Volatile private var isOff = false
 
-    /** For as long as the app lives, with or without a screen. [walks] is when the walk began that is on now. */
-    suspend fun follow(walks: Flow<Instant?>, isInk: Flow<Boolean>) = coroutineScope {
+    /** Where a walk began. */
+    data class Place(val latitude: Double, val longitude: Double)
+
+    /**
+     * For as long as the app lives, with or without a screen.
+     *
+     * @param walks when the walk began that is on now.
+     * @param finished changes with the walks that are over, and [place] is where the last of them began.
+     */
+    suspend fun follow(walks: Flow<Instant?>, isInk: Flow<Boolean>, finished: Flow<Any?>, place: suspend () -> Place?) = coroutineScope {
+        launch { combine(finished.distinctUntilChanged(), shelf.forgotten) { _, _ -> }.collect { walked(place()) } }
         launch { walks.distinctUntilChanged().collect(::walk) }
         launch {
             isInk.collect { isOn ->
@@ -82,6 +92,15 @@ internal class InkHomeKeeper(
     /** With Ink off the widget has the land that comes with the app, at once. */
     suspend fun turnOff() {
         if (home.change { it.copy(isOn = false) }) change()
+    }
+
+    /** With Ink off nothing else says so, and the evening of the land that comes with the app would be that of a clock. */
+    private suspend fun walked(place: Place?) {
+        val isChanged = home.change {
+            if (place == null) return@change it.copy(latitude = null, longitude = null)
+            it.copy(latitude = rounded(place.latitude), longitude = rounded(place.longitude), isSouthern = place.latitude < 0)
+        }
+        if (isChanged) change()
     }
 
     /** The walker is with their person from [since] until this is called without it. */
@@ -140,7 +159,7 @@ internal class InkHomeKeeper(
                 if (isOff) return@change before
                 before.copy(
                     isOn = true, paper = papers.first.key, darkPaper = papers.second.key, land = key, lanterns = lanterns, reflections = reflections,
-                    latitude = last?.latitude?.roundToInt()?.toDouble(), longitude = last?.longitude?.roundToInt()?.toDouble(),
+                    latitude = last?.latitude?.let(::rounded), longitude = last?.longitude?.let(::rounded),
                     isSouthern = last?.latitude?.let { it < 0 } ?: (roll.book.wishes.hemisphere == Hemisphere.Southern),
                 )
             }
@@ -174,6 +193,9 @@ internal class InkHomeKeeper(
 
     companion object {
         private const val QUALITY = 88
+
+        /** To a degree: enough for sunrise, and no more. */
+        private fun rounded(degrees: Double) = degrees.roundToInt().toDouble()
 
         /** The coming two months. By then the app has been open again, or the widget is just without lanterns. */
         fun lanterns(walks: List<EmakiWalk>, now: Instant, zone: ZoneId = ZoneId.systemDefault()): Map<String, String> = buildMap {

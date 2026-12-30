@@ -213,13 +213,34 @@ class InkHomeKeeperTest {
         assertEquals(before, reloads)
     }
 
+    /** The land that comes with the app has its own evening, too, and that depends on where somebody walks. */
+    @Test
+    fun `with Ink off it still knows where the last walk was`() = runBlocking {
+        val finished = MutableStateFlow(1)
+        var place: InkHomeKeeper.Place? = InkHomeKeeper.Place(-33.87, 151.21)
+        val keeper = keeper()
+        val following = launch { keeper.follow(MutableStateFlow(null), MutableStateFlow(false), finished) { place } }
+        withTimeout(10_000) { while (shelf.note.latitude != -34.0) delay(10) }
+        assertEquals(151.0, shelf.note.longitude)
+        assertTrue(shelf.note.isSouthern)
+        assertFalse(shelf.note.isOn)
+        place = InkHomeKeeper.Place(52.52, 13.4)
+        finished.value = 2
+        withTimeout(10_000) { while (shelf.note.latitude != 53.0) delay(10) }
+        assertFalse(shelf.note.isSouthern)
+        place = null
+        fakes.shelf.forget(listOf(now))
+        withTimeout(10_000) { while (shelf.note.latitude != null) delay(10) }
+        following.cancel()
+    }
+
     @Test
     fun `it follows walks, Ink and what is forgotten without a screen`() = runBlocking {
         val walks = MutableStateFlow<Instant?>(null)
         val isInk = MutableStateFlow(true)
         val keeper = keeper()
         keeper.refresh()
-        val following = launch { keeper.follow(walks, isInk) }
+        val following = launch { keeper.follow(walks, isInk, MutableStateFlow(0)) { null } }
         suspend fun changed(work: () -> Unit) {
             val before = keeper.changes.value
             work()

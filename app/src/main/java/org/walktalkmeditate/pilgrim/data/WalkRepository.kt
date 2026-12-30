@@ -71,6 +71,10 @@ open class WalkRepository @Inject constructor(
 ) {
     fun observeAllWalks(): Flow<List<Walk>> = walkDao.observeAll()
 
+    /** Where the latest walk began that is over and still has a route. */
+    suspend fun lastStart(): RouteDataSample? =
+        allWalks().filter { it.endTimestamp != null }.sortedByDescending { it.startTimestamp }.firstNotNullOfOrNull { firstLocationSampleFor(it.id) }
+
     suspend fun allWalks(): List<Walk> = walkDao.getAll()
 
     suspend fun mostRecentFinishedWalk(): Walk? = walkDao.getMostRecentFinished()
