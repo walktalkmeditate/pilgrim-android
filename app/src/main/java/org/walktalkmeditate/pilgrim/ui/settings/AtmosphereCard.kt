@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.walktalkmeditate.pilgrim.R
@@ -46,6 +47,8 @@ fun AtmosphereCard(
     onPlaceInkSwitch: (Offset) -> Unit = {},
     /** With Ink on, the themes are chosen by their pictures. */
     themes: (@Composable () -> Unit)? = null,
+    /** With Ink on, Path can come onto the home screen. */
+    onOpenHome: (() -> Unit)? = null,
 ) {
     // `settingsCard()` bakes in both the 16dp horizontal screen indent
     // AND the 16dp card-internal padding (32dp total content-from-edge).
@@ -69,6 +72,9 @@ fun AtmosphereCard(
             onCheckedChange = onSetInkEnabled,
             modifier = Modifier.onGloballyPositioned { row -> row.boundsInWindow().let { onPlaceInkSwitch(Offset(it.right - it.height * 0.45f, it.center.y)) } },
         )
+        if (onOpenHome != null) {
+            SettingNavRow(label = stringResource(R.string.ink_home_title), onClick = onOpenHome, modifier = Modifier.fillMaxWidth().testTag("ink_home_row"))
+        }
         SettingsDivider()
         // Resolve string resources once, then remember the resulting
         // List<Pair<String, AppearanceMode>> so SingleChoiceSegmentedButtonRow

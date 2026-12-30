@@ -72,6 +72,7 @@ import org.walktalkmeditate.pilgrim.ui.ink.pictureOf
 import org.walktalkmeditate.pilgrim.ui.ink.findActivity
 import org.walktalkmeditate.pilgrim.ui.ink.LocalInkSwitch
 import org.walktalkmeditate.pilgrim.ui.ink.InkSwitchCover
+import org.walktalkmeditate.pilgrim.ui.ink.InkHomeAtWork
 import org.walktalkmeditate.pilgrim.ui.ink.InkSwitch
 import org.walktalkmeditate.pilgrim.ui.ink.InkColors
 import org.walktalkmeditate.pilgrim.ui.ink.InkPaperHere
@@ -300,6 +301,7 @@ fun PilgrimNavHost(
 
     val isInk by hiltViewModel<InkSwitchViewModel>().isOn.collectAsState()
     val isOnInkPaper = isInk == true && currentRoute in INK_PAPER_ROUTES
+    if (isInk == true) InkHomeAtWork()
     val landList = rememberLazyListState()
     val openedOnLand = rememberSaveable { mutableStateOf<String?>(null) }
     val rememberedOnLand = rememberSaveable { mutableStateOf<String?>(null) }
@@ -949,6 +951,12 @@ fun PilgrimNavHost(
                 if (currentRoute != Routes.HOME) {
                     navController.navigateToTab(Routes.HOME)
                 }
+            }
+            org.walktalkmeditate.pilgrim.widget.DeepLinkTarget.Path,
+            is org.walktalkmeditate.pilgrim.widget.DeepLinkTarget.Remembered -> {
+                if (currentRoute != Routes.PATH) navController.navigateToTab(Routes.PATH)
+                // The land opens it, as it does for a touch on the lantern on Path. Without Ink there is no land.
+                if (isInk != false) rememberedOnLand.value = (link as? org.walktalkmeditate.pilgrim.widget.DeepLinkTarget.Remembered)?.walk
             }
             org.walktalkmeditate.pilgrim.widget.DeepLinkTarget.ActiveWalk -> {
                 // Handled above; unreachable (kept for exhaustiveness).

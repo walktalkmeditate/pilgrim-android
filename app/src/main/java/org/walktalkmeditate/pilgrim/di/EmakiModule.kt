@@ -22,6 +22,7 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiReader
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiShelf
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWishes
+import org.walktalkmeditate.pilgrim.core.ink.InkHomeShelf
 import org.walktalkmeditate.pilgrim.data.pilgrim.ArchivedWalkRegistry
 import org.walktalkmeditate.pilgrim.data.practice.PracticePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.share.CachedShareStore
@@ -35,8 +36,8 @@ internal object EmakiModule {
     /** The pictures can be painted again, so they live where Android may clear them. The ledger cannot. */
     @Provides
     @Singleton
-    fun provideShelf(@ApplicationContext context: Context): EmakiShelf =
-        EmakiShelf(File(context.cacheDir, EmakiShelf.FOLDER), EmakiLedgerFile(File(context.filesDir, EmakiLedgerFile.NAME)))
+    fun provideShelf(@ApplicationContext context: Context, home: InkHomeShelf): EmakiShelf =
+        EmakiShelf(File(context.cacheDir, EmakiShelf.FOLDER), EmakiLedgerFile(File(context.filesDir, EmakiLedgerFile.NAME)), home)
 
     @Provides
     @Singleton

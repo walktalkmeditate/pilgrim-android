@@ -2,9 +2,15 @@
 package org.walktalkmeditate.pilgrim.ui.ink
 
 import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -14,17 +20,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.walktalkmeditate.pilgrim.audio.VoicePlaybackController
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
+import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
+import org.walktalkmeditate.pilgrim.core.ink.InkPaper
 import org.walktalkmeditate.pilgrim.data.WalkRepository
+import org.walktalkmeditate.pilgrim.data.appearance.AppearanceMode
+import org.walktalkmeditate.pilgrim.data.appearance.AppearancePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
 import org.walktalkmeditate.pilgrim.data.dao.WalkDao
 import org.walktalkmeditate.pilgrim.data.entity.Walk
@@ -40,6 +53,21 @@ import org.walktalkmeditate.pilgrim.ui.design.seals.SealSpec
 import org.walktalkmeditate.pilgrim.ui.design.seals.sealSpec
 import org.walktalkmeditate.pilgrim.ui.path.pickRandomQuote
 
+/** By day, and with the phone in the dark. */
+internal fun papers(mode: AppearanceMode): Pair<InkPaper, InkPaper> = when (mode) {
+    AppearanceMode.System -> InkPaper.LIGHT to InkPaper.DARK
+    AppearanceMode.Light -> InkPaper.LIGHT to InkPaper.LIGHT
+    AppearanceMode.Dark -> InkPaper.DARK to InkPaper.DARK
+    AppearanceMode.Constellation -> InkPaper.CONSTELLATION to InkPaper.CONSTELLATION
+}
+
+/** Paints the land for the home screen, on every page of the app, while somebody has it open. */
+@Composable
+internal fun InkHomeAtWork(viewModel: InkViewModel = hiltViewModel()) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(viewModel, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { viewModel.paintHome() } }
+}
+
 /** Holds the painted land through a rotation. */
 @HiltViewModel
 internal class InkViewModel @Inject constructor(private val studio: EmakiStudio, private val repository: WalkRepository,
@@ -51,6 +79,8 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
     unitsPreferences: UnitsPreferencesRepository,
     shares: CachedShareStore,
     collective: CollectiveRepository,
+    private val home: InkHomeKeeper,
+    private val appearance: AppearancePreferencesRepository,
     private val saved: SavedStateHandle,
 ) : ViewModel() {
     val journal = InkJournal(studio, viewModelScope)
@@ -99,6 +129,24 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
         painted = null
     }
 
+    /**
+     * Leaves the widget what it shows. Goes on for as long as it is called,
+     * and that is while the app is open.
+     */
+    suspend fun paintHome() {
+        combine(journal.state.map { it.land }.distinctUntilChanged(), appearance.appearanceMode, home.asked, ::Triple).collectLatest { (land, mode, asked) ->
+            val roll = journal.roll
+            if (land == null || roll == null) {
+                // Whoever comes back to Settings has not been on the land yet.
+                if (asked > 0 && journal.state.value.phase == InkJournal.Phase.OPENING) journal.open()
+                return@collectLatest
+            }
+            // Path is what one is waiting for, and there is one brush.
+            if (asked == 0) withTimeoutOrNull(PATIENCE) { path.state.first { it.images.isNotEmpty() } }
+            home.refresh(roll, land, papers(mode))
+        }
+    }
+
     private var painted: Triple<InkBranch.Season, Boolean, InkBranchPicture>? = null
 
     /** Kept while the Journal is, so that coming back to it does not paint the branch again. */
@@ -122,7 +170,10 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
         )
     }
 
-    private companion object { const val MODE = "ink_mode" }
+    private companion object {
+        const val MODE = "ink_mode"
+        const val PATIENCE = 10_000L
+    }
 
     suspend fun walkId(uuid: String): Long? = walkDao.getByUuid(uuid)?.id
 }

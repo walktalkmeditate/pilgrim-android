@@ -7,15 +7,18 @@ import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.mapbox.common.MapboxOptions
 import dagger.hilt.android.HiltAndroidApp
+import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Provider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.audio.MeditationBellObserver
 import org.walktalkmeditate.pilgrim.audio.OrphanSweeperScheduler
 import org.walktalkmeditate.pilgrim.audio.honor.ShareIdRedactingMedia3Logger
 import org.walktalkmeditate.pilgrim.core.flags.ReleaseFlags
+import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
 import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesSeeder
 import org.walktalkmeditate.pilgrim.audio.voiceguide.VoiceGuideOrchestrator
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepoScope
@@ -26,12 +29,14 @@ import org.walktalkmeditate.pilgrim.data.soundscape.SoundscapeAutoDownloadObserv
 import org.walktalkmeditate.pilgrim.data.voiceguide.VoiceGuideDownloadObserver
 import org.walktalkmeditate.pilgrim.data.recovery.WalkRecoveryRepository
 import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsBackfillCoordinator
+import org.walktalkmeditate.pilgrim.ui.ink.InkPreferences
 import org.walktalkmeditate.pilgrim.walk.WalkController
 import org.walktalkmeditate.pilgrim.walk.WalkFinalizationObserver
 import org.walktalkmeditate.pilgrim.walk.WalkFinalizationScope
 import org.walktalkmeditate.pilgrim.walk.WalkLifecycleObserver
 import org.walktalkmeditate.pilgrim.walk.honor.HonorFinalizer
 import org.walktalkmeditate.pilgrim.walk.seek.SeekOrchestrator
+import org.walktalkmeditate.pilgrim.widget.InkHomeWidget
 
 @HiltAndroidApp
 class PilgrimApp : Application(), Configuration.Provider {
@@ -178,6 +183,9 @@ class PilgrimApp : Application(), Configuration.Provider {
      * `init { scope.launch { ... } }` block runs at app start.
      */
     @Inject lateinit var walkFinalizationObserverProvider: Provider<WalkFinalizationObserver>
+
+    @Inject internal lateinit var inkHomeKeeperProvider: Provider<InkHomeKeeper>
+    @Inject internal lateinit var inkPreferencesProvider: Provider<InkPreferences>
 
     /**
      * Stage 9.5-C: voice-recorder auto-stop on every in-progress →
@@ -372,6 +380,16 @@ class PilgrimApp : Application(), Configuration.Provider {
         // its `init { scope.launch { ... } }` block subscribes to the
         // controller state flow for the whole process.
         walkFinalizationObserverProvider.get()
+
+        // A walk may begin and end without a screen, and the painted
+        // widget shows it.
+        val inkHome = inkHomeKeeperProvider.get()
+        val inkHomeScope = walkFinalizationScopeProvider.get()
+        inkHomeScope.launch {
+            val walks = walkRepositoryProvider.get().observeActiveWalk().map { walk -> walk?.startTimestamp?.let(Instant::ofEpochMilli) }
+            inkHome.follow(walks, inkPreferencesProvider.get().isOn)
+        }
+        InkHomeWidget.followPaper(this, inkHome, inkHomeScope)
 
         // Force Hilt to instantiate the walk-lifecycle observer so
         // its `init { scope.launch { ... } }` block subscribes to the

@@ -165,6 +165,7 @@ class MainActivity : ComponentActivity() {
                             val cleared = intent.apply {
                                 removeExtra(DeepLinkTarget.EXTRA_DEEP_LINK)
                                 removeExtra(DeepLinkTarget.EXTRA_WALK_ID)
+                                removeExtra(DeepLinkTarget.EXTRA_WALK_UUID)
                             }
                             setIntent(cleared)
                         },

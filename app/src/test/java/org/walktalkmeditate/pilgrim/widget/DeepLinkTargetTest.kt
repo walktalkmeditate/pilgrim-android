@@ -93,6 +93,18 @@ class DeepLinkTargetTest {
         assertEquals(DeepLinkTarget.Home, DeepLinkTarget.parse(tap))
     }
 
+    @Test
+    fun `a painted widget leads to Path and its lantern to the walk`() {
+        assertEquals(DeepLinkTarget.Path, DeepLinkTarget.parse(inkHomeIntent(context, walk = null).asGlanceClick()))
+        assertEquals(DeepLinkTarget.Remembered("a-walk"), DeepLinkTarget.parse(inkHomeIntent(context, walk = "a-walk").asGlanceClick()))
+    }
+
+    @Test
+    fun `a lantern without its walk leads to Path`() {
+        val intent = Intent().putExtra(DeepLinkTarget.EXTRA_DEEP_LINK, DeepLinkTarget.DEEP_LINK_REMEMBERED)
+        assertEquals(DeepLinkTarget.Path, DeepLinkTarget.parse(intent))
+    }
+
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
     private fun lastWalk(walkId: Long) =

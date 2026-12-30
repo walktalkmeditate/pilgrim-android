@@ -4,9 +4,11 @@ package org.walktalkmeditate.pilgrim.widget
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -16,6 +18,7 @@ import androidx.glance.LocalSize
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
@@ -64,8 +67,13 @@ import org.walktalkmeditate.pilgrim.ui.walk.WalkFormat
  * Repository handle resolved via Hilt `EntryPointAccessors` since
  * Glance widgets are constructed reflectively and can't be Hilt-
  * injected directly.
+ *
+ * With Ink on it is Path instead, as soon as the app has painted it: see
+ * [InkHomeWidget].
  */
 class PilgrimWidget : GlanceAppWidget() {
+    /** A painting covers the widget as it is. The words are laid out for the smallest, as they always were. */
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val entryPoint = EntryPointAccessors.fromApplication(
@@ -89,19 +97,31 @@ class PilgrimWidget : GlanceAppWidget() {
         // Units picker in PracticeCard refreshes the widget within one
         // recomposition.
         val initialUnits = unitsRepo.distanceUnits.value
+        val home = InkHomeWidget.of(context)
+        val first = home.first(id)
 
         provideContent {
-            Body(
-                stateFlow = repository.stateFlow,
-                initial = initial,
-                mantras = mantras,
-                unitsFlow = unitsRepo.distanceUnits,
-                initialUnits = initialUnits,
-                today = remember { LocalDate.now() },
-            )
+            val shown = home.shown(first)
+            if (shown != null) {
+                InkHomeContent(shown)
+            } else {
+                CompositionLocalProvider(LocalSize provides SMALLEST) {
+                    Body(
+                        stateFlow = repository.stateFlow,
+                        initial = initial,
+                        mantras = mantras,
+                        unitsFlow = unitsRepo.distanceUnits,
+                        initialUnits = initialUnits,
+                        today = remember { LocalDate.now() },
+                    )
+                }
+            }
         }
     }
 }
+
+/** In `res/xml/pilgrim_widget_info.xml`. */
+private val SMALLEST = DpSize(110.dp, 110.dp)
 
 @Composable
 private fun Body(
