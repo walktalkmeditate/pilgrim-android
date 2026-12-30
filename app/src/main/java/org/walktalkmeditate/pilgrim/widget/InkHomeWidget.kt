@@ -71,7 +71,10 @@ internal class InkHomeShown(val image: Bitmap, val words: String, val lake: Lake
     class Lake(val walk: String, val x: Dp, val y: Dp, val size: DpSize)
 }
 
-internal class InkHomeWidget(private val context: Context, private val keeper: InkHomeKeeper, private val hours: InkHomeHours, private val now: () -> Instant = Instant::now) {
+internal class InkHomeWidget(
+    private val context: Context, private val keeper: InkHomeKeeper, private val hours: InkHomeHours, private val isSouthern: suspend () -> Boolean,
+    private val now: () -> Instant = Instant::now,
+) {
     /** What it looked like at the [change] it was drawn after, in every size the launcher may show it in. */
     class First(val change: Int, val count: Int, val hasWalk: Boolean, val shown: Map<DpSize, InkHomeShown?>)
 
@@ -112,7 +115,7 @@ internal class InkHomeWidget(private val context: Context, private val keeper: I
             if (wide <= 0 || high <= 0) return@withContext null
             val isOwn = InkHomePicture(keeper.home, own, isDark).isReady(home)
             if (!isOwn && !own.isOn && hasWalk) return@withContext null
-            val note = if (isOwn) own else plain.note.copy(latitude = own.latitude, longitude = own.longitude, isSouthern = own.isSouthern, walkingSince = own.walkingSince)
+            val note = if (isOwn) own else plain.note.copy(latitude = own.latitude, longitude = own.longitude, isSouthern = isSouthern(), walkingSince = own.walkingSince)
             val picture = InkHomePicture(if (isOwn) keeper.home else plain, note, isDark)
             val moment = InkHomeMoment.of(now(), note)
             val window = InkHomeWindow(home, high.toDouble() / wide, moment.walker)

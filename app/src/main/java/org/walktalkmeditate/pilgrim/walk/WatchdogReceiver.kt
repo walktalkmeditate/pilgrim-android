@@ -63,6 +63,7 @@ class WatchdogReceiver : BroadcastReceiver() {
         val fgsAlive = WalkTrackingService.isFgsAlive(context)
         if (fgsAlive) {
             Log.i(TAG, "watchdog: FGS alive, walk=${activeWalk.id} healthy")
+            watchdog.lastSeenAlive = System.currentTimeMillis()
         } else {
             Log.w(TAG, "watchdog: FGS dead but walk=${activeWalk.id} still active, reviving")
             try {
@@ -83,7 +84,7 @@ class WatchdogReceiver : BroadcastReceiver() {
         // app next ([WalkRecovery]). Before that moved out of the process
         // start, this very alarm ended such a walk by starting the process,
         // and without a limit it would now ring until then.
-        val lastSign = repository.lastLocationSampleFor(activeWalk.id)?.timestamp ?: activeWalk.startTimestamp
+        val lastSign = lastSign(repository.lastLocationSampleFor(activeWalk.id)?.timestamp, activeWalk.startTimestamp, watchdog.lastSeenAlive)
         if (keepsWatching(fgsAlive, lastSign, System.currentTimeMillis())) {
             watchdog.schedule()
         } else {
@@ -94,6 +95,9 @@ class WatchdogReceiver : BroadcastReceiver() {
     internal companion object {
         private const val TAG = "WatchdogReceiver"
         private const val PATIENCE_MS = 6L * 60L * 60L * 1000L
+
+        /** A walk that rests leaves no places, only a tracker that was [seenAlive]. */
+        fun lastSign(place: Long?, start: Long, seenAlive: Long): Long = maxOf(place ?: 0, start, seenAlive)
 
         /** While the tracker is there always, however long somebody rests, and without it for [PATIENCE_MS]. */
         fun keepsWatching(isFgsAlive: Boolean, lastSign: Long, now: Long): Boolean = isFgsAlive || now - lastSign < PATIENCE_MS

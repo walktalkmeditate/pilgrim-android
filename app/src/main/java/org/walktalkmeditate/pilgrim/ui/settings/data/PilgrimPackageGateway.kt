@@ -7,6 +7,7 @@ import javax.inject.Singleton
 import org.walktalkmeditate.pilgrim.data.pilgrim.builder.PilgrimPackageBuildResult
 import org.walktalkmeditate.pilgrim.data.pilgrim.builder.PilgrimPackageBuilder
 import org.walktalkmeditate.pilgrim.data.pilgrim.builder.PilgrimPackageImporter
+import org.walktalkmeditate.pilgrim.widget.WidgetRefreshScheduler
 
 /**
  * Test seam over [PilgrimPackageBuilder.build] +
@@ -25,10 +26,12 @@ interface PilgrimPackageGateway {
 class DefaultPilgrimPackageGateway @Inject constructor(
     private val builder: PilgrimPackageBuilder,
     private val importer: PilgrimPackageImporter,
+    private val widget: WidgetRefreshScheduler,
 ) : PilgrimPackageGateway {
     override suspend fun build(includePhotos: Boolean): PilgrimPackageBuildResult =
         builder.build(includePhotos = includePhotos)
 
     override suspend fun import(uri: Uri): PilgrimPackageImporter.ImportSummary =
-        importer.import(uri)
+        // The widget may have been waiting for a first walk.
+        importer.import(uri).also { widget.scheduleRefresh() }
 }

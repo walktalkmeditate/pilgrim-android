@@ -21,6 +21,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -54,12 +55,13 @@ class InkHomeWidgetTest {
     private val zone = ZoneId.systemDefault()
     private var clock: Instant = LocalDate.of(2026, 12, 28).atTime(12, 0).atZone(zone).toInstant()
     private val medium = DpSize(360.dp, 168.dp)
+    private var isSouthern = false
 
     @Before
     fun setUp() {
         val fakes = EmakiStudioFakes(folder.root)
         keeper = InkHomeKeeper(fakes.shelf, fakes.studio(), { emptySet() }, {}, { clock })
-        widget = InkHomeWidget(context, keeper, InkHomeHours(context)) { clock }
+        widget = InkHomeWidget(context, keeper, InkHomeHours(context), { isSouthern }) { clock }
     }
 
     private fun paint(vararg sizes: InkHomeSize = InkHomeSize.entries.toTypedArray(), change: InkHomeNote.() -> InkHomeNote = { this }) {
@@ -84,6 +86,14 @@ class InkHomeWidgetTest {
         assertNotEquals(plain, color(draw(medium)))
         keeper.home.forget()
         assertEquals("a walk is gone", plain, color(draw(medium, hasWalk = true)))
+    }
+
+    /** On 28 December 2026 most of the moon is lit, but not all of it. */
+    @Test
+    fun `whoever has never walked sees the moon of their half of the world`() {
+        val north = checkNotNull(draw(medium)).image
+        isSouthern = true
+        assertFalse(north.sameAs(checkNotNull(draw(medium)).image))
     }
 
     @Test

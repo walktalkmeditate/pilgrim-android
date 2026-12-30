@@ -15,6 +15,8 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeShelf
 import org.walktalkmeditate.pilgrim.core.ink.InkWallKeeper
+import org.walktalkmeditate.pilgrim.ui.theme.seasonal.Hemisphere
+import org.walktalkmeditate.pilgrim.ui.theme.seasonal.HemisphereStore
 import org.walktalkmeditate.pilgrim.widget.InkHomeHours
 import org.walktalkmeditate.pilgrim.widget.InkHomeWidget
 import org.walktalkmeditate.pilgrim.widget.WidgetState
@@ -42,5 +44,6 @@ internal object InkHomeModule {
     fun provideWallKeeper(shelf: EmakiShelf, studio: EmakiStudio) = InkWallKeeper(shelf, studio)
 
     @Provides
-    fun provideWidget(@ApplicationContext context: Context, keeper: InkHomeKeeper, hours: InkHomeHours) = InkHomeWidget(context, keeper, hours)
+    fun provideWidget(@ApplicationContext context: Context, keeper: InkHomeKeeper, hours: InkHomeHours, hemisphere: HemisphereStore) =
+        InkHomeWidget(context, keeper, hours, isSouthern = { hemisphere.known() == Hemisphere.Southern })
 }
