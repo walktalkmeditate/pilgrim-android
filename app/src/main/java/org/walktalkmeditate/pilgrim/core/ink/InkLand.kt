@@ -101,7 +101,7 @@ internal class InkLand private constructor(
     /** Oldest first. The sun stands still for three days, and only the first walk of them has it. */
     val suns: List<Sun> = places.mapIndexedNotNull { index, place ->
         val turning = place.turning?.takeIf { it != places.getOrNull(index - 1)?.turning } ?: return@mapIndexedNotNull null
-        val middle = if (place.isLeft) 948.0 else 52.0
+        val middle = if (place.isLeft) 954.0 else 46.0
         val up = place.up + 52
         Sun(turning, x = if (place.isLeft) 1000.0 else 0.0, up = up, reach = place.up - 30, sign = Words(middle - 28, middle + 28, top = up - 62, bottom = up - 172))
     }

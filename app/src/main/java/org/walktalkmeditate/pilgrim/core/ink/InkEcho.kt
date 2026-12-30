@@ -38,9 +38,11 @@ internal class InkEcho(val count: Int) {
     }
 }
 
-/** The water under a finger, never too small for one. [reach] is what a finger needs. */
-internal fun InkLand.water(x: Double, up: Double, reach: Double): InkLand.Place? = places.firstOrNull { place ->
-    place.hasWater && hypot((x - place.x) / max(reach, place.width * 0.55), (up - place.up) / max(reach * 0.8, place.half)) < 1
+/** The water under a finger, or the words that belong to it. [reach] is what a finger needs. */
+internal fun InkLand.water(x: Double, up: Double, reach: Double): InkLand.Place? {
+    val wet = places.filter { it.hasWater }
+    return wet.firstOrNull { place -> hypot((x - place.x) / max(reach, place.width * 0.55), (up - place.up) / max(reach * 0.8, place.half)) < 1 }
+        ?: places.zip(words).firstOrNull { (place, words) -> place.hasWater && x in words.left..words.right && up in words.bottom - 10..words.top + 10 }?.first
 }
 
 /** The other walks from the same place, the nearest first. */

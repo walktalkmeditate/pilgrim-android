@@ -60,6 +60,7 @@ class InkEchoTest {
         val place = land.places[2]
         assertEquals(place.walk.id, land.water(place.x + 20, place.up - 10, reach = 60.0)?.walk?.id)
         assertNull(land.water(500.0, place.up, reach = 60.0))
+        assertEquals("its words belong to it", place.walk.id, land.water(place.x, land.words[2].bottom + 5, reach = 60.0)?.walk?.id)
         assertNull("no water there", land.water(land.places[3].x, land.places[3].up, reach = 60.0))
     }
 }
