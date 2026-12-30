@@ -263,6 +263,14 @@ internal fun NavHostController.navigateToTab(route: String) {
     }
 }
 
+/**
+ * A touch on the widget: Path, with nothing over it. A change of tab would
+ * bring back what lay over Path before, so this forgets it.
+ */
+internal fun NavHostController.openPath() {
+    if (!popBackStack(Routes.PATH, inclusive = false) && currentDestination?.route != Routes.PATH) navigateToTab(Routes.PATH)
+}
+
 /** Settings and the pages behind it, which lie on ink paper while Ink is on. */
 private val INK_PAPER_ROUTES = setOf(
     Routes.SETTINGS, Routes.SOUNDSCAPE_PICKER, Routes.RECORDINGS_LIST, Routes.SOUND_SETTINGS, Routes.DATA_SETTINGS,
@@ -954,7 +962,7 @@ fun PilgrimNavHost(
             }
             org.walktalkmeditate.pilgrim.widget.DeepLinkTarget.Path,
             is org.walktalkmeditate.pilgrim.widget.DeepLinkTarget.Remembered -> {
-                if (currentRoute != Routes.PATH) navController.navigateToTab(Routes.PATH)
+                navController.openPath()
                 // The land opens it, as it does for a touch on the lantern on Path. Without Ink there is no land.
                 if (isInk != false) rememberedOnLand.value = (link as? org.walktalkmeditate.pilgrim.widget.DeepLinkTarget.Remembered)?.walk
             }

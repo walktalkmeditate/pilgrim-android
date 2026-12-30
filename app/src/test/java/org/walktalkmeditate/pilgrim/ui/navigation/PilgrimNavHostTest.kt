@@ -225,6 +225,23 @@ class PilgrimNavHostTest {
         onMain { assertEquals(Routes.HOME, landing.nav.currentBackStackEntry?.destination?.route) }
     }
 
+    /** Whatever lay over it, a summary, the seals or a sheet, stays closed when one comes back to where it was. */
+    @Test
+    fun `a touch on the widget leads to Path from anywhere`() {
+        val nav = honorBackStack(start = Routes.PATH)
+        val places = listOf<NavHostController.() -> Unit>(
+            {}, { navigate(Routes.walkSummary(7L)) }, { navigate(Routes.HONOR_WAYS) }, { navigateToTab(Routes.SETTINGS) },
+            { navigateToTab(Routes.HOME); navigate(Routes.walkSummary(7L)) }, { navigateToTab(Routes.SETTINGS); navigate(Routes.OFFLINE_MAPS) },
+        )
+        for ((index, place) in places.withIndex()) {
+            onMain { nav.place() }
+            onMain { nav.openPath() }
+            onMain { assertEquals("$index", Routes.PATH, nav.currentBackStackEntry?.destination?.route) }
+        }
+        onMain { nav.navigateToTab(Routes.SETTINGS) }
+        onMain { assertEquals(Routes.SETTINGS, nav.currentBackStackEntry?.destination?.route) }
+    }
+
     // Controller ruling 1, preflight F14: the landing itself, on a real NavController.
 
     @Test

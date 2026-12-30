@@ -2,8 +2,11 @@
 package org.walktalkmeditate.pilgrim.core.ink
 
 import android.app.Application
+import android.graphics.BitmapFactory
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -131,6 +134,26 @@ class InkHomeKeeperTest {
         assertTrue(shelf.names.isEmpty())
         assertEquals("", shelf.note.land)
         assertEquals(4, fakes.homes.size)
+    }
+
+    /** A walker or a moon that is half painted would be kept for good. */
+    @Test
+    fun `whoever leaves in the middle leaves nothing that is half painted`() = runBlocking {
+        val keeper = keeper()
+        val roll = studio.open(now)
+        val refreshing = launch(Dispatchers.Default) { keeper.refresh(roll, InkLand.of(roll.book), InkPaper.LIGHT to InkPaper.LIGHT) }
+        withTimeout(30_000) { while (!shelf.moon.exists()) delay(1) }
+        refreshing.cancel()
+        refreshing.join()
+        val kept = InkHomeShelf.Figure.entries.map { shelf.figure(it, "light", isNight = false) }.filter { it.exists() }
+        val whole = InkWalker.paint(InkPaper.LIGHT, isNight = false)
+        for (file in kept) {
+            val image = BitmapFactory.decodeFile(file.path)
+            if (file.name.startsWith("standing")) assertTrue(image.sameAs(whole.first()))
+            if (file.name.startsWith("sitting")) assertTrue(image.sameAs(whole.last()))
+        }
+        keeper.refresh()
+        assertTrue(shelf.note.isOn)
     }
 
     @Test
