@@ -74,6 +74,9 @@ internal class EmakiStudioFakes(root: File) {
 
     /** Lands for the home screen, in the order they were painted. */
     val homes: MutableList<InkHomeScene> = java.util.Collections.synchronizedList(mutableListOf<InkHomeScene>())
+
+    /** How long one of the places to sit takes in milliseconds, on the studio's own thread. */
+    @Volatile var sittingTime = 0L
     val known = mutableListOf<Int>()
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
 
@@ -117,6 +120,7 @@ internal class EmakiStudioFakes(root: File) {
             },
             paintSitting = { sitting, isWanted ->
                 sittings += sitting
+                Thread.sleep(sittingTime)
                 if (isWanted() && !fails) samplePainting().image else null
             },
             paintHome = { home, isWanted ->

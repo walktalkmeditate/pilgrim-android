@@ -55,10 +55,14 @@ internal class InkSittingPlace(private val studio: EmakiStudio, private val now:
     private var hasRead = false
     private var paintedAt = Instant.MIN
 
+    /** What was asked for last. A painting for anything else comes too late. */
+    private var wanted: Pair<InkPaper, Double>? = null
+
     /** [here] is where the walker is now, latitude and longitude. */
     suspend fun open(paper: InkPaper, tall: Double, here: Pair<Double, Double>?) {
         val before = mutable.value
         if (before.image != null && before.sitting?.paper == paper && before.sitting.tall == tall) return
+        wanted = paper to tall
         // On another paper it is another painting, and the words are already in another color.
         mutable.update { it.copy(image = null) }
         if (this.here == null) this.here = here
@@ -90,8 +94,9 @@ internal class InkSittingPlace(private val studio: EmakiStudio, private val now:
             Log.w("Ink", "Could not read the walks", e)
             null
         }
-        hasRead = true
+        // Asked again with the next painting, or somebody with many lakes would sit by the pond.
         if (book == null) return
+        hasRead = true
         val water = InkSitting.water(book.walks, here)
         last = book.walks.lastOrNull { it.latitude != null }
         hemisphere = book.wishes.hemisphere
@@ -103,6 +108,7 @@ internal class InkSittingPlace(private val studio: EmakiStudio, private val now:
         if (mutable.value.image == null) mutable.update { it.copy(sitting = next) }
         val image = studio.image(next) ?: return
         val figures = studio.figures(next) ?: return
+        if (wanted != next.paper to next.tall) return
         mutable.update { it.copy(sitting = next, image = image, walker = figures.walker, moon = figures.moon) }
         paintedAt = now()
     }

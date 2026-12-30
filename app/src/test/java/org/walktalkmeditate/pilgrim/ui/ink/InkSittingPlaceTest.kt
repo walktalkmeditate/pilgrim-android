@@ -3,6 +3,7 @@ package org.walktalkmeditate.pilgrim.ui.ink
 
 import android.app.Application
 import java.time.Instant
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -126,6 +127,35 @@ class InkSittingPlaceTest {
         place.open(InkPaper.LIGHT, 2174.0, here)
         assertNotNull(place.state.value.image)
         assertEquals(fakes.walks[2].start, place.state.value.walkedAt)
+    }
+
+    @Test
+    fun `walks that could not be read are read again`() = runBlocking {
+        fakes.whileReading = { check(fakes.readings > 1) { "The database is locked" } }
+        val place = place()
+        place.open(InkPaper.LIGHT, 2174.0, here)
+        assertNull("by the pond for now", place.state.value.walkedAt)
+        place.open(InkPaper.DARK, 2174.0, here)
+        assertEquals("their own water", fakes.walks[2].start, place.state.value.walkedAt)
+    }
+
+    @Test
+    fun `a painting for the paper before is not shown`() = runBlocking {
+        clock = EmakiWalks.hour(16.0, day = 10, moon = 334)
+        val place = place()
+        place.open(InkPaper.LIGHT, 2174.0, here)
+        fakes.sittingTime = 300
+        clock = clock.plusSeconds(2 * 3600)
+        val evening = launch { place.look() }
+        withTimeout(30_000) { while (fakes.sittings.size < 2) delay(10) }
+        val seen = mutableListOf<InkSittingPlace.State>()
+        val opening = launch { place.open(InkPaper.DARK, 2174.0, here) }
+        withTimeout(30_000) { while (place.state.value.image != null) delay(1) }
+        val watching = launch(Dispatchers.Unconfined) { place.state.collect { seen += it } }
+        opening.join()
+        evening.join()
+        watching.cancel()
+        assertEquals(listOf(InkPaper.DARK), seen.filter { it.image != null }.map { it.sitting?.paper }.distinct())
     }
 
     @Test
