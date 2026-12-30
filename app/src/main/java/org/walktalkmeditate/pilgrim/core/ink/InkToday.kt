@@ -120,6 +120,17 @@ internal data class InkToday(
     val isDarkAbove: Boolean get() = paper != InkPaper.LIGHT || sunElevation < -3
     val isDarkBelow: Boolean get() = paper != InkPaper.LIGHT || night > 0.4
 
+    /** Whether whatever flies is out by night. */
+    val isDarkInAir: Boolean get() = paper != InkPaper.LIGHT || night > 0.5
+
+    /** The weather of the last walk goes before the season. */
+    val air: InkAir?
+        get() = when (weather) {
+            Weather.RAIN -> InkAir.RAIN
+            Weather.SNOW -> InkAir.SNOW
+            Weather.MIST, null -> InkAir.of(dayOfYear, isDarkInAir)
+        }
+
     /** Where the trail comes into sight, and whoever is on it now. */
     val farthest: EmakiPoint get() = EmakiPoint(trail(trailStart), trailStart - 5)
 

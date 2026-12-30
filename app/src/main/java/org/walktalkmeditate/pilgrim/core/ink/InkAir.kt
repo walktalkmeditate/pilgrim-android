@@ -26,7 +26,36 @@ import org.walktalkmeditate.pilgrim.core.emaki.smoothstep
 internal enum class InkAir(val count: Int) {
     SNOW(26), PETALS(9), DRAGONFLIES(2), FIREFLIES(9), LEAVES(7), RAIN(34);
 
-    data class Mote(val x: Double, val y: Double, val size: Double, val turn: Double, val alpha: Double)
+    /** Can be asked for again and again, so that nothing is left behind with every frame. */
+    class Mote {
+        var x = 0.0
+            private set
+        var y = 0.0
+            private set
+        var size = 0.0
+            private set
+        var turn = 0.0
+            private set
+        var alpha = 0.0
+            private set
+
+        fun set(x: Double, y: Double, size: Double, turn: Double, alpha: Double): Mote {
+            this.x = x
+            this.y = y
+            this.size = size
+            this.turn = turn
+            this.alpha = alpha
+            return this
+        }
+    }
+
+    /** Three numbers of its own for each of them. */
+    private val own = DoubleArray(count * 3).also { all ->
+        for (index in 0 until count) {
+            val random = EmakiRandom(index * 977 + 31)
+            for (place in 0 until 3) all[index * 3 + place] = random()
+        }
+    }
 
     /**
      * One of them at [time] seconds, on a page 1000 wide. [top] is how far the
@@ -34,20 +63,34 @@ internal enum class InkAir(val count: Int) {
      * place on the land, so that a finger moves it together with everything
      * else, and only comes back at the other end once it is out of sight.
      */
-    fun mote(index: Int, time: Double, top: Double, height: Double): Mote {
-        val own = EmakiRandom(index * 977 + 31)
-        val first = own()
-        val second = own()
-        val third = own()
+    fun mote(index: Int, time: Double, top: Double, height: Double, into: Mote = Mote()): Mote {
+        val first = own[index * 3]
+        val second = own[index * 3 + 1]
+        val third = own[index * 3 + 2]
         val span = height + 2 * MARGIN
-        val (fall, sway, drift) = when (this) {
-            SNOW -> Triple(16 + 20 * second, 26 * sin(time * 0.32 + index), time * 5 * second)
-            PETALS -> Triple(20 + 12 * second, 44 * sin(time * 0.5 + first * 6), time * 9)
-            LEAVES -> Triple(24 + 14 * second, 60 * sin(time * 0.6 + first * 6), time * 4)
+        val fall = when (this) {
+            SNOW -> 16 + 20 * second
+            PETALS -> 20 + 12 * second
+            LEAVES -> 24 + 14 * second
+            RAIN -> 760 + 260 * second
+            FIREFLIES -> 5 * sin(time * 0.21 + second * 6)
+            DRAGONFLIES -> 0.0
+        }
+        val sway = when (this) {
+            SNOW -> 26 * sin(time * 0.32 + index)
+            PETALS -> 44 * sin(time * 0.5 + first * 6)
+            LEAVES -> 60 * sin(time * 0.6 + first * 6)
+            RAIN -> 0.0
+            FIREFLIES -> 46 * sin(time * 0.27 + first * 6)
+            DRAGONFLIES -> 90 * sin(time * 0.4 + first * 6) + 8 * sin(time * 2.3 + second * 6)
+        }
+        val drift = when (this) {
+            SNOW -> time * 5 * second
+            PETALS -> time * 9
+            LEAVES -> time * 4
             // Slanting, as it is painted.
-            RAIN -> Triple(760 + 260 * second, 0.0, -time * (152 + 52 * second))
-            FIREFLIES -> Triple(5 * sin(time * 0.21 + second * 6), 46 * sin(time * 0.27 + first * 6), 0.0)
-            DRAGONFLIES -> Triple(0.0, 90 * sin(time * 0.4 + first * 6) + 8 * sin(time * 2.3 + second * 6), 0.0)
+            RAIN -> -time * (152 + 52 * second)
+            FIREFLIES, DRAGONFLIES -> 0.0
         }
         // Fireflies and dragonflies stay near a place. The others fall through all of them.
         val isFalling = this != FIREFLIES && this != DRAGONFLIES
@@ -68,12 +111,15 @@ internal enum class InkAir(val count: Int) {
             PETALS, LEAVES -> 1.1 * sin(time * 0.9 + first * 9) + third * 3
             DRAGONFLIES -> 0.22 * sin(time * 0.9 + first * 9)
         }
-        return Mote(x = wrapped(third * 1000 + sway + drift, 1000.0), y = y + top, size = 0.7 + 0.6 * second, turn = turn, alpha = edge * light)
+        return into.set(x = wrapped(third * 1000 + sway + drift, 1000.0), y = y + top, size = LARGEST - 0.6 * (1 - second), turn = turn, alpha = edge * light)
     }
 
     companion object {
         /** How far above and below the screen they come and go. */
         const val MARGIN = 40.0
+
+        /** The size of the largest of them. */
+        const val LARGEST = 1.3
 
         /** [day] is the northern day of the year. Between the seasons the air is clear. */
         fun of(day: Double, isDark: Boolean): InkAir? = when {
