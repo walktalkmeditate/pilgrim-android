@@ -10,8 +10,6 @@ import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.Duration
 import java.time.LocalDate
-import java.time.LocalTime
-import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -69,42 +67,34 @@ class WorkManagerWidgetRefreshScheduler @Inject constructor(
         )
     }
 
-    override fun scheduleMidnightRefresh() {
-        val delayMs = millisUntilNextMidnight()
+    override fun scheduleMidnightRefresh() = scheduleMidnightRefresh(ZonedDateTime.now())
+
+    internal fun scheduleMidnightRefresh(now: ZonedDateTime) {
+        val day = now.toLocalDate().plusDays(1)
+        // The buffer makes sure that the date has rolled over.
+        val midnight = day.atStartOfDay(now.zone).plusMinutes(MIDNIGHT_JITTER_MINUTES)
+        val delayMs = Duration.between(now, midnight).toMillis().coerceAtLeast(0)
         val request = OneTimeWorkRequestBuilder<WidgetRefreshWorker>()
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .setConstraints(
                 Constraints.Builder().setRequiresStorageNotLow(true).build(),
             )
             .build()
-        // REPLACE policy on the midnight slot so a re-schedule from
-        // PilgrimApp.onCreate (after a reboot) supersedes any stale
-        // pending midnight worker without leaving duplicates behind.
+        // Each midnight has a name of its own, and KEEP. Under one name
+        // the worker, which asks for the next midnight first, took its own
+        // place and was cancelled, and a process that started after
+        // midnight put tomorrow in the place of the run that was due.
         WorkManager.getInstance(context).enqueueUniqueWork(
-            MIDNIGHT_WORK_NAME,
-            ExistingWorkPolicy.REPLACE,
+            midnightWorkName(day),
+            ExistingWorkPolicy.KEEP,
             request,
         )
     }
 
-    /**
-     * Milliseconds from now until the next local-midnight + 1 minute
-     * jitter buffer. The buffer ensures the worker fires AFTER the
-     * date has rolled over (small clock-skew safety).
-     */
-    private fun millisUntilNextMidnight(): Long {
-        val zone = ZoneId.systemDefault()
-        val now = ZonedDateTime.now(zone)
-        val nextMidnight = LocalDate.now(zone)
-            .plusDays(1)
-            .atStartOfDay(zone)
-            .plusMinutes(MIDNIGHT_JITTER_MINUTES)
-        return Duration.between(now, nextMidnight).toMillis().coerceAtLeast(0)
-    }
-
     companion object {
         const val UNIQUE_WORK_NAME = "widget_refresh"
-        const val MIDNIGHT_WORK_NAME = "widget_refresh_midnight"
+
+        fun midnightWorkName(day: LocalDate): String = "widget_refresh_midnight_$day"
         private const val MIDNIGHT_JITTER_MINUTES = 1L
     }
 }

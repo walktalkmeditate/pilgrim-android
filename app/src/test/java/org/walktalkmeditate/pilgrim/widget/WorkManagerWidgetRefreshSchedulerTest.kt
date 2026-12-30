@@ -5,8 +5,12 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
@@ -67,31 +71,28 @@ class WorkManagerWidgetRefreshSchedulerTest {
         assertEquals(1, workInfos.size)
     }
 
+    private fun midnights(day: LocalDate) = WorkManager.getInstance(context).getWorkInfosForUniqueWork(WorkManagerWidgetRefreshScheduler.midnightWorkName(day)).get()
+
+    private val evening = ZonedDateTime.of(2026, 12, 29, 21, 0, 0, 0, ZoneId.of("America/Chicago"))
+
     @Test
-    fun `scheduleMidnightRefresh enqueues a delayed work request`() {
+    fun `scheduleMidnightRefresh enqueues one run a minute after the next midnight, however often it is asked`() {
         val scheduler = WorkManagerWidgetRefreshScheduler(context)
 
-        scheduler.scheduleMidnightRefresh()
+        repeat(3) { scheduler.scheduleMidnightRefresh(evening) }
 
-        val workInfos = WorkManager.getInstance(context)
-            .getWorkInfosForUniqueWork(WorkManagerWidgetRefreshScheduler.MIDNIGHT_WORK_NAME)
-            .get()
-        assertEquals(1, workInfos.size)
+        assertEquals(3 * 3_600_000L + 60_000L, midnights(LocalDate.of(2026, 12, 30)).single().initialDelayMillis)
     }
 
+    /** Under one name the run asked for the next one, took its own place, and was cancelled. */
     @Test
-    fun `scheduleMidnightRefresh REPLACE policy keeps exactly one pending`() {
+    fun `a run that asks for the next midnight is not cancelled by it`() {
         val scheduler = WorkManagerWidgetRefreshScheduler(context)
+        scheduler.scheduleMidnightRefresh(evening)
 
-        // Three rapid arms — REPLACE means the latest wins; the queue
-        // still contains exactly one pending midnight worker.
-        scheduler.scheduleMidnightRefresh()
-        scheduler.scheduleMidnightRefresh()
-        scheduler.scheduleMidnightRefresh()
+        scheduler.scheduleMidnightRefresh(evening.plusHours(3).plusMinutes(1))
 
-        val workInfos = WorkManager.getInstance(context)
-            .getWorkInfosForUniqueWork(WorkManagerWidgetRefreshScheduler.MIDNIGHT_WORK_NAME)
-            .get()
-        assertEquals(1, workInfos.size)
+        assertEquals(WorkInfo.State.ENQUEUED, midnights(LocalDate.of(2026, 12, 30)).single().state)
+        assertEquals(WorkInfo.State.ENQUEUED, midnights(LocalDate.of(2026, 12, 31)).single().state)
     }
 }
