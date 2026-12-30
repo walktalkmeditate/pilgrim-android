@@ -19,6 +19,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 
 /** `UnitTests/Emaki/EmakiStudioTests.swift:4@6b112a5` */
 @RunWith(RobolectricTestRunner::class)
@@ -50,6 +51,14 @@ class EmakiStudioTest {
         false
     } catch (_: CancellationException) {
         true
+    }
+
+    @Test
+    fun `without memory there is no branch and no crash`() = runBlocking {
+        val studio = fakes.studio()
+        assertNotNull(studio.branch(InkBranch.Season.WINTER, isNight = false))
+        fakes.paintBranch = { throw OutOfMemoryError() }
+        assertNull(studio.branch(InkBranch.Season.WINTER, isNight = false))
     }
 
     @Test

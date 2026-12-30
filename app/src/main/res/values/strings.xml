@@ -292,6 +292,42 @@
 
     <string name="settings_atmosphere_title">Atmosphere</string>
     <string name="settings_atmosphere_subtitle">Look and feel</string>
+    <string name="settings_ink_label">Ink</string>
+    <string name="settings_ink_description">Paint Path and Journal from your walks</string>
+    <string name="ink_finished_walk">Your walk, painted</string>
+    <string name="ink_begin">Begin</string>
+    <string name="ink_empty">Your first walk will be painted here.</string>
+    <string name="ink_failed">The Journal could not be opened. Your walks are safe.</string>
+    <string name="ink_nothing_said">You kept this one to yourself.</string>
+    <string name="ink_said">What you said on this walk is here to listen to.</string>
+    <string name="ink_listen">Listen, %1$s</string>
+    <string name="ink_pause">Pause</string>
+    <string name="ink_whole_walk">See the whole walk</string>
+    <string name="ink_walked">walked</string>
+    <string name="ink_on_the_way">on the way</string>
+    <string name="ink_per_mile">per mile</string>
+    <string name="ink_per_km">per km</string>
+    <string name="ink_sitting">sitting</string>
+    <string name="ink_still_being_painted">Still being painted</string>
+    <string name="ink_released_walk">%1$s, %2$s, released</string>
+    <string name="ink_where_it_began">Where it began</string>
+    <string name="ink_open_years">Show your years as pictures</string>
+    <string name="ink_someone_out">Somebody else walked in the last hour</string>
+    <plurals name="ink_years_ago">
+        <item quantity="one">A year ago today</item>
+        <item quantity="other">%1$d years ago today</item>
+    </plurals>
+    <string name="ink_open_walk">Open the walk</string>
+    <string name="ink_year_picture">The year %1$d as one picture. %2$s. %3$s, one above the other, on one trail</string>
+    <plurals name="ink_moons">
+        <item quantity="one">One moon</item>
+        <item quantity="other">%1$d moons</item>
+    </plurals>
+    <string name="ink_share_with_words">Share with words</string>
+    <string name="ink_close">Close</string>
+    <string name="ink_invitation">Your walks can be painted in ink.</string>
+    <string name="ink_invitation_show">Show me</string>
+    <string name="ink_invitation_hint">Turn on Ink. You can turn it off in Settings</string>
     <string name="settings_appearance_label">Appearance</string>
     <string name="settings_appearance_auto">Auto</string>
     <string name="settings_appearance_light">Light</string>

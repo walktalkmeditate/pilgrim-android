@@ -54,6 +54,7 @@ import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
 fun PilgrimBottomBar(
     currentRoute: String?,
     onSelectTab: (String) -> Unit,
+    isOverPainting: Boolean = false,
 ) {
     val hazeState = LocalAppHazeState.current
     val parchmentColor = pilgrimColors.parchment
@@ -65,8 +66,10 @@ fun PilgrimBottomBar(
     // Constellation so the rounded pill floats directly on the star
     // field — matching the intended "floating pill, not a reserved
     // band" contract. Light/Dark keep the parchment-tinted blur.
+    // Over the painted Journal it would end in a hard line above the
+    // system's own bar, because the painting goes on behind that one.
     val constellation = LocalIsConstellation.current
-    val hazeModifier = if (constellation) {
+    val hazeModifier = if (constellation || isOverPainting) {
         Modifier
     } else {
         Modifier.hazeEffect(state = hazeState) {

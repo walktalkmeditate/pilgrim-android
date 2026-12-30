@@ -12,7 +12,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Ported from `Pilgrim/Models/Emaki/EmakiStage+Marks.swift:12-238@6b112a5`. */
-internal fun EmakiStage.paintGate(x: Double, y: Double, height: Double, tone: Double) {
+internal fun EmakiStage.paintGate(x: Double, y: Double, height: Double, tone: Double, pigment: EmakiPigment = EmakiPigment.GATE_RED) {
     val h = height
     val box = EmakiCanvas.Box(x - h, y - h * 1.2, x + h, y + 6)
     fun beam(a: Double, b: Double, c: Double, d: Double, width: Double) {
@@ -38,7 +38,7 @@ internal fun EmakiStage.paintGate(x: Double, y: Double, height: Double, tone: Do
     body()
     canvas.wipe(canvas.paper, 0.97, box)
     body()
-    canvas.press(EmakiPigment.GATE_RED, tone * 1.35, box, grain = 0.22)
+    canvas.press(pigment, tone * 1.35, box, grain = 0.22)
     brush.alpha = 1.0
     roof(0.045, 0.034)
     beam(-0.364, 0.004, -0.359, -0.075, 0.082)
@@ -216,9 +216,8 @@ internal fun EmakiStage.paintFlowers(photo: List<List<Double>>, place: EmakiPoin
 }
 
 /** Standing stones: one for each waypoint, up to seven, smaller toward the edges. */
-internal fun EmakiStage.paintStones(count: Int, x: Double, y: Double, scale: Double) {
+internal fun EmakiStage.paintStones(count: Int, x: Double, y: Double, scale: Double, r: EmakiRandom = chance(5)) {
     val s = scale
-    val r = chance(5)
     val shown = min(7, count)
     val box = EmakiCanvas.Box(x - 200 * s, y - 80 * s, x + 200 * s, y + 20 * s)
     val stones = List(shown) { index ->

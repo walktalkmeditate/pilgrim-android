@@ -14,6 +14,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
+import org.walktalkmeditate.pilgrim.ui.ink.LocalIsInk
+import org.walktalkmeditate.pilgrim.ui.path.pathButtonAction
+import org.walktalkmeditate.pilgrim.ui.path.PathButtonAction
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
@@ -60,6 +66,17 @@ import org.walktalkmeditate.pilgrim.ui.honor.HonorOverviewViewModel
 import org.walktalkmeditate.pilgrim.ui.honor.LocalHonorLinkToast
 import org.walktalkmeditate.pilgrim.ui.honor.pilgrimage.PilgrimageRouteViewModel
 import org.walktalkmeditate.pilgrim.ui.home.HomeScreen
+import org.walktalkmeditate.pilgrim.ui.ink.InkSide
+import org.walktalkmeditate.pilgrim.ui.ink.inkPaper
+import org.walktalkmeditate.pilgrim.ui.ink.pictureOf
+import org.walktalkmeditate.pilgrim.ui.ink.findActivity
+import org.walktalkmeditate.pilgrim.ui.ink.LocalInkSwitch
+import org.walktalkmeditate.pilgrim.ui.ink.InkSwitchCover
+import org.walktalkmeditate.pilgrim.ui.ink.InkSwitch
+import org.walktalkmeditate.pilgrim.ui.ink.InkColors
+import org.walktalkmeditate.pilgrim.ui.ink.InkPaperHere
+import org.walktalkmeditate.pilgrim.ui.ink.InkWorldScreen
+import org.walktalkmeditate.pilgrim.ui.ink.InkSwitchViewModel
 import org.walktalkmeditate.pilgrim.ui.meditation.MeditationScreen
 import org.walktalkmeditate.pilgrim.ui.onboarding.PermissionsScreen
 import org.walktalkmeditate.pilgrim.ui.path.RecoveryBanner
@@ -245,6 +262,13 @@ internal fun NavHostController.navigateToTab(route: String) {
     }
 }
 
+/** Settings and the pages behind it, which lie on ink paper while Ink is on. */
+private val INK_PAPER_ROUTES = setOf(
+    Routes.SETTINGS, Routes.SOUNDSCAPE_PICKER, Routes.RECORDINGS_LIST, Routes.SOUND_SETTINGS, Routes.DATA_SETTINGS,
+    Routes.WAYS_LIST, Routes.FEEDBACK, Routes.ABOUT, Routes.APPEARANCE, Routes.VOICE_GUIDE_PICKER,
+    Routes.VOICE_GUIDE_DETAIL_PATTERN, Routes.OFFLINE_MAPS,
+)
+
 @Composable
 fun PilgrimNavHost(
     navController: NavHostController = rememberNavController(),
@@ -274,13 +298,67 @@ fun PilgrimNavHost(
     // Activity-scoped, so the graph builder below captures one stable instance.
     val honorHost: HonorImportHostViewModel? = if (honorEnabled) hiltViewModel() else null
 
+    val isInk by hiltViewModel<InkSwitchViewModel>().isOn.collectAsState()
+    val isOnInkPaper = isInk == true && currentRoute in INK_PAPER_ROUTES
+    val landList = rememberLazyListState()
+    val openedOnLand = rememberSaveable { mutableStateOf<String?>(null) }
+    val rememberedOnLand = rememberSaveable { mutableStateOf<String?>(null) }
+    val onEnterActiveWalk = { mode: org.walktalkmeditate.pilgrim.domain.WalkMode ->
+        navController.navigate(Routes.activeWalk(mode)) { launchSingleTop = true }
+    }
+    val onChooseWay = { if (honorEnabled) navController.navigate(Routes.HONOR_WAYS) { launchSingleTop = true } }
+    // launchSingleTop: if the user double-taps a row faster than
+    // the first nav visually commits, the same walkId-routed entry
+    // is reused instead of stacking. A different walkId still pushes
+    // a new entry, so Home → Summary(1) → Home → Summary(2) behaves
+    // normally.
+    val onEnterWalkSummary = { walkId: Long ->
+        navController.navigate(Routes.walkSummary(walkId, walkAgainDoor = honorEnabled)) { launchSingleTop = true }
+    }
+    // Same double-tap guard as onEnterWalkSummary.
+    val onEnterGoshuin = { navController.navigate(Routes.GOSHUIN) { launchSingleTop = true } }
+
     val appHazeState = remember { HazeState() }
-    CompositionLocalProvider(LocalAppHazeState provides appHazeState, LocalHonorLinkToast provides honorHost?.linkToast) {
+    val activity = LocalContext.current.findActivity()
+    val scope = rememberCoroutineScope()
+    val inkSwitch = remember(activity) { InkSwitch(scope) { pictureOf(activity) } }
+    CompositionLocalProvider(
+        LocalAppHazeState provides appHazeState, LocalHonorLinkToast provides honorHost?.linkToast, LocalInkSwitch provides inkSwitch,
+        LocalIsInk provides (isInk == true),
+    ) {
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        containerColor = org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors.parchment,
+        containerColor = if (isOnInkPaper) InkColors.paper(inkPaper()) else org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors.parchment,
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+        // The painted land lies under Path and the Journal, and moves when the tab changes. Whatever opens over it covers it.
+        // The Honor sheets do not cover it.
+        val landRoute = remember { arrayOf<String?>(null) }
+        if (currentRoute !in HONOR_SHEET_ROUTES) landRoute[0] = currentRoute
+        val landSide = when (landRoute[0]) {
+            Routes.PATH -> InkSide.PATH
+            Routes.HOME -> InkSide.JOURNAL
+            else -> null
+        }
+        AnimatedVisibility(visible = isInk == true && landSide != null, enter = fadeIn(tween(200)), exit = fadeOut(tween(700))) {
+            InkWorldScreen(
+                list = landList,
+                isOn = isInk == true,
+                side = landSide,
+                opened = openedOnLand,
+                remembered = rememberedOnLand,
+                onArrive = { side -> navController.navigateToTab(if (side == InkSide.PATH) Routes.PATH else Routes.HOME) },
+                onBegin = { mode ->
+                    when (pathButtonAction(mode, honorEnabled)) {
+                        PathButtonAction.EnterWalk -> onEnterActiveWalk(mode)
+                        PathButtonAction.ChooseWay -> onChooseWay()
+                    }
+                },
+                onEnterWalkSummary = onEnterWalkSummary,
+                onEnterGoshuin = onEnterGoshuin,
+            )
+        }
         // NavHost extends edge-to-edge — the floating pill overlays on
         // top via Box.align(BottomCenter) so screen content (parchment
         // canvas, journal calligraphy, scroll lists) renders behind the
@@ -325,43 +403,37 @@ fun PilgrimNavHost(
             )
         }
         composable(Routes.PATH) {
-            org.walktalkmeditate.pilgrim.ui.path.WalkStartScreen(
-                onEnterActiveWalk = { mode ->
-                    navController.navigate(Routes.activeWalk(mode)) {
-                        launchSingleTop = true
-                    }
-                },
-                onChooseWay = {
-                    if (honorEnabled) {
-                        navController.navigate(Routes.HONOR_WAYS) { launchSingleTop = true }
-                    }
-                },
-                honorEnabled = honorEnabled,
-            )
+            when (isInk) {
+                // Not read yet. Showing one Path and then the other would flash.
+                null -> Unit
+                // The land lies below, and this only does what Path has to do.
+                true -> {
+                    org.walktalkmeditate.pilgrim.ui.path.WalkStartEffects(onEnterActiveWalk)
+                    // After the other, because the later one is asked first.
+                    BackHandler(enabled = rememberedOnLand.value != null) { rememberedOnLand.value = null }
+                }
+                false -> org.walktalkmeditate.pilgrim.ui.path.WalkStartScreen(
+                    onEnterActiveWalk = onEnterActiveWalk,
+                    onChooseWay = onChooseWay,
+                    honorEnabled = honorEnabled,
+                )
+            }
         }
         composable(Routes.HOME) {
-            HomeScreen(
-                permissionsViewModel = permissionsViewModel,
-                onEnterWalkSummary = { walkId ->
-                    // launchSingleTop: if the user double-taps a row
-                    // faster than the first nav visually commits, the
-                    // same walkId-routed entry is reused instead of
-                    // stacking. A different walkId still pushes a new
-                    // entry, so Home → Summary(1) → Home → Summary(2)
-                    // behaves normally.
-                    navController.navigate(Routes.walkSummary(walkId, walkAgainDoor = honorEnabled)) {
-                        launchSingleTop = true
-                    }
-                },
-                onEnterGoshuin = {
-                    // Same double-tap guard as onEnterWalkSummary.
-                    navController.navigate(Routes.GOSHUIN) {
-                        launchSingleTop = true
-                    }
-                },
-            )
+            when (isInk) {
+                // Not read yet. Showing one Journal and then the other would flash.
+                null -> Unit
+                // The land lies below. Back closes the walk that is opened on it first.
+                true -> BackHandler(enabled = openedOnLand.value != null) { openedOnLand.value = null }
+                false -> HomeScreen(
+                    permissionsViewModel = permissionsViewModel,
+                    onEnterWalkSummary = onEnterWalkSummary,
+                    onEnterGoshuin = onEnterGoshuin,
+                )
+            }
         }
         composable(Routes.SETTINGS) {
+            InkPaperHere(isInk == true) {
             // Stage 9.5-A: Settings is now a tab destination. The
             // top bar / back arrow was dropped in Stage 10-A so the
             // scroll content can host a centered title (matches iOS).
@@ -377,13 +449,17 @@ fun PilgrimNavHost(
                     handleSettingsAction(action, navController, settingsContext)
                 },
             )
+            }
         }
         composable(Routes.SOUNDSCAPE_PICKER) { entry ->
+            InkPaperHere(isInk == true) {
             SoundscapePickerScreen(
                 onBack = { navController.leaveScreen(entry.id) },
             )
+            }
         }
         composable(Routes.RECORDINGS_LIST) { entry ->
+            InkPaperHere(isInk == true) {
             // Stage 10-D: Recordings list reachable from VoiceCard's
             // Recordings nav row (SettingsAction.OpenRecordings).
             // Tapping a section header navigates to that walk's
@@ -397,8 +473,10 @@ fun PilgrimNavHost(
                     }
                 },
             )
+            }
         }
         composable(Routes.SOUND_SETTINGS) { entry ->
+            InkPaperHere(isInk == true) {
             // Stage 10-B: Bells & Soundscapes sub-screen. Routed from
             // AtmosphereCard's conditional nav row via
             // SettingsAction.OpenBellsAndSoundscapes. The screen reuses
@@ -412,8 +490,10 @@ fun PilgrimNavHost(
                 },
                 onBack = { navController.leaveScreen(entry.id) },
             )
+            }
         }
         composable(Routes.DATA_SETTINGS) { entry ->
+            InkPaperHere(isInk == true) {
             val dataSettingsContext = LocalContext.current
             org.walktalkmeditate.pilgrim.ui.settings.data.DataSettingsScreen(
                 onBack = { navController.leaveScreen(entry.id) },
@@ -421,17 +501,22 @@ fun PilgrimNavHost(
                     handleSettingsAction(action, navController, dataSettingsContext)
                 },
             )
+            }
         }
         composable(Routes.WAYS_LIST) {
+            InkPaperHere(isInk == true) {
             // Popped by name: the screen also leaves on its own when a walk starts.
             org.walktalkmeditate.pilgrim.ui.settings.data.WaysListScreen(
                 onBack = { navController.popBackStack(Routes.WAYS_LIST, inclusive = true) },
             )
+            }
         }
         composable(Routes.FEEDBACK) { entry ->
+            InkPaperHere(isInk == true) {
             org.walktalkmeditate.pilgrim.ui.settings.connect.FeedbackScreen(
                 onBack = { navController.leaveScreen(entry.id) },
             )
+            }
         }
         composable(Routes.JOURNEY_VIEWER) { entry ->
             org.walktalkmeditate.pilgrim.ui.settings.data.JourneyViewerScreen(
@@ -444,16 +529,21 @@ fun PilgrimNavHost(
             )
         }
         composable(Routes.ABOUT) { entry ->
+            InkPaperHere(isInk == true) {
             org.walktalkmeditate.pilgrim.ui.settings.about.AboutScreen(
                 onBack = { navController.leaveScreen(entry.id) },
             )
+            }
         }
         composable(Routes.APPEARANCE) { entry ->
+            InkPaperHere(isInk == true) {
             org.walktalkmeditate.pilgrim.ui.settings.AppearanceScreen(
                 onBack = { navController.leaveScreen(entry.id) },
             )
+            }
         }
         composable(Routes.VOICE_GUIDE_PICKER) { entry ->
+            InkPaperHere(isInk == true) {
             VoiceGuidePickerScreen(
                 onBack = { navController.leaveScreen(entry.id) },
                 onOpenPack = { packId ->
@@ -466,6 +556,7 @@ fun PilgrimNavHost(
                     }
                 },
             )
+            }
         }
         composable(
             route = Routes.VOICE_GUIDE_DETAIL_PATTERN,
@@ -475,9 +566,11 @@ fun PilgrimNavHost(
                 },
             ),
         ) { entry ->
+            InkPaperHere(isInk == true) {
             VoiceGuidePackDetailScreen(
                 onBack = { navController.leaveScreen(entry.id) },
             )
+            }
         }
         composable(
             Routes.ACTIVE_WALK,
@@ -721,8 +814,13 @@ fun PilgrimNavHost(
             currentRoute.startsWith("honor_overview") -> false
             else -> true
         }
-        org.walktalkmeditate.pilgrim.ui.design
-            .ConstellationDecoration(includesNebulae = nebulaeOn)
+        // The paintings have stars of their own, and these would dim the words.
+        val isOverPainting = isInk == true && (landSide != null || currentRoute == Routes.SETTINGS)
+        val isSummary = currentRoute?.startsWith("walk_summary") == true
+        if (!isOverPainting && !isOnInkPaper && !(isInk == true && isSummary)) {
+            org.walktalkmeditate.pilgrim.ui.design
+                .ConstellationDecoration(includesNebulae = nebulaeOn)
+        }
 
         // iOS's one top overlay on the tab view (`MainTabView.swift:146-159@7c200bf`,
         // S2 §7.2): the recovery banner, then the link toast under it, 4 apart.
@@ -753,9 +851,12 @@ fun PilgrimNavHost(
             PilgrimBottomBar(
                 currentRoute = currentRoute,
                 onSelectTab = { route -> navController.navigateToTab(route) },
+                isOverPainting = isOverPainting,
             )
         }
         }
+    }
+    InkSwitchCover(inkSwitch)
     }
     }
 
@@ -1214,9 +1315,11 @@ internal fun androidx.navigation.NavGraphBuilder.honorRoutes(navController: NavH
     }
     composable(Routes.OFFLINE_MAPS) {
         // Popped by name: the screen also leaves on its own when a walk starts.
-        org.walktalkmeditate.pilgrim.ui.settings.data.OfflineMapsScreen(
-            onBack = { navController.popBackStack(Routes.OFFLINE_MAPS, inclusive = true) },
-        )
+        InkPaperHere(LocalIsInk.current) {
+            org.walktalkmeditate.pilgrim.ui.settings.data.OfflineMapsScreen(
+                onBack = { navController.popBackStack(Routes.OFFLINE_MAPS, inclusive = true) },
+            )
+        }
     }
 }
 

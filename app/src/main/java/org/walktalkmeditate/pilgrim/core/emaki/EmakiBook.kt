@@ -14,7 +14,7 @@ import org.walktalkmeditate.pilgrim.ui.theme.seasonal.Hemisphere
  *
  * Ported from `Pilgrim/Models/Emaki/EmakiBook.swift:4-222@6b112a5`.
  */
-internal class EmakiBook(unordered: List<EmakiWalk>, ledger: EmakiLedger, private val wishes: EmakiWishes, now: Instant) {
+internal class EmakiBook(unordered: List<EmakiWalk>, ledger: EmakiLedger, val wishes: EmakiWishes, now: Instant) {
     /**
      * @property decided what was decided for it. Once the moon has ended this stays, whatever is archived later.
      * @property range where this moon's walks sit in [walks].
@@ -42,6 +42,18 @@ internal class EmakiBook(unordered: List<EmakiWalk>, ledger: EmakiLedger, privat
         val entries = ledger.entries.toMutableMap()
         leaves = if (walks.isEmpty()) emptyList() else decideAll(entries, now)
         this.ledger = EmakiLedger(entries)
+    }
+
+    /** Whether the sun was well under the horizon halfway through. */
+    fun isDark(index: Int): Boolean = suns[index] < EmakiAlmanac.NIGHT
+
+    /** How high the sun stood halfway through. */
+    fun sun(index: Int): Double = suns[index]
+
+    /** For each walk, how often its place had been walked by then, itself included. */
+    val visitsSoFar: List<Int> by lazy {
+        val counts = mutableMapOf<Int, Int>()
+        places.map { place -> if (place == null) 1 else counts.merge(place, 1, Int::plus) ?: 1 }
     }
 
     private fun decideAll(entries: MutableMap<Int, EmakiLedger.Entry>, now: Instant): List<Leaf> {
@@ -213,7 +225,7 @@ internal class EmakiBook(unordered: List<EmakiWalk>, ledger: EmakiLedger, privat
         )
     }
 
-    private fun painted(walk: EmakiWalk, index: Int, sun: Double, colors: (String) -> List<List<Double>>?) = EmakiMonth.Walk(
+    internal fun painted(walk: EmakiWalk, index: Int, sun: Double, colors: (String) -> List<List<Double>>?) = EmakiMonth.Walk(
         index = index,
         km = walk.km,
         climb = walk.climb,

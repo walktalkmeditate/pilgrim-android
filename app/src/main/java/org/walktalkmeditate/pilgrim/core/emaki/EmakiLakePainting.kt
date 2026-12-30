@@ -4,6 +4,7 @@ package org.walktalkmeditate.pilgrim.core.emaki
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -55,26 +56,29 @@ internal fun EmakiStage.paintLake(
     val paper = canvas.paper
     val water = ground.water
     val bank = ground.land
-    val top = line.rows.first
-    val tall = line.rows.count().toDouble()
+    val start = canvas.top
+    val margin = 30 * scale + 8
+    // From the lake itself and not from the rows on this sheet, which may show only half of it.
+    val first = if (canvas.isWindow) frame.y0 - margin else line.rows.first.toDouble()
+    val tall = if (canvas.isWindow) frame.y1 - frame.y0 + 2 * margin else line.rows.count().toDouble()
     canvas.rows(line.rows) { row ->
         val py = row.toDouble()
-        val nearness = (row - top) / tall
+        val nearness = (row - first) / tall
         for (column in line.columns) {
             val place = line.place(column, row)
             val index = row * EmakiCanvas.WIDTH + column
             val px = column.toDouble()
             val signed = line.distance[place].toDouble() * (if (line.isWater[place]) -1 else 1)
-            val edge = signed / scale + (EmakiNoise.fractal(px * 0.03, py * 0.08, 3) - 0.5) * 9
+            val edge = signed / scale + (EmakiNoise.fractal(px * 0.03, (py + start) * 0.08, 3) - 0.5) * 9
             if (edge > 22) continue
             val inside = 1 - smoothstep(-1.2, 1.2, edge)
             if (inside < 1) {
-                val broken = smoothstep(0.3, 0.75, EmakiNoise(px * 0.04 + 7, py * 0.12))
+                val broken = smoothstep(0.3, 0.75, EmakiNoise(px * 0.04 + 7, (py + start) * 0.12))
                 val stroke = 0.16 * exp(-edge / 7) + 0.42 * exp(-edge / 1.6) * broken
                 canvas.ink(index, (1 - inside) * tone * stroke, bank)
             }
             if (inside > 0) {
-                val ripple = smoothstep(0.58, 0.76, EmakiNoise.fractal(px * 0.007, py * 0.15, 3))
+                val ripple = smoothstep(0.58, 0.76, EmakiNoise.fractal(px * 0.007, (py + start) * 0.15, 3))
                 val calm = ripple * smoothstep(4.0, 16.0, -edge) * 0.2 * (0.5 + depth)
                 val body = 0.4 * exp(edge / 15) + mix(0.12, 0.34, clamp(nearness)) * depth * 1.6
                 canvas.lift(index, inside * 0.9, paper)
@@ -87,6 +91,10 @@ internal fun EmakiStage.paintLake(
         val row = py.toInt()
         line.holds(column, row) && line.isWater[line.place(column, row)]
     }
+    if (canvas.isWindow) {
+        // This sheet may show only half of it, and what floats on it must float on both halves alike.
+        return EmakiLake(outline, x, y, width, tilt) { px, py -> floats(px, py, outline, halfWidth, shore = 9 * scale) }
+    }
     return EmakiLake(outline, x, y, width, tilt) { px, py ->
         val column = px.toInt()
         val row = py.toInt()
@@ -96,7 +104,24 @@ internal fun EmakiStage.paintLake(
     }
 }
 
-private fun shore(route: List<List<Double>>, x: Double, y: Double, width: Double, tilt: Double): List<EmakiPoint> {
+/** Whether a point is on the water and at least this far from its shore. */
+private fun floats(x: Double, y: Double, outline: List<EmakiPoint>, halfWidth: Double?, shore: Double): Boolean {
+    var nearest = Double.MAX_VALUE
+    var isInside = false
+    for (index in outline.indices) {
+        val a = outline[index]
+        val b = outline[if (halfWidth == null) (index + 1) % outline.size else min(index + 1, outline.size - 1)]
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val length = dx * dx + dy * dy
+        val t = if (length == 0.0) 0.0 else clamp(((x - a.x) * dx + (y - a.y) * dy) / length)
+        nearest = min(nearest, hypot(x - a.x - t * dx, y - a.y - t * dy))
+        if ((a.y > y) != (b.y > y) && x < a.x + (y - a.y) / (b.y - a.y) * dx) isInside = !isInside
+    }
+    return if (halfWidth != null) nearest < halfWidth - shore else isInside && nearest > shore
+}
+
+internal fun shore(route: List<List<Double>>, x: Double, y: Double, width: Double, tilt: Double): List<EmakiPoint> {
     if (route.isEmpty()) return emptyList()
     val left = route.minOf { it[0] }
     val top = route.minOf { it[1] }
@@ -109,7 +134,7 @@ private fun shore(route: List<List<Double>>, x: Double, y: Double, width: Double
 }
 
 /** Keeps the line's proportions, and lays its longer side across the page. */
-private fun middleLine(route: List<List<Double>>, x: Double, y: Double, width: Double, tilt: Double): List<EmakiPoint> {
+internal fun middleLine(route: List<List<Double>>, x: Double, y: Double, width: Double, tilt: Double): List<EmakiPoint> {
     if (route.isEmpty()) return emptyList()
     val left = route.minOf { it[0] }
     val right = route.maxOf { it[0] }

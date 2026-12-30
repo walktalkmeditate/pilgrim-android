@@ -6,6 +6,7 @@ import java.lang.ref.SoftReference
 import java.util.stream.IntStream
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -31,6 +32,12 @@ internal class EmakiCanvas(
 
     val pixels = FloatArray(WIDTH * HEIGHT * 3)
     var damp = 1.0
+
+    /** Where this sheet begins in a longer painting. What crosses the edge between two sheets then has the same noise on both. */
+    var top = 0.0
+
+    /** One sheet of a longer painting has no edges of its own to shade. */
+    var isWindow = false
     val owners = EmakiOwnerMap()
 
     /** Whose marks are being painted right now. */
@@ -126,7 +133,7 @@ internal class EmakiCanvas(
     /** Stamps the scratch sheet as pigment. [grain] is how much the paper breaks it up. */
     fun press(pigment: EmakiPigment, strength: Double, box: Box = PAGE, grain: Double = 0.5) {
         consume(box) { index, x, y, alpha ->
-            val speckle = 1 - grain + 2 * grain * EmakiNoise(x * 0.4, y * 0.4)
+            val speckle = 1 - grain + 2 * grain * EmakiNoise(x * 0.4, (y + top) * 0.4)
             ink(index, alpha * strength * speckle, pigment)
         }
     }
@@ -139,11 +146,12 @@ internal class EmakiCanvas(
     /** Like [press], with the ink pooling, so a flat silhouette reads as one loaded brush. */
     fun pool(pigment: EmakiPigment, strength: Double, box: Box) {
         val x0 = max(0, box.x0.toInt()).toDouble()
-        val y0 = max(0, box.y0.toInt()).toDouble()
+        // One sheet of a longer painting may show only the lower half of a shape, which pools as the whole does.
+        val y0 = if (isWindow) floor(box.y0) else max(0, box.y0.toInt()).toDouble()
         val scale = 110 / (box.y1 - box.y0)
         consume(box) { index, x, y, alpha ->
             val pooled = 0.55 + 0.95 * EmakiNoise.fractal((x - x0) * 0.07 * scale * 1.4 + 3, (y - y0) * 0.10 * scale * 1.4, 3)
-            val speckle = 0.86 + 0.28 * EmakiNoise(x * 0.4, y * 0.4)
+            val speckle = 0.86 + 0.28 * EmakiNoise(x * 0.4, (y + top) * 0.4)
             ink(index, alpha * strength * pooled * speckle, pigment)
         }
     }
@@ -151,6 +159,8 @@ internal class EmakiCanvas(
     /** The finished picture, or null when the painting stopped being wanted. */
     fun image(): Bitmap? {
         val grain = EmakiPaper.grain()
+        // Every other sheet has its paper upside down, so the grain runs on across the edge.
+        val isTurned = isWindow && Math.rint(this.top / H).toInt() % 2 != 0
         val picture = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         // A strip at a time, so that no second copy of the whole page is needed.
         val strip = IntArray(WIDTH * STRIP)
@@ -161,11 +171,12 @@ internal class EmakiCanvas(
                     val index = y * WIDTH + x
                     val dx = (x - W / 2) / W
                     val away = sqrt(dx * dx + dy * dy) * 1.45
-                    val vignette = 1 - 0.055 * away * away * away
+                    val vignette = if (isWindow) 1.0 else 1 - 0.055 * away * away * away
+                    val tooth = grain[if (isTurned) (HEIGHT - 1 - y) * WIDTH + x else index]
                     var color = 0xFF
                     for (channel in 0 until 3) {
                         val value = pixels[index * 3 + channel].toDouble()
-                        val lit = value * vignette + grain[index] * (0.45 + 0.75 * value)
+                        val lit = value * vignette + tooth * (0.45 + 0.75 * value)
                         color = (color shl 8) or Math.rint(255 * clamp(lit)).toInt()
                     }
                     strip[(y - top) * WIDTH + x] = color

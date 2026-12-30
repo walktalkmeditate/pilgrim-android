@@ -16,15 +16,16 @@ data class CollectiveStats(
     @SerialName("streak_days") val streakDays: Int? = null,
     @SerialName("streak_date") val streakDate: String? = null,
 ) {
-    fun walkedInLastHour(nowEpochMs: Long = System.currentTimeMillis()): Boolean {
-        val ts = lastWalkAt ?: return false
-        return try {
-            val instant = Instant.parse(ts)
-            (nowEpochMs - instant.toEpochMilli()) < ONE_HOUR_MS
+    /** When anybody walked last. */
+    val lastWalk: Instant?
+        get() = try {
+            lastWalkAt?.let(Instant::parse)
         } catch (_: DateTimeParseException) {
-            false
+            null
         }
-    }
+
+    fun walkedInLastHour(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        lastWalk?.let { nowEpochMs - it.toEpochMilli() < ONE_HOUR_MS } == true
 }
 
 private const val ONE_HOUR_MS = 3_600_000L

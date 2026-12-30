@@ -117,23 +117,9 @@ fun WalkStartScreen(
     walkViewModel: WalkViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
-    // Stage 5G trap (memorized): WalkViewModel.uiState uses
-    // WhileSubscribed(5s); after Path disposes for >5s (e.g., during a
-    // walk on ACTIVE_WALK), its upstream unsubscribes and the StateFlow's
-    // value freezes at the last seen emission. Reading isInProgress from
-    // uiState on tab-return would yield STALE in-progress=true, kicking
-    // off a spurious onEnterActiveWalk() loop. Use the direct
-    // hot-Singleton passthrough WalkViewModel.walkState — exists for
-    // exactly this purpose (mirrors ActiveWalkScreen line 53).
     val walkState by walkViewModel.walkState.collectAsStateWithLifecycle()
     val isInProgress = walkState.isInProgress
-
-    // Back from the Path tab (the effective root) should background
-    // the app, not destroy it. Launcher re-tap then resumes here.
-    // Matches the platform convention for tab-rooted apps.
-    BackHandler {
-        (context as? Activity)?.moveTaskToBack(true)
-    }
+    WalkStartEffects(onEnterActiveWalk, walkViewModel)
 
     var selectedMode by rememberSaveable { mutableStateOf(WalkMode.Wander) }
     var currentQuote by rememberSaveable(selectedMode) {
@@ -155,45 +141,6 @@ fun WalkStartScreen(
     val lunarPhase = remember(today) {
         MoonCalc.moonPhase(today.atStartOfDay(ZoneId.systemDefault()).toInstant())
     }
-    // Local "starting" flag was a 1-shot guard that never reset; if
-    // startWalk silently fails (state-machine rejection, FGS denial),
-    // the button would stay disabled forever. Drive disabled state
-    // directly off isInProgress instead — safe because the auto-redirect
-    // below navigates AWAY from PATH the moment isInProgress flips
-    // true, so the user never sees the button after that point.
-
-    // Cold-launch one-shot resume-check. didCheck is rememberSaveable
-    // so a config change doesn't re-fire the redirect.
-    //
-    // After the launch-side recovery refactor, there's no longer an
-    // unfinished walk to RESTORE — `PilgrimApp.onCreate.recoverStaleWalks`
-    // finalizes any walk-with-endTimestamp-null on cold launch and
-    // arms the recovery banner. So this LaunchedEffect just redirects
-    // to ActiveWalk if a walk was somehow already in-progress on the
-    // controller (warm launch case where the @Singleton survived).
-    val didCheck = rememberSaveable { mutableStateOf(false) }
-    // Redirects into an ALREADY-RUNNING walk pass the running walk's
-    // mode when it's knowable (accumulator carries it); the mode arg
-    // only drives the seek setup ritual, which the recovery guard on
-    // ActiveWalkScreen skips for in-progress compositions anyway.
-    LaunchedEffect(Unit) {
-        if (didCheck.value) return@LaunchedEffect
-        didCheck.value = true
-        if (isInProgress) {
-            onEnterActiveWalk(walkState.walkModeOrNull ?: WalkMode.Wander)
-        }
-    }
-
-    // Post-tap redirect AND post-restore redirect: fires when state
-    // flips Idle → in-progress, gated on didCheck so the
-    // cold-launch path's first composition (where didCheck is still
-    // false) doesn't fire spuriously on the initial Idle observation.
-    LaunchedEffect(isInProgress) {
-        if (isInProgress && didCheck.value) {
-            onEnterActiveWalk(walkState.walkModeOrNull ?: WalkMode.Wander)
-        }
-    }
-
     val reduceMotion = LocalReduceMotion.current
     val pulseActive by walkViewModel.collectivePulseActive.collectAsStateWithLifecycle()
     // iOS Dynamic Type ≥ accessibility2 collapses the hero to 60pt logo.
@@ -321,6 +268,68 @@ fun WalkStartScreen(
                     }
                 },
             )
+        }
+    }
+}
+
+/** What Path does whatever it looks like: leads into a walk that is on, and lets Back leave the app. */
+@Composable
+internal fun WalkStartEffects(onEnterActiveWalk: (WalkMode) -> Unit, walkViewModel: WalkViewModel = hiltViewModel()) {
+    val context = LocalContext.current
+    // Stage 5G trap (memorized): WalkViewModel.uiState uses
+    // WhileSubscribed(5s); after Path disposes for >5s (e.g., during a
+    // walk on ACTIVE_WALK), its upstream unsubscribes and the StateFlow's
+    // value freezes at the last seen emission. Reading isInProgress from
+    // uiState on tab-return would yield STALE in-progress=true, kicking
+    // off a spurious onEnterActiveWalk() loop. Use the direct
+    // hot-Singleton passthrough WalkViewModel.walkState — exists for
+    // exactly this purpose (mirrors ActiveWalkScreen line 53).
+    val walkState by walkViewModel.walkState.collectAsStateWithLifecycle()
+    val isInProgress = walkState.isInProgress
+
+    // Back from the Path tab (the effective root) should background
+    // the app, not destroy it. Launcher re-tap then resumes here.
+    // Matches the platform convention for tab-rooted apps.
+    BackHandler {
+        (context as? Activity)?.moveTaskToBack(true)
+    }
+
+    // Local "starting" flag was a 1-shot guard that never reset; if
+    // startWalk silently fails (state-machine rejection, FGS denial),
+    // the button would stay disabled forever. Drive disabled state
+    // directly off isInProgress instead — safe because the auto-redirect
+    // below navigates AWAY from PATH the moment isInProgress flips
+    // true, so the user never sees the button after that point.
+
+    // Cold-launch one-shot resume-check. didCheck is rememberSaveable
+    // so a config change doesn't re-fire the redirect.
+    //
+    // After the launch-side recovery refactor, there's no longer an
+    // unfinished walk to RESTORE — `PilgrimApp.onCreate.recoverStaleWalks`
+    // finalizes any walk-with-endTimestamp-null on cold launch and
+    // arms the recovery banner. So this LaunchedEffect just redirects
+    // to ActiveWalk if a walk was somehow already in-progress on the
+    // controller (warm launch case where the @Singleton survived).
+    val didCheck = rememberSaveable { mutableStateOf(false) }
+    // Redirects into an ALREADY-RUNNING walk pass the running walk's
+    // mode when it's knowable (accumulator carries it); the mode arg
+    // only drives the seek setup ritual, which the recovery guard on
+    // ActiveWalkScreen skips for in-progress compositions anyway.
+    LaunchedEffect(Unit) {
+        if (didCheck.value) return@LaunchedEffect
+        didCheck.value = true
+        if (isInProgress) {
+            onEnterActiveWalk(walkState.walkModeOrNull ?: WalkMode.Wander)
+        }
+    }
+
+    // Post-tap redirect AND post-restore redirect: fires when state
+    // flips Idle → in-progress, gated on didCheck so the
+    // cold-launch path's first composition (where didCheck is still
+    // false) doesn't fire spuriously on the initial Idle observation.
+    LaunchedEffect(isInProgress) {
+        if (isInProgress && didCheck.value) {
+            onEnterActiveWalk(walkState.walkModeOrNull ?: WalkMode.Wander)
         }
     }
 }

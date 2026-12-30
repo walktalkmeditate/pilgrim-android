@@ -68,6 +68,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
 import org.walktalkmeditate.pilgrim.R
+import org.walktalkmeditate.pilgrim.ui.ink.InkFinishedWalk
 import org.walktalkmeditate.pilgrim.ui.design.seals.SealRevealOverlay
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
@@ -433,6 +434,9 @@ fun WalkSummaryScreen(
                         // with the first frame (iOS computes it in `init`);
                         // the live flow then follows the Honor step.
                         val honorSummary = liveHonorSummary ?: s.summary.honorSummary
+
+                        // The walk paints itself in, once, with Ink on.
+                        if (isNew) InkFinishedWalk(s.summary.walk, isCovered = showReveal, Modifier.padding(bottom = PilgrimSpacing.normal))
 
                         // 1. Map — Stage 13-B bumps height to 320dp + adds the
                         // radial-gradient circular mask + plumbs the reveal

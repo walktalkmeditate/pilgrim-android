@@ -13,10 +13,13 @@ import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import org.walktalkmeditate.pilgrim.core.ink.InkPage
+import org.walktalkmeditate.pilgrim.core.ink.InkPainter
 import org.walktalkmeditate.pilgrim.core.threads.LunationCalendar
 
 /**
@@ -73,6 +76,47 @@ class EmakiShelf internal constructor(internal val folder: File, private val led
         return if (image.compress(format, QUALITY, out)) out.toByteArray() else null
     }
 
+    // Pages of the Journal
+
+    private val pagesFolder = File(folder, PAGES)
+
+    private fun file(page: InkPage, key: String) = File(pagesFolder, "${page.number}_${page.paper.name}_$key")
+
+    internal fun hasPage(page: InkPage, key: String): Boolean = file(page, key).exists()
+
+    internal fun image(page: InkPage, key: String): Bitmap? {
+        val file = file(page, key)
+        return try {
+            if (file.exists()) BitmapFactory.decodeFile(file.path) else null
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    /**
+     * Takes the place of whatever this page looked like before on the same
+     * paper. The other papers are kept, or a phone that goes dark in the
+     * evening would paint everything twice a day.
+     */
+    internal fun keep(image: Bitmap, page: InkPage, key: String, edition: Int) {
+        val out = ByteArrayOutputStream()
+        if (!image.compress(Bitmap.CompressFormat.JPEG, PAGE_QUALITY, out)) return
+        write(out.toByteArray(), file(page, key), edition) { removePages { number, paper -> number == page.number && paper == page.paper.name } }
+    }
+
+    /** The land got shorter, or the pages above were painted for more walks than there are. */
+    internal fun removePages(from: Int) {
+        synchronized(lock) { removePages { number, _ -> number >= from } }
+    }
+
+    private fun removePages(isGone: (number: Int, paper: String) -> Boolean) {
+        for (name in pagesFolder.list().orEmpty()) {
+            val parts = name.split('_')
+            val number = parts.first().toIntOrNull() ?: continue
+            if (parts.size == 3 && isGone(number, parts[1])) remove(File(pagesFolder, name))
+        }
+    }
+
     // Photo colors
 
     private val colorsFile = File(folder, "colors.json")
@@ -127,6 +171,8 @@ class EmakiShelf internal constructor(internal val folder: File, private val led
                 attempt { colorsFile.writeWhole(Json.encodeToString(colorsFormat, left).toByteArray()) }
             }
             remove(File(folder, SHARED))
+            // One page can show walks of several moons, and without a walk the land above it lies elsewhere.
+            remove(pagesFolder)
             forgetting.value = forgettings
         }
     }
@@ -162,13 +208,20 @@ class EmakiShelf internal constructor(internal val folder: File, private val led
         /** Also in `res/xml/file_paths.xml`. */
         const val FOLDER = "emaki"
         const val SHARED = "shared"
+        const val PAGES = "ink"
+        private const val PAGE_QUALITY = 88
 
         private val colorsFormat = MapSerializer(String.serializer(), ListSerializer(ListSerializer(Double.serializer())))
 
         /** Changes with anything that would change the picture. Null when the composition cannot be painted. */
-        fun key(composition: EmakiComposition, brush: Int): String? {
+        fun key(composition: EmakiComposition, brush: Int): String? = key(EmakiComposition.serializer(), composition, brush)
+
+        /** Changes with anything that would change the page. */
+        fun key(page: InkPage): String? = key(InkPage.serializer(), page, InkPainter.BRUSH)
+
+        private fun <T> key(serializer: KSerializer<T>, value: T, brush: Int): String? {
             val text = try {
-                Json.encodeToString(EmakiComposition.serializer(), composition)
+                Json.encodeToString(serializer, value)
             } catch (_: IllegalArgumentException) {
                 return null
             }

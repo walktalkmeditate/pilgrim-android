@@ -53,6 +53,15 @@ class EmakiWordsTest {
     }
 
     @Test
+    fun `a very short distance is not nothing`() {
+        assertEquals("194 ft", EmakiWords.distance(0.059, UnitSystem.Imperial))
+        assertEquals("59 m", EmakiWords.distance(0.059, UnitSystem.Metric))
+        assertEquals("0 m", EmakiWords.distance(0.0, UnitSystem.Metric))
+        assertEquals("0.1 km", EmakiWords.distance(0.1, UnitSystem.Metric))
+        assertEquals("0.1 mi", EmakiWords.distance(0.17, UnitSystem.Imperial))
+    }
+
+    @Test
     fun `a distance follows the walker's unit`() {
         assertEquals("4.2 km", EmakiWords.distance(4.2, UnitSystem.Metric))
         assertEquals("2.6 mi", EmakiWords.distance(4.2, UnitSystem.Imperial))
