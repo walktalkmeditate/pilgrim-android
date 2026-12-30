@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
+import org.walktalkmeditate.pilgrim.core.ink.InkSitting
 import org.walktalkmeditate.pilgrim.core.ink.InkToday
 
 /** A shelf in a folder of its own. */
@@ -65,6 +66,9 @@ internal class EmakiStudioFakes(root: File) {
 
     /** Single walks, and whether they were painted without what they brought. */
     val scenes: MutableList<Boolean> = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
+
+    /** Places to sit, in the order they were painted. */
+    val sittings: MutableList<InkSitting> = java.util.Collections.synchronizedList(mutableListOf<InkSitting>())
     val known = mutableListOf<Int>()
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
 
@@ -104,6 +108,10 @@ internal class EmakiStudioFakes(root: File) {
             paintToday = { today, window, isWanted ->
                 windows += today to window
                 whilePainting()
+                if (isWanted() && !fails) samplePainting().image else null
+            },
+            paintSitting = { sitting, isWanted ->
+                sittings += sitting
                 if (isWanted() && !fails) samplePainting().image else null
             },
             paintPage = { page, isWanted ->

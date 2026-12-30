@@ -20,9 +20,11 @@ import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPainter
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
 import org.walktalkmeditate.pilgrim.core.ink.InkScene
+import org.walktalkmeditate.pilgrim.core.ink.InkSitting
 import org.walktalkmeditate.pilgrim.core.ink.InkToday
 import org.walktalkmeditate.pilgrim.core.ink.InkWalker
 import org.walktalkmeditate.pilgrim.core.ink.paint
+import org.walktalkmeditate.pilgrim.core.ink.reflection
 
 /**
  * Reads, decides and paints, one thing at a time and away from the main
@@ -53,6 +55,7 @@ internal class EmakiStudio(
         val paintPage: (InkPage, () -> Boolean) -> Bitmap? = InkPainter::paint,
         val paintScene: (InkScene, Boolean, () -> Boolean) -> Bitmap? = { scene, isBare, isWanted -> InkPainter.paint(scene, isBare, isWanted) },
         val paintToday: (InkToday, Int, () -> Boolean) -> Bitmap? = { today, window, isWanted -> InkPainter.paint(today, window, isWanted) },
+        val paintSitting: (InkSitting, () -> Boolean) -> Bitmap? = { sitting, isWanted -> InkPainter.paint(sitting, isWanted) },
         val shared: suspend () -> Set<String> = { emptySet() },
         val paintBranch: (InkBranch.Season, Boolean) -> InkBranch.Picture = InkBranch::picture,
     )
@@ -65,14 +68,17 @@ internal class EmakiStudio(
     private var known: Map<String, EmakiWalk> = emptyMap()
     private var knownEdition = 0
 
-    /** Does [work] again when a walk stopped it. */
-    private suspend fun <T : Any> atWork(work: suspend (isWanted: () -> Boolean) -> T?): T? = withContext(dispatcher) {
+    /**
+     * Does [work] again when a walk stopped it. [evenResting] is for somebody
+     * who sits down during a walk, and nothing else.
+     */
+    private suspend fun <T : Any> atWork(evenResting: Boolean = false, work: suspend (isWanted: () -> Boolean) -> T?): T? = withContext(dispatcher) {
         var result: T?
         do {
-            sources.resting.first { !it }
+            if (!evenResting) sources.resting.first { !it }
             val context = currentCoroutineContext()
             val wasStopped = AtomicBoolean(false)
-            val isWanted = { (context.isActive && !sources.resting.value).also { if (!it) wasStopped.set(true) } }
+            val isWanted = { (context.isActive && (evenResting || !sources.resting.value)).also { if (!it) wasStopped.set(true) } }
             result = oneAtATime.withLock { work(isWanted) }
             context.ensureActive()
         } while (result == null && wasStopped.get())
@@ -80,7 +86,8 @@ internal class EmakiStudio(
     }
 
     /** Reads the walks as they are now and decides every moon. */
-    suspend fun open(now: Instant = Instant.now()): EmakiRoll = checkNotNull(atWork { isWanted -> read(now, isWanted) })
+    suspend fun open(now: Instant = Instant.now(), evenResting: Boolean = false): EmakiRoll =
+        checkNotNull(atWork(evenResting) { isWanted -> read(now, isWanted) })
 
     /** Null when a walk stopped it. */
     private suspend fun read(now: Instant, isWanted: () -> Boolean): EmakiRoll? {
@@ -154,6 +161,30 @@ internal class EmakiStudio(
     suspend fun image(today: InkToday, window: Int): Bitmap? = atWork { isWanted ->
         try {
             sources.paintToday(today, window, isWanted)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    /**
+     * Where somebody sits during a walk. With [figures] the one thing the
+     * studio gets up for while it rests. Null when it is no longer wanted, or
+     * there is no memory for it.
+     */
+    suspend fun image(sitting: InkSitting): Bitmap? = atWork(evenResting = true) { isWanted ->
+        try {
+            sources.paintSitting(sitting, isWanted)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    /** The [walker] sitting there, and the [moon] on the water. */
+    class Figures(val walker: Bitmap, val moon: Bitmap)
+
+    suspend fun figures(sitting: InkSitting): Figures? = atWork(evenResting = true) {
+        try {
+            Figures(InkWalker.paint(sitting.paper, isNight = sitting.land.night > 0.5).last(), InkPainter.reflection())
         } catch (_: OutOfMemoryError) {
             null
         }

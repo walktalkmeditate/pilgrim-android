@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.data.sounds
 
+enum class BreathPhase { INHALE, HOLD_IN, EXHALE, HOLD_OUT }
+
 /**
  * Breath cadence presets driving [org.walktalkmeditate.pilgrim.ui.meditation.BreathingCircle]
  * during meditation. Direct port of iOS `BreathRhythm` (MeditationView.swift:832-853).
@@ -22,6 +24,13 @@ data class BreathRhythm(
     val holdOutSeconds: Double,
 ) {
     val isNone: Boolean get() = inhaleSeconds == 0.0
+
+    /** The parts of one breath and their seconds, without the ones this rhythm does not have. */
+    val phases: List<Pair<BreathPhase, Double>>
+        get() = listOf(
+            BreathPhase.INHALE to inhaleSeconds, BreathPhase.HOLD_IN to holdInSeconds,
+            BreathPhase.EXHALE to exhaleSeconds, BreathPhase.HOLD_OUT to holdOutSeconds,
+        ).filter { it.second > 0 }
 
     companion object {
         val all: List<BreathRhythm> = listOf(

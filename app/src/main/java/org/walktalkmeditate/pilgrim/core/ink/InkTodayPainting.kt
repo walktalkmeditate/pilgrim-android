@@ -80,7 +80,7 @@ internal fun InkPainter.paint(today: InkToday, window: Int, isWanted: () -> Bool
 }
 
 /** What the land looks like here with nothing on it. */
-private fun ground(today: InkToday): EmakiPigment {
+internal fun ground(today: InkToday): EmakiPigment {
     if (today.paper != InkPaper.LIGHT) return InkPainter.land(today.paper)
     val paper = InkPainter.PAPER
     val dusk = DUSK * today.night
@@ -88,9 +88,9 @@ private fun ground(today: InkToday): EmakiPigment {
     return EmakiPigment(paper.x * exp(-dusk * ink.x), paper.y * exp(-dusk * ink.y), paper.z * exp(-dusk * ink.z))
 }
 
-private fun hasSnow(today: InkToday) = today.dayOfYear > 335 || today.dayOfYear < 60 || today.weather == InkToday.Weather.SNOW
+internal fun hasSnow(today: InkToday) = today.dayOfYear > 335 || today.dayOfYear < 60 || today.weather == InkToday.Weather.SNOW
 
-private fun EmakiStage.paintRidge(
+internal fun EmakiStage.paintRidge(
     x: Double, width: Double, height: Double, base: Double, seed: Double, tone: Double, sharp: Double = 1.3, mist: Double = 1.0, snow: Double = 0.0,
 ) {
     val y = base - canvas.top
@@ -103,7 +103,7 @@ private fun EmakiStage.paintRidge(
     )
 }
 
-private fun EmakiStage.paintMountains(today: InkToday) {
+internal fun EmakiStage.paintMountains(today: InkToday) {
     val far = today.horizon
     val k = today.scale
     val snow = if (hasSnow(today)) 0.75 else 0.0
@@ -206,7 +206,7 @@ private fun Bitmap.faded(from: Double, to: Double): Bitmap {
     return image
 }
 
-private fun EmakiCanvas.paintSky(today: InkToday) {
+internal fun EmakiCanvas.paintSky(today: InkToday) {
     val start = top
     val far = today.horizon
     val light = EmakiLight.at(today.sunElevation)
@@ -250,7 +250,7 @@ private fun EmakiCanvas.paintSky(today: InkToday) {
 }
 
 /** Night on the land, and the papers that are always read by moonlight. The moon and its sky keep more of their light. */
-private fun EmakiCanvas.darken(today: InkToday) {
+internal fun EmakiCanvas.darken(today: InkToday) {
     val start = top
     val far = today.horizon
     if (today.paper == InkPaper.LIGHT) {
@@ -380,13 +380,14 @@ private class InkMoonDisc(today: InkToday) {
     private val radius = today.moonRadius
     private val side = if (today.moon.isRightSide) 1 else -1
     private val edge = 2 * today.moon.lit - 1
+    private val isHidden = today.moon.isHidden
 
     fun distance(x: Double, y: Double) = sqrt((x - this.x) * (x - this.x) + (y - this.y) * (y - this.y))
 
     /** 1 on the lit part, with a soft line between light and shadow. */
     fun light(x: Double, y: Double): Double {
         val away = distance(x, y)
-        if (away >= radius + 3) return 0.0
+        if (away >= radius + 3 || isHidden) return 0.0
         val ragged = EmakiNoise(x * 0.05, y * 0.05) - 0.5
         val down = y - this.y
         val shadow = -sqrt(max(0.0, radius * radius - down * down)) * edge + ragged * 3

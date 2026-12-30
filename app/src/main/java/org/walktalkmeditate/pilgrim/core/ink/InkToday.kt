@@ -80,8 +80,11 @@ internal data class InkToday(
      */
     data class Room(val stand: Double, val foot: Double, val clock: Double)
 
-    /** @property lit how much of it is lit, from 0 to 1. */
-    data class Moon(val lit: Double, val isRightSide: Boolean)
+    /**
+     * @property lit how much of it is lit, from 0 to 1.
+     * @property isHidden where another moon is already in the picture.
+     */
+    data class Moon(val lit: Double, val isRightSide: Boolean, val isHidden: Boolean = false)
 
     data class Mark(val trace: InkTrace, val seed: Int)
 
