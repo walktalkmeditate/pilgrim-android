@@ -265,11 +265,16 @@ internal fun NavHostController.navigateToTab(route: String) {
 
 /**
  * A touch on the widget: Path, with nothing over it. A change of tab would
- * bring back what lay over Path before, so this forgets it.
+ * bring back what lay over Path before, so this forgets it. With a walk on
+ * the stack it leaves everything where it is.
  */
 internal fun NavHostController.openPath() {
+    if (isInSession()) return
     if (!popBackStack(Routes.PATH, inclusive = false) && currentDestination?.route != Routes.PATH) navigateToTab(Routes.PATH)
 }
+
+/** Whether a walk is on the stack, on top or under whatever was opened over it. */
+internal fun NavController.isInSession(): Boolean = hasBackStackEntry(Routes.ACTIVE_WALK) || currentDestination?.route == Routes.MEDITATION
 
 /** Settings and the pages behind it, which lie on ink paper while Ink is on. */
 private val INK_PAPER_ROUTES = setOf(
@@ -902,8 +907,9 @@ fun PilgrimNavHost(
     // routes.
     //
     // WalkSummary + Home are passive deep-links (Stage 9-A widget). They
-    // sit BELOW the isActiveSession early-return so a widget tap never
-    // yanks the user out of an in-progress walk or meditation.
+    // sit BELOW the isInSession early-return so a widget tap never yanks
+    // the user out of an in-progress walk or meditation, nor pops the walk
+    // from under a sheet that lies over it.
     //
     // popUpTo(HOME) on the navigate keeps the back stack consistent:
     // [HOME, ACTIVE_WALK] or [HOME, WalkSummary] so back press lands on
@@ -936,9 +942,7 @@ fun PilgrimNavHost(
             onDeepLinkConsumed()
             return@LaunchedEffect
         }
-        val isActiveSession = currentRoute == Routes.ACTIVE_WALK ||
-            currentRoute == Routes.MEDITATION
-        if (isActiveSession) {
+        if (navController.isInSession()) {
             // Drop the deep link silently — never disrupt an in-
             // progress walk or meditation for a widget tap.
             onDeepLinkConsumed()

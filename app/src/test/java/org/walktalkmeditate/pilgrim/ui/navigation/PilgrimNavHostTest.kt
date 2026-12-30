@@ -242,6 +242,22 @@ class PilgrimNavHostTest {
         onMain { assertEquals(Routes.SETTINGS, nav.currentBackStackEntry?.destination?.route) }
     }
 
+    /** It only brings the app forward. Path would pop the walk's screen from under whatever lies over it. */
+    @Test
+    fun `with a walk on the stack a touch on the widget leaves everything where it is`() {
+        val nav = honorBackStack(start = Routes.PATH)
+        onMain { assertFalse(nav.isInSession()) }
+        onMain { nav.navigate(Routes.activeWalk(WalkMode.Wander)) }
+        for (route in listOf(Routes.ACTIVE_WALK, Routes.HONOR_WAYS, Routes.OFFLINE_MAPS)) {
+            if (route != Routes.ACTIVE_WALK) onMain { nav.navigate(route) }
+            onMain { nav.openPath() }
+            onMain {
+                assertEquals(route, nav.currentBackStackEntry?.destination?.route)
+                assertTrue(route, nav.isInSession())
+            }
+        }
+    }
+
     // Controller ruling 1, preflight F14: the landing itself, on a real NavController.
 
     @Test
