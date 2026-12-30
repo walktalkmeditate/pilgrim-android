@@ -2,22 +2,17 @@
 package org.walktalkmeditate.pilgrim.ui.ink
 
 import android.media.AudioAttributes
-import android.media.AudioManager
 import android.media.MediaPlayer
 import android.util.Log
 import java.io.File
 import java.io.IOException
 
 /**
- * Whether the land may make a sound of its own accord just now: not when the
- * ringer is off, on a call, or when something else is playing.
+ * One recording at a time, half as loud as on its own page. Whoever starts it
+ * also fades and stops it.
  *
  * Ported from `Pilgrim/Scenes/Ink/InkQuietVoice.swift`.
  */
-internal fun AudioManager.isQuietWelcome(): Boolean =
-    ringerMode == AudioManager.RINGER_MODE_NORMAL && mode == AudioManager.MODE_NORMAL && !isMusicActive
-
-/** One recording at a time, half as loud as on its own page. Whoever starts it also fades and stops it. */
 internal class InkQuietVoice(private val make: () -> MediaPlayer = ::MediaPlayer) {
     private var player: MediaPlayer? = null
     val isPlaying: Boolean get() = player != null

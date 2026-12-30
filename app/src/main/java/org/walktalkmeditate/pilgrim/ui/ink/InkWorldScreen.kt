@@ -104,6 +104,7 @@ import org.walktalkmeditate.pilgrim.core.ink.InkLand
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
 import org.walktalkmeditate.pilgrim.core.ink.InkScene
+import org.walktalkmeditate.pilgrim.core.ink.InkSounds
 import org.walktalkmeditate.pilgrim.core.ink.InkToday
 import org.walktalkmeditate.pilgrim.core.ink.InkTouch
 import org.walktalkmeditate.pilgrim.core.ink.InkWay
@@ -239,18 +240,31 @@ internal fun InkWorldScreen(
         val watched = LocalLifecycleOwner.current.lifecycle
         val nowSide by rememberUpdatedState(side)
         val alone = stringResource(R.string.ink_only_walk)
+        val silence = remember { InkSilence(viewModel.audio) { audible.value } }
+        val ambience = remember(silence) { InkAmbience(silence, viewModel::sound, usual = { viewModel.soundscapeVolume }) }
+        val isSeen = { nowSide == InkSide.JOURNAL && opened.value == null && year == null && watched.currentState == Lifecycle.State.RESUMED }
         val stroller = remember(steps, isStill) {
             InkStroller(
                 scope, steps, answers, InkQuietVoice(), isStill, alone = alone, onTap = { touches.dispatch(HapticEvent.LightDot(0)) },
-                isSeen = { nowSide == InkSide.JOURNAL && opened.value == null && year == null && watched.currentState == Lifecycle.State.RESUMED },
+                isSeen = isSeen,
             ).apply {
-                passing = { uuid -> viewModel.passing(uuid, audible.value) }
+                passing = { uuid -> viewModel.passing(uuid, isHeard = silence.isAllowed) }
                 file = viewModel::recording
                 onStrolled = viewModel::strolled
+                onDrop = { number ->
+                    ambience.drip(number)
+                    scope.launch { ambience.dry() }
+                }
             }
         }
         stroller.ground = land?.let { InkGround(it, way, ride, unitPx) }
         DisposableEffect(stroller) { onDispose { stroller.stop() } }
+        // Path is where somebody is about to set out, and it is silent.
+        LaunchedEffect(ambience, stroller) {
+            ambience.run(isMoving = { list.isScrollInProgress }, isSomeoneSpeaking = stroller::isSpeaking) {
+                stroller.ground?.takeIf { it.isInJournal && isSeen() }?.let { InkSounds.at(it.walker, it.land) }
+            }
+        }
         val view = LocalView.current
         DisposableEffect(stroller.isStrolling) {
             val isAwake = stroller.isStrolling

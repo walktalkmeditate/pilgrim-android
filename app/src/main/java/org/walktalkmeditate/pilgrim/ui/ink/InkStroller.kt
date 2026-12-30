@@ -98,6 +98,10 @@ internal class InkStroller(
     var passing: suspend (uuid: String) -> InkPassing? = { null }
     var file: (path: String) -> java.io.File = { java.io.File(it) }
     var onStrolled: () -> Unit = {}
+    var onDrop: (number: Int) -> Unit = {}
+
+    /** Somebody is being heard. */
+    val isSpeaking: Boolean get() = voice.isPlaying
 
     var isStrolling by mutableStateOf(false)
         private set
@@ -198,6 +202,7 @@ internal class InkStroller(
         val echo = InkEcho(others.size)
         onTap()
         answers.dot(1 - place.up / max(1.0, ground.land.height), isFirst = true)
+        onDrop(0)
         if (others.isEmpty()) hint = InkNote(alone, ground.down(place.up + place.half + 16), place.x)
         frames { seconds ->
             val (hasRing, answering) = echo.pass(seconds)
@@ -206,6 +211,7 @@ internal class InkStroller(
                 ring(others[index])
                 answers.dot(1 - others[index].up / max(1.0, ground.land.height), isFirst = false)
             }
+            if (!answering.isEmpty()) onDrop(answering.last + 1)
             isSeen()
         }
     }
@@ -222,6 +228,7 @@ internal class InkStroller(
         going = scope.launch {
             ground.ride.goTo(ground.way.position(ground.down(place.up)))
             ring(place)
+            onDrop(3)
             then()
         }
     }

@@ -29,13 +29,17 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
 import org.walktalkmeditate.pilgrim.core.ink.InkPassing
+import org.walktalkmeditate.pilgrim.core.ink.InkSounds
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.appearance.AppearancePreferencesRepository
+import org.walktalkmeditate.pilgrim.data.audio.AudioManifestService
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
 import org.walktalkmeditate.pilgrim.data.dao.WalkDao
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.share.CachedShareStore
+import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesRepository
+import org.walktalkmeditate.pilgrim.data.soundscape.SoundscapeFileStore
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.data.units.UnitsPreferencesRepository
 import org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem
@@ -55,7 +59,10 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
     private val files: VoiceRecordingFileSystem,
     private val walkDao: WalkDao,
     private val preferences: InkPreferences,
-    private val audio: AudioManager,
+    val audio: AudioManager,
+    private val sounds: SoundsPreferencesRepository,
+    private val manifest: AudioManifestService,
+    private val soundscapes: SoundscapeFileStore,
     @param:ApplicationContext private val context: Context,
     unitsPreferences: UnitsPreferencesRepository,
     shares: CachedShareStore,
@@ -145,8 +152,13 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
                 recording.transcription?.takeIf { it != VoiceRecording.NO_SPEECH_PLACEHOLDER },
             )
         }
-        InkPassing.of(said, isHeard && audio.isQuietWelcome(), InkVoices::beginning, files::fileExists)
+        InkPassing.of(said, isHeard, InkVoices::beginning, files::fileExists)
     }
+
+    /** Null while the phone does not have it. Nothing is fetched for this. */
+    fun sound(sound: InkSounds): File? = manifest.asset(sound.id)?.takeIf(soundscapes::isAvailable)?.let(soundscapes::fileFor)
+
+    val soundscapeVolume: Float get() = sounds.soundscapeVolume.value
 
     fun recording(path: String): File = files.absolutePath(path)
 
