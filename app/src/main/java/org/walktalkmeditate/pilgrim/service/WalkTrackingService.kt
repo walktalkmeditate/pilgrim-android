@@ -313,7 +313,11 @@ class WalkTrackingService : Service() {
         // (redelivered) start intent. The Idle notification is acceptable
         // for the sub-second window before restore + the first real
         // state emission re-render it.
-        promoteToForeground(buildNotification(controller.state.value))
+        if (!promoteToForeground(buildNotification(controller.state.value))) {
+            Log.w(TAG, "startTracking aborted: the location is not to be had from the background")
+            stopSelf()
+            return
+        }
 
         locationJob = scope.launch {
             // Three paths land here, all distinguished by Room state +
@@ -753,21 +757,34 @@ class WalkTrackingService : Service() {
         return fineGranted && notifyGranted
     }
 
-    private fun promoteToForeground(notification: Notification) {
+    /**
+     * False when nobody may record from here. From API 34 on the system
+     * refuses the location to a service that an alarm has started while the
+     * app is not on the screen. Then it still has to be told that the
+     * service is there, or it ends the process with an error of its own.
+     */
+    private fun promoteToForeground(notification: Notification): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             // location keeps the process alive; mediaPlayback covers the
             // background whisper / soundscape / voice-guide audio that
             // plays with the screen locked (see AndroidManifest comment +
             // BackgroundWhisperAutoPlayer).
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            )
+            try {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                )
+            } catch (e: SecurityException) {
+                Log.w(TAG, "startForeground refused", e)
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                return false
+            }
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        return true
     }
 
     private fun createNotificationChannel() {
