@@ -33,7 +33,6 @@ import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.semantics.contentDescription
 import androidx.glance.semantics.semantics
-import androidx.glance.text.FontFamily
 import androidx.glance.text.FontStyle
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
@@ -54,11 +53,10 @@ import org.walktalkmeditate.pilgrim.ui.walk.WalkFormat
 /**
  * Stage 9-A: Pilgrim home-screen widget.
  *
- * Hybrid content: when a finished walk exists, renders distance +
- * active duration + relative-date label + tap-to-summary. When no
- * walks yet (or persisted state is Empty), renders a daily-rotating
- * mantra (iOS-parity, indexed by day-of-year). Tap on Mantra opens
- * the app to Home.
+ * When a finished walk exists, renders distance + active duration +
+ * relative-date label + tap-to-summary. When no walks yet (or
+ * persisted state is Empty), it is the land that comes with the app,
+ * and a tap opens Path.
  *
  * State source: `WidgetStateRepository` (app-owned DataStore) — the
  * composable subscribes via `collectAsState`. The Worker writes new
@@ -68,7 +66,7 @@ import org.walktalkmeditate.pilgrim.ui.walk.WalkFormat
  * Glance widgets are constructed reflectively and can't be Hilt-
  * injected directly.
  *
- * With Ink on it is Path instead, as soon as the app has painted it: see
+ * With Ink on it is Path, from the walks as soon as the app has painted it: see
  * [InkHomeWidget].
  */
 class PilgrimWidget : GlanceAppWidget() {
@@ -82,7 +80,6 @@ class PilgrimWidget : GlanceAppWidget() {
         )
         val repository = entryPoint.widgetStateRepository()
         val unitsRepo = entryPoint.unitsPreferencesRepository()
-        val mantras = context.getString(R.string.widget_mantras)
         // Pre-read the first DataStore emission BEFORE provideContent so
         // the composable's `collectAsState(initial = ...)` snapshots the
         // real state on first render — avoids a flash-of-Empty for the
@@ -98,18 +95,17 @@ class PilgrimWidget : GlanceAppWidget() {
         // recomposition.
         val initialUnits = unitsRepo.distanceUnits.value
         val home = InkHomeWidget.of(context)
-        val first = home.first(id)
+        val first = home.first(id, hasWalk = initial is WidgetState.LastWalk)
 
         provideContent {
-            val shown = home.shown(first)
+            val state by repository.stateFlow.collectAsState(initial = initial)
+            val shown = home.shown(first, hasWalk = state is WidgetState.LastWalk)
             if (shown != null) {
                 InkHomeContent(shown)
             } else {
                 CompositionLocalProvider(LocalSize provides SMALLEST) {
                     Body(
-                        stateFlow = repository.stateFlow,
-                        initial = initial,
-                        mantras = mantras,
+                        state = state,
                         unitsFlow = unitsRepo.distanceUnits,
                         initialUnits = initialUnits,
                         today = remember { LocalDate.now() },
@@ -125,24 +121,21 @@ private val SMALLEST = DpSize(110.dp, 110.dp)
 
 @Composable
 private fun Body(
-    stateFlow: kotlinx.coroutines.flow.Flow<WidgetState>,
-    initial: WidgetState,
-    mantras: String,
+    state: WidgetState,
     unitsFlow: kotlinx.coroutines.flow.Flow<UnitSystem>,
     initialUnits: UnitSystem,
     today: LocalDate,
 ) {
-    val state by stateFlow.collectAsState(initial = initial)
     val units by unitsFlow.collectAsState(initial = initialUnits)
     val context = LocalContext.current
-    val description = when (val s = state) {
+    val description = when (state) {
         is WidgetState.LastWalk -> context.getString(
             R.string.widget_a11y_last_walk,
-            formatDistance(s.distanceMeters, units),
-            formatDuration(s.activeDurationMs),
-            relativeDateLabel(context, s.endTimestampMs, today),
+            formatDistance(state.distanceMeters, units),
+            formatDuration(state.activeDurationMs),
+            relativeDateLabel(context, state.endTimestampMs, today),
         )
-        WidgetState.Empty -> context.getString(R.string.widget_a11y_mantra)
+        WidgetState.Empty -> context.getString(R.string.widget_display_name)
     }
     Box(
         modifier = GlanceModifier
@@ -154,9 +147,10 @@ private fun Body(
             .clickable(onClickFor(state)),
         contentAlignment = Alignment.Center,
     ) {
-        when (val s = state) {
-            is WidgetState.LastWalk -> LastWalkContent(s, today, units)
-            WidgetState.Empty -> MantraContent(mantras = mantras, today = today)
+        when (state) {
+            is WidgetState.LastWalk -> LastWalkContent(state, today, units)
+            // Only when there was no memory for the picture.
+            WidgetState.Empty -> Unit
         }
     }
 }
@@ -252,26 +246,6 @@ private fun LastWalkContent(
             )
         }
     }
-}
-
-@Composable
-private fun MantraContent(mantras: String, today: LocalDate) {
-    val phrase = MantraPool.phraseFor(today, mantras)
-    val isMedium = LocalSize.current.width >= 200.dp
-    Text(
-        text = phrase,
-        style = TextStyle(
-            color = fog,
-            // AF74: the mantra is the widget's brand-display text. Glance can't
-            // bundle Cormorant Garamond, so — like iOS's `.system(design: .serif)`
-            // fallback (PilgrimHomeWidget.swift @ 3c8c443) — approximate it with
-            // the system serif rather than the default sans.
-            fontFamily = FontFamily.Serif,
-            fontSize = if (isMedium) 16.sp else 13.sp,
-            fontStyle = FontStyle.Italic,
-            textAlign = TextAlign.Center,
-        ),
-    )
 }
 
 @Composable

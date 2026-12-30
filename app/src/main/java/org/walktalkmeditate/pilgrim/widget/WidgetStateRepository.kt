@@ -19,7 +19,7 @@ import kotlinx.serialization.json.Json
  * lockscreen widget + home-screen widget render the same content.
  *
  * Decode failures (corrupted blob) emit Empty rather than throwing —
- * the widget renders the fallback mantra and the next finishWalk's
+ * the widget shows the land that comes with the app and the next finishWalk's
  * Worker write will overwrite the broken value cleanly.
  */
 @Singleton

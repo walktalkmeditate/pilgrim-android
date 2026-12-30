@@ -171,8 +171,7 @@ class PilgrimApp : Application(), Configuration.Provider {
     /**
      * Stage 9-A: home-screen widget refresh scheduler. PilgrimApp.onCreate
      * arms the next-midnight refresh so the widget's relative-date label
-     * and daily-rotating mantra stay current even when the user never
-     * opens the app. The Worker self-reschedules on each run, so this
+     * stays current even when the user never opens the app. The Worker self-reschedules on each run, so this
      * boot-time enqueue is only needed when WorkManager's queue is empty
      * (fresh install, "Clear data", or rare WorkManager DB corruption).
      */

@@ -26,8 +26,7 @@ interface WidgetRefreshScheduler {
     /**
      * Enqueue a one-shot refresh at the next local midnight + a small
      * jitter buffer so the relative-date label transitions from
-     * "Today" → "Yesterday" promptly and the empty-state mantra
-     * rotates daily. The refresh worker re-schedules this on each
+     * "Today" → "Yesterday" promptly. The refresh worker re-schedules this on each
      * run so the chain is self-perpetuating across multi-day spans.
      *
      * Manifest-registered `ACTION_DATE_CHANGED` / `ACTION_TIME_SET`

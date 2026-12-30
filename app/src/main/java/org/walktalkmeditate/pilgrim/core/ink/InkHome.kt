@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.core.ink
 
+import android.content.res.AssetManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Log
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -176,7 +180,7 @@ internal data class InkHomeMoment(val sun: Double, val lit: Double, val isRightS
  * shapes of routes, so they are removed with a walk: ask
  * [org.walktalkmeditate.pilgrim.core.emaki.EmakiShelf.atHome] before keeping one.
  */
-internal class InkHomeShelf(private val folder: File) {
+internal class InkHomeShelf(private val folder: File, private val assets: AssetManager? = null) {
     enum class Figure { STANDING, SITTING, LANTERN }
 
     private val lock = Any()
@@ -197,7 +201,19 @@ internal class InkHomeShelf(private val folder: File) {
     val reflection = File(figures, "reflection.png")
 
     fun lights(size: InkHomeSize, paper: String, land: String): Set<InkHomeLight> =
-        if (land.isEmpty()) emptySet() else InkHomeLight.entries.filterTo(HashSet()) { picture(size, paper, it, land).exists() }
+        if (land.isEmpty()) emptySet() else InkHomeLight.entries.filterTo(HashSet()) { has(picture(size, paper, it, land)) }
+
+    private fun open(file: File): InputStream = assets?.open(file.path) ?: file.inputStream()
+
+    private fun has(file: File): Boolean = if (assets == null) file.exists() else try {
+        open(file).close()
+        true
+    } catch (_: IOException) {
+        false
+    }
+
+    /** Null when there is none. */
+    fun bitmap(file: File): Bitmap? = if (has(file)) open(file).use(BitmapFactory::decodeStream) else null
 
     fun keep(bytes: ByteArray, file: File) = file.writeWhole(bytes)
 
@@ -239,7 +255,7 @@ internal class InkHomeShelf(private val folder: File) {
 
     val note: InkHomeNote
         get() = try {
-            json.decodeFromString(InkHomeNote.serializer(), noteFile.readText())
+            json.decodeFromString(InkHomeNote.serializer(), open(noteFile).use { it.readBytes().decodeToString() })
         } catch (_: IOException) {
             InkHomeNote()
         } catch (_: IllegalArgumentException) {
@@ -262,6 +278,10 @@ internal class InkHomeShelf(private val folder: File) {
 
     companion object {
         const val FOLDER = "ink_home"
+
+        /** The land that comes with the app. Its pictures are those of `PilgrimWidget/Plain` on iPhone. Nothing can be kept in it. */
+        fun plain(assets: AssetManager) = InkHomeShelf(File("ink_plain"), assets)
+
         private const val TAG = "InkHomeShelf"
         private val json = Json { ignoreUnknownKeys = true }
     }

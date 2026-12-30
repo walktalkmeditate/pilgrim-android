@@ -4,7 +4,7 @@
 
   updatePeriodMillis = 86400000 (24h) is the OS-level declarative
   refresh that picks up day-rollover for the relative-date label
-  ("Today" → "Yesterday") and the daily-rotating mantra. The
+  ("Today" → "Yesterday"). The
   WidgetRefreshScheduler also fires explicit one-shot refreshes from
   WalkViewModel.finishWalk so walk-completion lands within the 1-min
   success criterion.

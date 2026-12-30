@@ -2,7 +2,6 @@
 package org.walktalkmeditate.pilgrim.core.ink
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
@@ -88,7 +87,7 @@ internal class InkHomePicture(private val shelf: InkHomeShelf, private val note:
         it.recycle()
     }
 
-    private fun read(file: File): Bitmap? = if (file.exists()) BitmapFactory.decodeFile(file.path) else null
+    private fun read(file: File): Bitmap? = shelf.bitmap(file)
 
     private companion object { const val LIGHT = "light" }
 }

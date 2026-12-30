@@ -21,6 +21,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -37,6 +38,7 @@ import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeLight
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeMoment
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeNote
+import org.walktalkmeditate.pilgrim.core.ink.InkHomeShelf
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeSize
 
 @RunWith(RobolectricTestRunner::class)
@@ -69,17 +71,40 @@ class InkHomeWidgetTest {
         keeper.home.change { InkHomeNote(isOn = true, land = "a").change() }
     }
 
-    private fun draw(size: DpSize, count: Int = 1) = runBlocking { widget.draw(size, count) }
+    private fun draw(size: DpSize, count: Int = 1, hasWalk: Boolean = false) = runBlocking { widget.draw(size, count, hasWalk) }
+
+    private fun color(shown: InkHomeShown?) = checkNotNull(shown).image.let { it.getPixel(it.width / 2, it.height - 2) }
 
     @Test
-    fun `with Ink off or nothing painted it stays as it is`() {
-        assertNull(draw(medium))
+    fun `until their own land is painted it is the one that comes with the app`() {
+        val plain = color(draw(medium))
         paint { copy(isOn = false) }
-        assertNull(draw(medium))
+        assertEquals("Ink is off", plain, color(draw(medium)))
         keeper.home.change { it.copy(isOn = true) }
-        assertNotNull(draw(medium))
+        assertNotEquals(plain, color(draw(medium)))
         keeper.home.forget()
-        assertNull("a walk is gone", draw(medium))
+        assertEquals("a walk is gone", plain, color(draw(medium, hasWalk = true)))
+    }
+
+    @Test
+    fun `with Ink off the last walk goes before the land that comes with the app`() {
+        assertNull(draw(medium, hasWalk = true))
+        paint()
+        assertNotNull(draw(medium, hasWalk = true))
+    }
+
+    @Test
+    fun `the land that comes with the app is there in every size, on both papers`() {
+        val plain = InkHomeShelf.plain(context.assets)
+        for (size in InkHomeSize.entries) {
+            assertNotNull(plain.note.reflections[size.key])
+            for (paper in listOf("light", "dark")) assertTrue(plain.lights(size, paper, plain.note.land).containsAll(listOf(InkHomeLight.DAY, InkHomeLight.NIGHT)))
+        }
+        for (paper in listOf("light", "dark")) for (isNight in listOf(true, false)) for (figure in listOf(InkHomeShelf.Figure.STANDING, InkHomeShelf.Figure.SITTING)) {
+            assertNotNull(plain.bitmap(plain.figure(figure, paper, isNight)))
+        }
+        assertNotNull(plain.bitmap(plain.moon))
+        assertNotNull(plain.bitmap(plain.reflection))
     }
 
     @Test
@@ -152,9 +177,9 @@ class InkHomeWidgetTest {
     @Test
     fun `a widget that is under way follows a change`() {
         paint()
-        val first = runBlocking { InkHomeWidget.First(keeper.changes.value, 1, mapOf(medium to widget.draw(medium, 1))) }
+        val first = runBlocking { InkHomeWidget.First(keeper.changes.value, 1, true, mapOf(medium to widget.draw(medium, 1, true))) }
         var shown: InkHomeShown? = null
-        compose.setContent { CompositionLocalProvider(LocalSize provides medium) { shown = widget.shown(first) } }
+        compose.setContent { CompositionLocalProvider(LocalSize provides medium) { shown = widget.shown(first, hasWalk = true) } }
         compose.waitForIdle()
         assertEquals("Path. The walker is on the trail", shown?.words)
         runBlocking { keeper.walk(clock) }

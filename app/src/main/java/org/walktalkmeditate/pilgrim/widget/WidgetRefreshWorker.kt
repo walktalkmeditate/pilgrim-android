@@ -116,7 +116,7 @@ class WidgetRefreshWorker @AssistedInject constructor(
         // How many recent walks to scan for the most-recent reportable.
         // Caps the worst case (a user with 20+ accidental short walks
         // burying their last real one) at a bounded query — users that
-        // exceed this will see the mantra until their next real walk,
+        // exceed this will see a land without a walk until their next real one,
         // an acceptable degraded mode.
         private const val SEARCH_WINDOW = 10
     }

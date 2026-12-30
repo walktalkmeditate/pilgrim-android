@@ -187,8 +187,8 @@ class WidgetRefreshWorkerTest {
     @Test
     fun `instant-finish walk under 1 minute writes Empty fallback`() = runBlocking {
         // User accidentally taps Start then immediately Finish: 500ms walk.
-        // Widget should not display "0.00 km · 0m · Today" — render the
-        // mantra instead (Empty state, render layer picks the daily phrase).
+        // Widget should not display "0.00 km · 0m · Today", but the
+        // land that comes with the app (Empty state).
         val walk = walkRepository.startWalk(startTimestamp = 1_000L)
         walkRepository.finishWalk(walk, 1_500L)
 

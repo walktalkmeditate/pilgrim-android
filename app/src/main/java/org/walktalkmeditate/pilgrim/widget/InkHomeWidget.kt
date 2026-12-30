@@ -54,6 +54,7 @@ import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeMoment
 import org.walktalkmeditate.pilgrim.core.ink.InkHomePicture
+import org.walktalkmeditate.pilgrim.core.ink.InkHomeShelf
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeSize
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeWindow
 
@@ -72,38 +73,47 @@ internal class InkHomeShown(val image: Bitmap, val words: String, val lake: Lake
 
 internal class InkHomeWidget(private val context: Context, private val keeper: InkHomeKeeper, private val hours: InkHomeHours, private val now: () -> Instant = Instant::now) {
     /** What it looked like at the [change] it was drawn after, in every size the launcher may show it in. */
-    class First(val change: Int, val count: Int, val shown: Map<DpSize, InkHomeShown?>)
+    class First(val change: Int, val count: Int, val hasWalk: Boolean, val shown: Map<DpSize, InkHomeShown?>)
 
-    suspend fun first(id: GlanceId): First = withContext(Dispatchers.IO) {
+    private val plain = InkHomeShelf.plain(context.assets)
+
+    suspend fun first(id: GlanceId, hasWalk: Boolean): First = withContext(Dispatchers.IO) {
         val change = keeper.changes.value
         // Whoever puts it on the home screen today sees the hours pass from now on.
-        if (keeper.home.note.isOn) hours.next()
+        if (keeper.home.note.isOn || !hasWalk) hours.next()
         val sizes = GlanceAppWidgetManager(context).getAppWidgetSizes(id).distinct()
-        First(change, sizes.size, sizes.associateWith { draw(it, sizes.size) })
+        First(change, sizes.size, hasWalk, sizes.associateWith { draw(it, sizes.size, hasWalk) })
     }
 
-    /** Null when the widget is as it was before Ink. */
+    /** Null when the widget is about the last walk. */
     @Composable
-    fun shown(first: First): InkHomeShown? {
+    fun shown(first: First, hasWalk: Boolean): InkHomeShown? {
         val size = LocalSize.current
         // A widget that has just been drawn stays under way for a while, and is not begun anew by another update.
         val change by (keeper.changes as Flow<Int>).collectAsState(first.change)
-        val shown by produceState(first.shown[size] ?: first.shown.values.firstOrNull(), size, change) {
-            if (change != first.change || size !in first.shown) value = draw(size, first.count)
+        val shown by produceState(first.shown[size] ?: first.shown.values.firstOrNull(), size, change, hasWalk) {
+            if (change != first.change || hasWalk != first.hasWalk || size !in first.shown) value = draw(size, first.count, hasWalk)
         }
         return shown
     }
 
-    /** [count] is how many pictures the launcher is given at once. Together they may not be larger than it allows. */
-    suspend fun draw(size: DpSize, count: Int): InkHomeShown? = withContext(Dispatchers.Default) {
+    /**
+     * Their own land, or the one that comes with the app until theirs is painted. With Ink off the last walk goes before that, and it is null.
+     *
+     * @param count how many pictures the launcher is given at once. Together they may not be larger than it allows.
+     */
+    suspend fun draw(size: DpSize, count: Int, hasWalk: Boolean): InkHomeShown? = withContext(Dispatchers.Default) {
         try {
             val wide = size.width.value
             val high = size.height.value
-            val note = keeper.home.note
+            val own = keeper.home.note
             val isDark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-            val picture = InkHomePicture(keeper.home, note, isDark)
             val home = InkHomeSize.of(wide, high)
-            if (wide <= 0 || high <= 0 || !picture.isReady(home)) return@withContext null
+            if (wide <= 0 || high <= 0) return@withContext null
+            val isOwn = InkHomePicture(keeper.home, own, isDark).isReady(home)
+            if (!isOwn && !own.isOn && hasWalk) return@withContext null
+            val note = if (isOwn) own else plain.note.copy(latitude = own.latitude, longitude = own.longitude, isSouthern = own.isSouthern, walkingSince = own.walkingSince)
+            val picture = InkHomePicture(if (isOwn) keeper.home else plain, note, isDark)
             val moment = InkHomeMoment.of(now(), note)
             val window = InkHomeWindow(home, high.toDouble() / wide, moment.walker)
             val screen = context.resources.displayMetrics

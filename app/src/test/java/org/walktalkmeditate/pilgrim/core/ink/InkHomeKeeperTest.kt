@@ -189,6 +189,16 @@ class InkHomeKeeperTest {
         assertEquals(0, reloads)
     }
 
+    /** It has the moon and the walker by the hour, too. */
+    @Test
+    fun `the land that comes with the app follows the hours and the walks`() = runBlocking {
+        val keeper = InkHomeKeeper(fakes.shelf, studio, { emptySet() }, { reloads += 1 }, { now }, isPlain = { true })
+        keeper.change()
+        assertEquals(1, reloads)
+        keeper.walk(now)
+        assertEquals(2, reloads)
+    }
+
     @Test
     fun `Ink off is off at once`() = runBlocking {
         val keeper = keeper(emptySet())

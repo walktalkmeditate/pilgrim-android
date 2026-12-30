@@ -7,7 +7,7 @@ import kotlinx.serialization.Serializable
 /**
  * Persisted widget state. Raw values only (no pre-formatted strings)
  * so render-time formatting picks up day-rollover for relative-date
- * labels AND mantra rotation correctly. The composable formats inline
+ * labels correctly. The composable formats inline
  * via `LocalDate.now()`; the Worker only persists timestamps + numbers.
  *
  * Single `@Singleton WidgetStateRepository` shares this state across
