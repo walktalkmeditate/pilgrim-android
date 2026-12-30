@@ -130,6 +130,8 @@ internal fun InkPainter.wholeMoon(): Bitmap {
     val radius = InkWholeMoon.RADIUS
     val middle = InkWholeMoon.MIDDLE
     val wide = (middle * 2).toInt()
+    // The same moon by day and by night, so it has the lighter ones.
+    val patches = moonPatches(night = 0.0)
     return InkCutOut.image(EmakiCanvas.Box(0.0, 0.0, middle * 2, middle * 2), light = EmakiPigment(1.0, 1.0, 1.0)) { stage ->
         val canvas = stage.canvas
         canvas.rows(0 until wide) { row ->
@@ -141,7 +143,7 @@ internal fun InkPainter.wholeMoon(): Bitmap {
                 if (lit <= 0) continue
                 val index = row * EmakiCanvas.WIDTH + column
                 canvas.lift(index, lit, PAPER)
-                canvas.ink(index, lit * (0.015 + smoothstep(0.46, 0.72, EmakiNoise.fractal(x * 0.02 + 3, y * 0.02 + 9)) * 0.085), EmakiPigment.INDIGO)
+                canvas.ink(index, lit * (0.015 + smoothstep(0.46, 0.72, EmakiNoise.fractal(x * 0.02 + 3, y * 0.02 + 9)) * patches), EmakiPigment.INDIGO)
             }
         }
     }

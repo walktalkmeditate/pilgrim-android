@@ -206,6 +206,9 @@ private fun Bitmap.faded(from: Double, to: Double): Bitmap {
     return image
 }
 
+/** How dark the moon's own patches are. By day they would have the color of the sky, and one at its edge would look like a bite. */
+internal fun moonPatches(night: Double): Double = mix(0.04, 0.085, night)
+
 internal fun EmakiCanvas.paintSky(today: InkToday) {
     val start = top
     val far = today.horizon
@@ -214,6 +217,7 @@ internal fun EmakiCanvas.paintSky(today: InkToday) {
     val day = smoothstep(-12.0, -2.0, today.sunElevation)
     val radius = today.moonRadius
     val moon = InkMoonDisc(today)
+    val patches = moonPatches(today.night)
     val high = light.high.blended(ground.high, 0.45 * day)
     val low = EmakiInk.clean(light.low.blended(ground.air, 0.5 * day + 0.1))
     rows(span(-start, far * 1.25 - start, EmakiCanvas.HEIGHT)) { row ->
@@ -231,7 +235,7 @@ internal fun EmakiCanvas.paintSky(today: InkToday) {
             glow *= 1 - halo * 0.4
             val lit = moon.light(x, y)
             if (lit > 0) {
-                wash = mix(wash, 0.015 + smoothstep(0.46, 0.72, EmakiNoise.fractal(x * 0.02 + 3, y * 0.02 + 9)) * 0.085, lit)
+                wash = mix(wash, 0.015 + smoothstep(0.46, 0.72, EmakiNoise.fractal(x * 0.02 + 3, y * 0.02 + 9)) * patches, lit)
                 glow *= 1 - lit
             }
             ink(index, wash, high)
