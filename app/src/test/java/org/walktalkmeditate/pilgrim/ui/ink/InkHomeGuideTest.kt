@@ -55,10 +55,31 @@ class InkHomeGuideTest {
         keeper = InkHomeKeeper(fakes.shelf, studio, { emptySet() }, {})
     }
 
-    private fun show(canAdd: Boolean, add: () -> Boolean = { true }, onAdded: () -> Unit = {}) = compose.setContent {
+    private fun show(canAdd: Boolean, add: () -> Boolean = { true }, onAdded: () -> Unit = {}, canChoose: Boolean = false, choose: () -> Boolean = { true }) = compose.setContent {
         PilgrimTheme(appearanceMode = AppearanceMode.Light) {
-            CompositionLocalProvider(LocalReduceMotion provides true) { InkHomeOffer(keeper, InkPaper.LIGHT, onAdded, { canAdd }, { add() }) }
+            CompositionLocalProvider(LocalReduceMotion provides true) { InkHomeOffer(keeper, InkPaper.LIGHT, onAdded, { canAdd }, { add() }, { canChoose }, { choose() }) }
         }
+    }
+
+    @Test
+    fun `a second button leads to the wallpaper`() {
+        var isChoosing = false
+        show(canAdd = true, canChoose = true, choose = { true.also { isChoosing = true } })
+        compose.onNodeWithText("Path as your wallpaper").performClick()
+        compose.runOnIdle { assertTrue(isChoosing) }
+    }
+
+    @Test
+    fun `a phone without live wallpapers has no second button`() {
+        show(canAdd = true)
+        compose.onAllNodesWithTag("ink_wall_choose").assertCountEquals(0)
+    }
+
+    @Test
+    fun `a button that leads nowhere goes away`() {
+        show(canAdd = true, canChoose = true, choose = { false })
+        compose.onNodeWithTag("ink_wall_choose").performClick()
+        compose.onAllNodesWithTag("ink_wall_choose").assertCountEquals(0)
     }
 
     @Test
@@ -86,7 +107,7 @@ class InkHomeGuideTest {
 
     @Test
     fun `the preview comes with the first painting`() {
-        show(canAdd = true)
+        show(canAdd = true, canChoose = true)
         compose.onAllNodesWithContentDescription("Path. ", substring = true).assertCountEquals(0)
         runBlocking {
             val roll = studio.open()

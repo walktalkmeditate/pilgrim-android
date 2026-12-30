@@ -8,6 +8,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,6 +27,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -79,18 +81,21 @@ import org.walktalkmeditate.pilgrim.core.ink.InkHomeShelf
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeSize
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeWindow
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
+import org.walktalkmeditate.pilgrim.core.ink.InkWallKeeper
 import org.walktalkmeditate.pilgrim.core.ink.drawInkFigure
 import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
+import org.walktalkmeditate.pilgrim.wallpaper.InkWallpaper
 import org.walktalkmeditate.pilgrim.widget.InkHomeWidget
 
 @HiltViewModel
-internal class InkHomeGuideViewModel @Inject constructor(val keeper: InkHomeKeeper) : ViewModel()
+internal class InkHomeGuideViewModel @Inject constructor(val keeper: InkHomeKeeper, val wall: InkWallKeeper) : ViewModel()
 
 /**
  * The way to the widget, with a day passing in it. The launcher asks once more
- * and adds it. Some launchers cannot be asked, and then it says how to.
+ * and adds it. Some launchers cannot be asked, and then it says how to. Below
+ * it, where the phone has live wallpapers, the way to Path as one.
  *
  * Ported from `Pilgrim/Scenes/Ink/InkHomeGuide.swift`. No iPhone app may add a
  * widget, so there it is always the steps.
@@ -99,18 +104,23 @@ internal class InkHomeGuideViewModel @Inject constructor(val keeper: InkHomeKeep
 @Composable
 internal fun InkHomeGuide(paper: InkPaper, onDismiss: () -> Unit, viewModel: InkHomeGuideViewModel = hiltViewModel()) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = InkColors.paper(paper)) {
+        val context = LocalContext.current
+        // The phone's preview shows bare paper for as long as nothing is painted.
+        LaunchedEffect(viewModel) { if (InkWallpaper.canChoose(context)) InkWallpaper.page(context)?.let { viewModel.wall.prepare(it, paper) } }
         InkHomeOffer(viewModel.keeper, paper, onAdded = onDismiss)
     }
 }
 
-/** [canAdd] and [add] are the launcher's. */
+/** [canAdd] and [add] are the launcher's, [canChoose] and [choose] the phone's. */
 @Composable
 internal fun InkHomeOffer(
     keeper: InkHomeKeeper, paper: InkPaper, onAdded: () -> Unit, canAdd: (Context) -> Boolean = InkHomeWidget::canAdd, add: (Context) -> Boolean = InkHomeWidget::add,
+    canChoose: (Context) -> Boolean = InkWallpaper::canChoose, choose: (Context) -> Boolean = InkWallpaper::choose,
 ) {
     val context = LocalContext.current
     val ink = InkColors.ink(paper)
     var isOffered by remember { mutableStateOf(canAdd(context)) }
+    var isWallpaperOffered by remember { mutableStateOf(canChoose(context)) }
     LaunchedEffect(keeper) { withContext(Dispatchers.IO) { keeper.ask() } }
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 26.dp, end = 26.dp, bottom = 26.dp).testTag("ink_home_guide"),
@@ -134,6 +144,13 @@ internal fun InkHomeOffer(
             for (step in listOf(R.string.ink_home_step_hold, R.string.ink_home_step_widgets, R.string.ink_home_step_choose)) {
                 Text(stringResource(step), style = pilgrimType.body, color = ink)
             }
+        }
+        if (isWallpaperOffered) {
+            OutlinedButton(
+                onClick = { if (choose(context)) onAdded() else isWallpaperOffered = false },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = ink), border = BorderStroke(1.dp, InkColors.quiet(paper)), shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ink_wall_choose"),
+            ) { Text(stringResource(R.string.ink_wall_choose), style = pilgrimType.button) }
         }
     }
 }

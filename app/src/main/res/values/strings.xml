@@ -324,6 +324,10 @@
     <string name="ink_home_title">Path on your home screen</string>
     <string name="ink_home_about">The same land, under tonight\'s moon. The walker comes down the trail as your day passes.</string>
     <string name="ink_home_add">Add to home screen</string>
+    <string name="ink_wall_choose">Path as your wallpaper</string>
+    <!-- Among the live wallpapers of the phone -->
+    <string name="ink_wall_label">Path</string>
+    <string name="ink_wall_description">Your own painted land behind the icons, by the hour and under tonight\'s moon</string>
     <string name="ink_home_step_hold">Hold an empty place on your home screen</string>
     <string name="ink_home_step_widgets">Tap Widgets, then Pilgrim</string>
     <string name="ink_home_step_choose">Hold the widget and set it down where you like. You can make it larger afterward</string>

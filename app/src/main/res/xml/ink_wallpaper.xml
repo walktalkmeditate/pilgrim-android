@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The thumbnail shows a made-up walk. -->
+<wallpaper xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/ink_wall_description"
+    android:thumbnail="@drawable/ink_wallpaper" />

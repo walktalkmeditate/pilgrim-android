@@ -336,6 +336,21 @@
             android:process=":tracker"
             android:stopWithTask="false" />
 
+        <!-- Path as a live wallpaper. In the app's own process, because only
+             there it hears at once of a walk that is deleted. -->
+        <service
+            android:name=".wallpaper.InkWallpaperService"
+            android:exported="true"
+            android:label="@string/ink_wall_label"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/ink_wallpaper" />
+        </service>
+
         <!-- WorkManager is initialized via Configuration.Provider in
              PilgrimApp so its WorkerFactory can access Hilt-bound
              dependencies. The androidx.startup InitializationProvider
