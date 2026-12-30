@@ -10,9 +10,10 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -64,7 +65,8 @@ class WalkRecoveryTest {
 
     @After
     fun tearDown() {
-        scope.cancel()
+        // Whoever still reads the database when it closes throws, and the next test is blamed for it.
+        runBlocking { scope.coroutineContext.job.cancelAndJoin() }
         db.close()
     }
 
