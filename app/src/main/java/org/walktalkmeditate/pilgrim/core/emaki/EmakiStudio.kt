@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.core.ink.InkFloatingLantern
+import org.walktalkmeditate.pilgrim.core.ink.InkHomeScene
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPainter
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
@@ -25,6 +26,7 @@ import org.walktalkmeditate.pilgrim.core.ink.InkToday
 import org.walktalkmeditate.pilgrim.core.ink.InkWalker
 import org.walktalkmeditate.pilgrim.core.ink.paint
 import org.walktalkmeditate.pilgrim.core.ink.reflection
+import org.walktalkmeditate.pilgrim.core.ink.wholeMoon
 
 /**
  * Reads, decides and paints, one thing at a time and away from the main
@@ -56,6 +58,7 @@ internal class EmakiStudio(
         val paintScene: (InkScene, Boolean, () -> Boolean) -> Bitmap? = { scene, isBare, isWanted -> InkPainter.paint(scene, isBare, isWanted) },
         val paintToday: (InkToday, Int, () -> Boolean) -> Bitmap? = { today, window, isWanted -> InkPainter.paint(today, window, isWanted) },
         val paintSitting: (InkSitting, () -> Boolean) -> Bitmap? = { sitting, isWanted -> InkPainter.paint(sitting, isWanted) },
+        val paintHome: (InkHomeScene, () -> Boolean) -> Bitmap? = { scene, isWanted -> InkPainter.paint(scene, isWanted) },
         val shared: suspend () -> Set<String> = { emptySet() },
         val paintBranch: (InkBranch.Season, Boolean) -> InkBranch.Picture = InkBranch::picture,
     )
@@ -185,6 +188,23 @@ internal class EmakiStudio(
     suspend fun figures(sitting: InkSitting): Figures? = atWork(evenResting = true) {
         try {
             Figures(InkWalker.paint(sitting.paper, isNight = sitting.land.night > 0.5).last(), InkPainter.reflection())
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    /** The land for the home screen, in one light. Null when it is no longer wanted, or there is no memory for it. */
+    suspend fun image(home: InkHomeScene): Bitmap? = atWork { isWanted ->
+        try {
+            sources.paintHome(home, isWanted)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    suspend fun wholeMoon(): Bitmap? = atWork {
+        try {
+            InkPainter.wholeMoon()
         } catch (_: OutOfMemoryError) {
             null
         }

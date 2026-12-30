@@ -183,9 +183,9 @@ internal data class InkToday(
          * After a journey the last walk may be on the other side of the
          * world, and then its season holds but the hour is the phone's.
          */
-        fun sun(now: Instant, last: EmakiWalk?, zone: ZoneId = ZoneId.systemDefault()): Double {
-            val latitude = last?.latitude
-            val longitude = last?.longitude
+        fun sun(now: Instant, last: EmakiWalk?, zone: ZoneId = ZoneId.systemDefault()): Double = sun(now, last?.latitude, last?.longitude, zone)
+
+        fun sun(now: Instant, latitude: Double?, longitude: Double?, zone: ZoneId): Double {
             if (latitude == null || longitude == null) return EmakiAlmanac.sunByClock(now, zone)
             val clock = zone.rules.getStandardOffset(now).totalSeconds / 240.0
             val apart = abs((longitude - clock + 540) % 360 - 180)

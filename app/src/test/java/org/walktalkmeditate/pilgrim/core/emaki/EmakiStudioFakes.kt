@@ -11,12 +11,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
+import org.walktalkmeditate.pilgrim.core.ink.InkHomeScene
+import org.walktalkmeditate.pilgrim.core.ink.InkHomeShelf
 import org.walktalkmeditate.pilgrim.core.ink.InkSitting
 import org.walktalkmeditate.pilgrim.core.ink.InkToday
 
 /** A shelf in a folder of its own. */
 internal class EmakiSampleShelf(private val root: File) {
-    val shelf = EmakiShelf(File(root, "pictures"), EmakiLedgerFile(File(root, "ledger.json")))
+    val shelf = EmakiShelf(File(root, "pictures"), EmakiLedgerFile(File(root, "ledger.json")), InkHomeShelf(File(root, "home")))
 
     /** File names, each beginning with its moon. */
     val pictures: List<String> get() = shelf.folder.list().orEmpty().filter { '_' in it }.sorted()
@@ -69,6 +71,9 @@ internal class EmakiStudioFakes(root: File) {
 
     /** Places to sit, in the order they were painted. */
     val sittings: MutableList<InkSitting> = java.util.Collections.synchronizedList(mutableListOf<InkSitting>())
+
+    /** Lands for the home screen, in the order they were painted. */
+    val homes: MutableList<InkHomeScene> = java.util.Collections.synchronizedList(mutableListOf<InkHomeScene>())
     val known = mutableListOf<Int>()
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
 
@@ -112,6 +117,11 @@ internal class EmakiStudioFakes(root: File) {
             },
             paintSitting = { sitting, isWanted ->
                 sittings += sitting
+                if (isWanted() && !fails) samplePainting().image else null
+            },
+            paintHome = { home, isWanted ->
+                homes += home
+                whilePainting()
                 if (isWanted() && !fails) samplePainting().image else null
             },
             paintPage = { page, isWanted ->
