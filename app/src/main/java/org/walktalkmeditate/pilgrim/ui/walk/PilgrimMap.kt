@@ -532,9 +532,9 @@ internal fun PilgrimMap(
         view.gestures.addOnMapClickListener(listener)
         onDispose { view.gestures.removeOnMapClickListener(listener) }
     }
-    // One-shot: seed the camera exactly once, on whichever composition
-    // first has a seed AND fewer than two route points. The follow
-    // viewport drives the camera from there.
+    // One-shot: the camera is seeded exactly once ([cameraSeed]), at
+    // construction or on the first composition that has a seed. The
+    // follow viewport drives the camera from there.
     var didSeedCamera by remember { mutableStateOf(false) }
     // The camera report (P5 §4), only for a screen that reads it: the walk
     // of a Way with marks, and the overview. It keeps apart from the seek's
@@ -605,8 +605,18 @@ internal fun PilgrimMap(
     // its completion callback reads as intentional rather than janky.
     // Matches the iOS app's onStyleLoaded → opacity-1 pattern.
     var styleLoaded by remember { mutableStateOf(false) }
+    // The puck has a place of its own, for a walker without a seed.
+    var hasPuckPlace by remember { mutableStateOf(false) }
+    var hasWaited by remember { mutableStateOf(false) }
+    DisposableEffect(mapView, followLatest, didSeedCamera) {
+        val view = mapView
+        if (view == null || !followLatest || didSeedCamera) return@DisposableEffect onDispose {}
+        val listener = OnIndicatorPositionChangedListener { hasPuckPlace = true }
+        view.location.addOnIndicatorPositionChangedListener(listener)
+        onDispose { view.location.removeOnIndicatorPositionChangedListener(listener) }
+    }
     val mapAlpha by animateFloatAsState(
-        targetValue = if (styleLoaded) 1f else 0f,
+        targetValue = if (isMapShown(followLatest, styleLoaded, hasPlace = didSeedCamera || hasPuckPlace, hasWaited)) 1f else 0f,
         animationSpec = tween(durationMillis = FADE_IN_MS),
         label = "mapFadeIn",
     )
@@ -835,6 +845,7 @@ internal fun PilgrimMap(
         // LaunchedEffect re-keys (theme toggle) or the composable
         // leaves composition.
         delay(STYLE_LOAD_TIMEOUT_MS)
+        hasWaited = true
         if (!styleLoaded) {
             Log.w(
                 "PilgrimMap",
@@ -939,11 +950,30 @@ internal fun PilgrimMap(
             .alpha(mapAlpha)
             .onSizeChanged { mapSizePx = it },
         factory = { context ->
-            MapView(context, pilgrimMapInitOptions(context, textureBackend)).also { view ->
+            // The style and the tiles of the walker's place load together
+            // only if the map knows the place by then. Seeded from the
+            // style's callback, they loaded one after the other, and the
+            // map faded in over an empty world.
+            val seed = cameraSeed(followLatest, didSeedCamera, isLed = isFollowingViewport && hasPuckPlace, points, initialCamera)
+            if (seed != null) didSeedCamera = true
+            MapView(context, pilgrimMapInitOptions(context, textureBackend, seed)).also { view ->
                 mapView = view
             }
         },
         update = { view ->
+            // A seed that was not there yet when the map was made, before
+            // the managers' guard: mostly it still comes before the style.
+            // setCamera, never easeTo: the viewport plugin owns the camera
+            // while a follow state is active, and a competing animator from
+            // this seam would fight its writes frame-by-frame. (The
+            // plugin's own idle-on-animator listener is scoped to
+            // gesture-owned animators only — verified against
+            // ViewportPluginImpl bytecode in 11.11.0 — so the risk is
+            // camera contention, not a formal idle transition.)
+            cameraSeed(followLatest, didSeedCamera, isLed = isFollowingViewport && hasPuckPlace, points, initialCamera)?.let { seed ->
+                view.mapboxMap.setCamera(buildSeedCamera(seed))
+                didSeedCamera = true
+            }
             // Before the managers' guard, as iOS's `applyHonorWay` runs on
             // every `updateUIView`: the first style's callback then finds
             // the Way to install. Until that callback the renderer only
@@ -1126,31 +1156,6 @@ internal fun PilgrimMap(
                         existingCasing.points = mapboxPoints
                         casing.update(existingCasing)
                     }
-                }
-            } else if (followLatest && !didSeedCamera) {
-                // Fewer than two samples. The follow-puck viewport owns the
-                // camera from here on, but it emits nothing until Mapbox's
-                // own location component reports an indicator position
-                // (`FollowPuckViewportStateImpl.shouldNotifyLatestViewportData`
-                // gates on a non-null last location), so without a seed the
-                // first paint is Mapbox's zoom-0 world view. iOS seeds its
-                // map at construction instead (`MapInitOptions(cameraOptions:)`,
-                // `PilgrimMapView.swift:122-130@7c200bf`). Prefer our own
-                // first sample, a current fix, else the view model's
-                // [MapCameraSeed]. setCamera, never easeTo: the viewport
-                // plugin owns the camera while a
-                // follow state is active, and a competing animator from
-                // this seam would fight its writes frame-by-frame. (The
-                // plugin's own idle-on-animator listener is scoped to
-                // gesture-owned animators only — verified against
-                // ViewportPluginImpl bytecode in 11.11.0 — so the risk is
-                // camera contention, not a formal idle transition.)
-                val seed = points.firstOrNull()
-                    ?.let { MapCameraSeed(center = it, zoom = MapCameraSeed.CURRENT_LOCATION_ZOOM) }
-                    ?: initialCamera
-                if (seed != null) {
-                    view.mapboxMap.setCamera(buildSeedCamera(seed))
-                    didSeedCamera = true
                 }
             }
             // Sync waypoint annotations: delete existing pins and re-create
@@ -1552,9 +1557,40 @@ internal fun PilgrimMap(
  * styles and a fit could ease under the first. Ours is the only style a
  * map loads, from the style effect. A ~100 ms blank canvas on first render
  * is the cost, acceptable for a contemplative walking app.
+ *
+ * The camera is there at construction when a [seed] is known, as on iOS
+ * (`MapInitOptions(cameraOptions:)`, `PilgrimMapView.swift:122-130@7c200bf`).
  */
-internal fun pilgrimMapInitOptions(context: Context, textureView: Boolean): MapInitOptions =
-    MapInitOptions(context = context, textureView = textureView, styleUri = null)
+internal fun pilgrimMapInitOptions(context: Context, textureView: Boolean, seed: MapCameraSeed? = null): MapInitOptions =
+    MapInitOptions(context = context, textureView = textureView, styleUri = null, cameraOptions = seed?.let(::buildSeedCamera))
+
+/**
+ * Where a map that follows the walker looks first, or null when it has been
+ * told ([didSeed]) or nobody knows yet. The follow-puck viewport owns the
+ * camera from there on, but it emits nothing until Mapbox's own location
+ * component reports an indicator position
+ * (`FollowPuckViewportStateImpl.shouldNotifyLatestViewportData` gates on a
+ * non-null last location), so without a seed the first paint is Mapbox's
+ * zoom-0 world view.
+ *
+ * Prefers the walk's own last sample, a current fix, else the view model's
+ * [MapCameraSeed]. Once the viewport is on and knows where the puck is
+ * ([isLed]), a seed that comes later would only pull the camera away from it.
+ */
+internal fun cameraSeed(
+    followLatest: Boolean, didSeed: Boolean, isLed: Boolean, points: List<LocationPoint>, initial: MapCameraSeed?,
+): MapCameraSeed? = when {
+    !followLatest || didSeed || isLed -> null
+    else -> points.lastOrNull()?.let { MapCameraSeed(center = it, zoom = MapCameraSeed.CURRENT_LOCATION_ZOOM) } ?: initial
+}
+
+/**
+ * Whether the map fades in. One that follows the walker waits for a place
+ * too, because without one it is an empty world, but no longer than
+ * [STYLE_LOAD_TIMEOUT_MS].
+ */
+internal fun isMapShown(followLatest: Boolean, styleLoaded: Boolean, hasPlace: Boolean, hasWaited: Boolean): Boolean =
+    styleLoaded && (!followLatest || hasPlace || hasWaited)
 
 /**
  * Per-waypoint-type icon bitmaps. iOS parity
