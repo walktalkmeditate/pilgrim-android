@@ -128,4 +128,32 @@ class InkAirTest {
         pass(20.0, isOnPath = true)
         assertEquals("on Path they are about to set out", 0, rest.picture)
     }
+
+    /** It says that they can be spoken to, and once is enough. */
+    @Test
+    fun `they look back once in a visit before they sit down`() {
+        val rest = InkRest()
+        var looked = 0
+        fun pass(seconds: Double, isMoving: Boolean = false) {
+            repeat((seconds * 20).toInt()) {
+                val before = rest.isLookingBack
+                rest.pass(0.05, isMoving, isOnPath = false)
+                if (rest.isLookingBack && !before) {
+                    looked++
+                    assertEquals(0, rest.picture)
+                }
+            }
+        }
+        pass(1.0)
+        assertEquals(0, looked)
+        pass(5.0)
+        pass(1.0, isMoving = true)
+        pass(9.0)
+        assertEquals(1, looked)
+        rest.visit()
+        pass(1.0, isMoving = true)
+        pass(9.0)
+        assertEquals(2, looked)
+    }
+
 }

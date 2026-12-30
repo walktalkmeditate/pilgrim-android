@@ -114,7 +114,36 @@ internal class InkSteps(private val isStill: Boolean) {
     /** [seconds] went by. */
     fun pass(seconds: Double, isMoving: Boolean, isOnPath: Boolean) {
         resting.pass(seconds, isMoving, isOnPath)
-        if (!isMoving) picture = resting.picture.let { if (it == 0) 0 else InkWalker.STEPS + it }
+        if (isMoving || isHeld) return
+        picture = resting.picture.let { if (it == 0) 0 else InkWalker.STEPS + it }
+        if (resting.isLookingBack != isLookingBack) {
+            isLookingBack = !isLookingBack
+            isTurned = isLookingBack
+            if (isLookingBack) onLookBack()
+        }
+    }
+
+    private var isLookingBack = false
+
+    /** Once in each visit, before they sit down. */
+    var onLookBack: () -> Unit = {}
+
+    fun visit() = resting.visit()
+
+    /** A finger has them, and nothing else moves them. */
+    var isHeld = false
+
+    /** Gets them up from the ground. True once they stand. */
+    fun rise(seconds: Double): Boolean {
+        resting.pass(seconds, isMoving = true, isOnPath = false)
+        picture = if (resting.picture == 0) 0 else InkWalker.STEPS + resting.picture
+        return resting.picture == 0
+    }
+
+    /** The pictures of the greeting come after all others, and only for the Journal. */
+    fun greet(number: Int) {
+        if (number > 0) isTurned = false
+        picture = if (number == 0) 0 else InkWalker.STEPS + InkWalker.SEATS + number
     }
 }
 
@@ -187,7 +216,8 @@ internal fun InkWalkerView(state: InkPath.State, land: InkLand?, way: InkWay, st
         }
         val isWalking = steps.picture in 1..InkWalker.STEPS
         val breath = if (isWalking || beat.strength == 0.0) 1f else 1 + 0.007f * sin(beat.time * 1.1).toFloat()
-        drawFigure((if (at < way.journal / 2) here else below)[steps.picture], Offset(x, y), height, steps.isTurned, breath, 1f)
+        val figures = if (at < way.journal / 2) here else below
+        drawFigure(figures.getOrElse(steps.picture) { figures[0] }, Offset(x, y), height, steps.isTurned, breath, 1f)
     }
 }
 

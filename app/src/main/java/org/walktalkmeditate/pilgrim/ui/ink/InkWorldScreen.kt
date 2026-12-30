@@ -2,6 +2,7 @@
 package org.walktalkmeditate.pilgrim.ui.ink
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -57,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -70,11 +72,14 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.times
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -102,6 +107,7 @@ import org.walktalkmeditate.pilgrim.core.ink.InkScene
 import org.walktalkmeditate.pilgrim.core.ink.InkToday
 import org.walktalkmeditate.pilgrim.core.ink.InkTouch
 import org.walktalkmeditate.pilgrim.core.ink.InkWay
+import org.walktalkmeditate.pilgrim.core.ink.next
 import org.walktalkmeditate.pilgrim.data.sounds.LocalSoundsEnabled
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.domain.WalkMode
@@ -228,6 +234,45 @@ internal fun InkWorldScreen(
         val prints = remember { InkPrints() }
         val isSaving by isSavingPower()
 
+        val answers = remember { InkAnswers() }
+        val audible = rememberUpdatedState(LocalSoundsEnabled.current)
+        val watched = LocalLifecycleOwner.current.lifecycle
+        val nowSide by rememberUpdatedState(side)
+        val alone = stringResource(R.string.ink_only_walk)
+        val stroller = remember(steps, isStill) {
+            InkStroller(
+                scope, steps, answers, InkQuietVoice(), isStill, alone = alone, onTap = { touches.dispatch(HapticEvent.LightDot(0)) },
+                isSeen = { nowSide == InkSide.JOURNAL && opened.value == null && year == null && watched.currentState == Lifecycle.State.RESUMED },
+            ).apply {
+                passing = { uuid -> viewModel.passing(uuid, audible.value) }
+                file = viewModel::recording
+                onStrolled = viewModel::strolled
+            }
+        }
+        stroller.ground = land?.let { InkGround(it, way, ride, unitPx) }
+        DisposableEffect(stroller) { onDispose { stroller.stop() } }
+        val view = LocalView.current
+        DisposableEffect(stroller.isStrolling) {
+            val isAwake = stroller.isStrolling
+            if (isAwake) view.keepScreenOn = true
+            onDispose { if (isAwake) view.keepScreenOn = false }
+        }
+        LaunchedEffect(side) {
+            stroller.stop()
+            steps.visit()
+        }
+        val holdThem = stringResource(R.string.ink_hold_walker)
+        steps.onLookBack = {
+            scope.launch {
+                if (stroller.isStrolling || !viewModel.mayHint()) return@launch
+                val ground = stroller.ground ?: return@launch
+                val note = InkNote(holdThem, ground.way.walker(ground.ride.position) + 14 / unit.value + 60)
+                stroller.hint = note
+                delay(3_600)
+                if (stroller.hint === note) stroller.hint = null
+            }
+        }
+
         val hasLand = land != null
         var before by remember { mutableStateOf<InkSide?>(null) }
         LaunchedEffect(side, hasLand) {
@@ -257,7 +302,7 @@ internal fun InkWorldScreen(
                     if (!isStill && day != null && InkAir.of(day, isDark = false) == InkAir.SNOW) prints.pass(feet, System.nanoTime() / 1e9, trail)
                 }
                 // The hand moves the branch by itself, and the ride has none.
-                if (ride.isRiding) hanging.push(position - last)
+                if (ride.isRiding || stroller.isStrolling) hanging.push(position - last)
                 last = position
             }
         }
@@ -275,7 +320,7 @@ internal fun InkWorldScreen(
             }
         }
         Box(
-            Modifier.fillMaxSize().touched(isTouched)
+            Modifier.fillMaxSize().touched(isTouched).held(stroller)
                 .pinched {
                     // Whoever steps back far enough sees the whole year.
                     if (land != null && ride.position >= way.journal * 0.9) {
@@ -287,7 +332,8 @@ internal fun InkWorldScreen(
                 // A pull that begins on the choices moves the land all the same, and goes on when they have melted away.
                 .scrollable(list, Orientation.Vertical, enabled = land != null, reverseDirection = true, flingBehavior = fling),
         ) {
-            InkLandList(state, land, topPage, units, list, ride, way, unit, clock, bar, fling, hanging, touches, onShow = journal::show, onOpenYears = openYears) { uuid ->
+            InkLandList(state, land, topPage, units, list, ride, way, unit, clock, bar, fling, hanging, touches, stroller, onShow = journal::show, onOpenYears = { if (!stroller.isSwallowing) openYears(it) }) { uuid ->
+                if (stroller.isSwallowing) return@InkLandList
                 touches.dispatch(HapticEvent.LightDot(0))
                 opened.value = uuid
             }
@@ -295,6 +341,15 @@ internal fun InkWorldScreen(
             InkPathLights(path, beat, { ride.position }, unitPx)
             InkLife(beat, prints, land, path.shown ?: path.today, paper, landTop = room.foot + room.clock, { ride.position }, unitPx)
             InkWalkerView(path, land, way, steps, beat, { ride.position }, unitPx)
+            InkAnswersView(
+                answers, if (paper == InkPaper.LIGHT) Color(0.16f, 0.33f, 0.45f) else InkColors.ink(paper), isStill, clock = clockPx,
+                bar = with(density) { bar.toPx() }, position = { ride.position }, unit = unitPx,
+            )
+            InkStrollerWords(
+                stroller, paper, unitPx, spoken = pilgrimType.heading.copy(fontSize = 21.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold),
+                whispered = pilgrimType.body.copy(fontSize = 18.sp, lineHeight = 22.sp),
+                walkerWords = if (land != null && side == InkSide.JOURNAL) stringResource(R.string.ink_walker) to stringResource(R.string.ink_walker_action) else null,
+            )
             val isOnPath by remember(ride, way) { derivedStateOf { way.strength(ride.position) > 0 } }
             if (isOnPath) {
                 Box(
@@ -475,6 +530,7 @@ private fun InkLandList(
     fling: FlingBehavior,
     hanging: InkHanging,
     touches: JournalHapticDispatcher,
+    stroller: InkStroller,
     onShow: (IntRange) -> Unit,
     onOpenYears: (Int) -> Unit,
     onOpenWalk: (String) -> Unit,
@@ -501,14 +557,14 @@ private fun InkLandList(
         LaunchedEffect(ride, land, hanging) {
             // Whenever the land lies still at another height, also where nobody scrolled.
             snapshotFlow { if (list.isScrollInProgress) null else up(list.layoutInfo.viewportEndOffset - with(density) { bar.toPx() }) }.filterNotNull().collect { edge ->
-                hanging.settle(land.words.filter { it.right > InkBranch.REACH }.map { it.bottom - edge..it.top - edge })
+                hanging.settle((land.words + land.suns.map { it.sign }).filter { it.right > InkBranch.REACH }.map { it.bottom - edge..it.top - edge })
             }
         }
         // Walks are felt as they pass the middle of the screen, and gates and cairns have a touch of their own.
         LaunchedEffect(ride, land) {
             val reach = with(density) { 20.dp.toPx() } / unitPx.toDouble()
             snapshotFlow {
-                if (!list.isScrollInProgress || ride.isRiding || ride.position <= way.journal) null
+                if (!list.isScrollInProgress || ride.isRiding || stroller.isStrolling || ride.position <= way.journal) null
                 else land.place(up(list.layoutInfo.viewportEndOffset / 2f), within = reach)
             }.filterNotNull().distinctUntilChanged().collect { index ->
                 touches.dispatch(
@@ -524,6 +580,8 @@ private fun InkLandList(
     }
     val clockPx = with(density) { clock.toPx() }
     val fading = with(density) { 16.dp.toPx() }
+    // While somebody speaks, everything that is written steps back.
+    val others by animateFloatAsState(if (stroller.said == null) 1f else 0.12f, tween(700), label = "others")
     // Words are gone before they reach the clock. `down` is where they stand on their page.
     fun strength(number: Int, down: Float): Float {
         val page = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == number } ?: return 1f
@@ -534,7 +592,7 @@ private fun InkLandList(
         if (land != null) items(numbers, key = { it }) { number ->
             // The page on top ends where the land does, with room for the clock.
             val shown = if (number == topPage) unit * (land.height - number * InkPage.HEIGHT).toFloat() + clock else unit * EmakiCanvas.HEIGHT
-            InkPageItem(number, shown, unit, state, land, units, { strength(number, it) }, onOpenYears, onOpenWalk)
+            InkPageItem(number, shown, unit, state, land, units, { strength(number, it) * others }, stroller, onOpenYears, onOpenWalk)
         }
     }
 }
@@ -548,6 +606,7 @@ private fun InkPageItem(
     land: InkLand,
     units: UnitSystem,
     strength: (down: Float) -> Float,
+    stroller: InkStroller,
     onOpenYears: (Int) -> Unit,
     onOpenWalk: (String) -> Unit,
 ) {
@@ -582,7 +641,8 @@ private fun InkPageItem(
             }
             for (index in land.placesOn(number).asReversed()) {
                 val place = land.places[index]
-                InkWalkSign(place, land.wordsMiddle(place), y(place.up), unit, state.paper, units, strength, onOpenWalk)
+                val next = remember(land, index) { land.next(place) }
+                InkWalkSign(place, land.wordsMiddle(place), y(place.up), unit, state.paper, units, strength, onNext = next?.let { { stroller.goTo(it) } }, onOpen = onOpenWalk)
             }
             val door = land.door?.takeIf { it.up >= bottom && it.up < top }
             if (door != null) {

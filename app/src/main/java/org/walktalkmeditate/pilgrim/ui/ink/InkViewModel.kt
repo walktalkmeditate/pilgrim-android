@@ -2,12 +2,14 @@
 package org.walktalkmeditate.pilgrim.ui.ink
 
 import android.content.Context
+import android.media.AudioManager
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import java.time.Instant
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -20,15 +22,18 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.audio.VoicePlaybackController
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
+import org.walktalkmeditate.pilgrim.core.ink.InkPassing
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.appearance.AppearancePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
 import org.walktalkmeditate.pilgrim.data.dao.WalkDao
+import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.share.CachedShareStore
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
@@ -49,6 +54,8 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
     private val player: VoicePlaybackController,
     private val files: VoiceRecordingFileSystem,
     private val walkDao: WalkDao,
+    private val preferences: InkPreferences,
+    private val audio: AudioManager,
     @param:ApplicationContext private val context: Context,
     unitsPreferences: UnitsPreferencesRepository,
     shares: CachedShareStore,
@@ -127,6 +134,26 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
             seal = sealOf(walk, units),
             voices = InkVoices(repository.voiceRecordingsFor(walk.id).sortedBy { it.startTimestamp }, player, viewModelScope, files::fileExists),
         )
+    }
+
+    /** What is heard and read when the walker comes by. */
+    suspend fun passing(uuid: String, isHeard: Boolean): InkPassing? = withContext(Dispatchers.IO) {
+        val walk = walkDao.getByUuid(uuid) ?: return@withContext null
+        val said = repository.voiceRecordingsFor(walk.id).sortedBy { it.startTimestamp }.map { recording ->
+            InkPassing.Recording(
+                recording.fileRelativePath, recording.durationMillis / 1000.0,
+                recording.transcription?.takeIf { it != VoiceRecording.NO_SPEECH_PLACEHOLDER },
+            )
+        }
+        InkPassing.of(said, isHeard && audio.isQuietWelcome(), InkVoices::beginning, files::fileExists)
+    }
+
+    fun recording(path: String): File = files.absolutePath(path)
+
+    suspend fun mayHint(): Boolean = preferences.mayHint()
+
+    fun strolled() {
+        viewModelScope.launch { preferences.strolled() }
     }
 
     private companion object { const val MODE = "ink_mode" }

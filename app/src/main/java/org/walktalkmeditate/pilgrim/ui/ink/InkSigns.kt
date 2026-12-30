@@ -31,9 +31,11 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
@@ -183,6 +185,7 @@ internal fun InkWalkSign(
     paper: InkPaper,
     units: UnitSystem,
     strength: (down: Float) -> Float,
+    onNext: (() -> Unit)? = null,
     onOpen: (String) -> Unit,
 ) {
     val walk = place.walk
@@ -195,6 +198,7 @@ internal fun InkWalkSign(
     } else {
         "${EmakiWords.day(walk.start)}, $distance"
     } + place.turning?.let { ", ${it.displayName}" }.orEmpty()
+    val next = stringResource(R.string.ink_next_walk)
     val width = unit * (if (place.hasWater) 330 else 300)
     val water = if (place.hasWater) unit * 92 else 0.dp
     val interaction = remember { MutableInteractionSource() }
@@ -228,6 +232,7 @@ internal fun InkWalkSign(
                 contentDescription = spoken
                 // Spoken in full, also where there was no room to write it.
                 walk.intention?.let { stateDescription = it }
+                if (onNext != null) customActions = listOf(CustomAccessibilityAction(next) { onNext(); true })
                 if (!walk.isReleased) {
                     role = Role.Button
                     onClick { open(); true }

@@ -215,7 +215,9 @@ internal class InkPath(
         if (figures == today.paper to isNight) return
         val below = studio.walker(today.paper, isNight = false) ?: return
         val here = (if (isNight) studio.walker(today.paper, isNight = true) else below) ?: return
-        mutable.update { it.copy(here = here, below = below, lantern = null) }
+        // Only in the Journal can they be held.
+        val greeting = studio.greeting(today.paper, isNight = false) ?: return
+        mutable.update { it.copy(here = here, below = below + greeting, lantern = null) }
         figures = today.paper to isNight
     }
 }

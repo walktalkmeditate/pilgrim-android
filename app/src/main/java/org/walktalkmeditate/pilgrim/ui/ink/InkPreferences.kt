@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -50,6 +51,28 @@ internal class InkPreferences @Inject constructor(private val dataStore: DataSto
         }
     }
 
+    /** At most three times ever somebody is told that the walker can be held, and never again once they were sent off. */
+    suspend fun mayHint(): Boolean = try {
+        var isWelcome = false
+        dataStore.edit {
+            val told = it[HINTS] ?: 0
+            isWelcome = it[STROLLED] != true && told < 3
+            if (isWelcome) it[HINTS] = told + 1
+        }
+        isWelcome
+    } catch (e: IOException) {
+        Log.w(TAG, "Could not write", e)
+        false
+    }
+
+    suspend fun strolled() {
+        try {
+            dataStore.edit { it[STROLLED] = true }
+        } catch (e: IOException) {
+            Log.w(TAG, "Could not write", e)
+        }
+    }
+
     suspend fun set(isOn: Boolean) {
         try {
             dataStore.edit {
@@ -66,6 +89,8 @@ internal class InkPreferences @Inject constructor(private val dataStore: DataSto
         const val TAG = "InkPreferences"
         val KEY = booleanPreferencesKey("inkEnabled")
         val INVITED = booleanPreferencesKey("inkInvited")
+        val STROLLED = booleanPreferencesKey("inkStrolled")
+        val HINTS = intPreferencesKey("inkStrollHints")
     }
 }
 

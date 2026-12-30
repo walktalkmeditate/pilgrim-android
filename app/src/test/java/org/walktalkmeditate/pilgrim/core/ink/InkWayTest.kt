@@ -75,4 +75,13 @@ class InkWayTest {
         assertTrue(way.isRide(way.journal))
         assertFalse(way.isRide(way.journal * 4))
     }
+
+    @Test
+    fun `the land finds the place where the walker stands`() {
+        val way = InkWay(InkToday.Room(stand = 1200.0, foot = 1700.0, clock = 120.0), last = 9000.0, end = 8000.0)
+        for (y in listOf(2600.0, 4000.0, 6000.0)) assertEquals(y, way.walker(way.position(y)), 0.01)
+        assertEquals("not up to Path", way.journal, way.position(0.0), 0.0)
+        assertEquals("all the way down to the house, and no further", 8000.0, way.position(20_000.0), 0.0)
+    }
+
 }

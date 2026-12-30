@@ -56,6 +56,8 @@ internal class InkLand private constructor(
         val visits: Int,
         /** Set out on a solstice or an equinox, as it is called where they walked. */
         val turning: SeasonalMarker? = null,
+        /** The same number for all walks that went the same way. */
+        val home: Int? = null,
     ) {
         /** How much of the page's height the water takes, up and down from its middle. */
         val half: Double get() = if (hasWater) width * 0.39 else 0.0
@@ -355,7 +357,7 @@ internal class InkLand private constructor(
                     places += Place(
                         walk = walk, moon = leaf.moon, x = if (isLeft) 218.0 else 782.0, up = up + room - usual * 0.45,
                         hasWater = hasWater, width = 185 + 85 * clamp(walk.km / 12), intention = intention(walk, stretch), trace = traces[walk.id],
-                        visits = visits[index], turning = turning(walk, leaf.decided.isSouthern),
+                        visits = visits[index], turning = turning(walk, leaf.decided.isSouthern), home = book.place(index),
                     )
                     if (hasWater) painted[walk.id] = book.painted(walk, 0, 12.0) { null }
                     if (hasWater) waters++ else dots++

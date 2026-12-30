@@ -19,9 +19,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import kotlin.math.abs
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.core.ink.InkWay
 
 /** The two places where the land comes to rest. */
@@ -94,6 +97,41 @@ internal class InkRide(
             mist.animateTo(0f, tween(400, delayMillis = 60))
         } finally {
             if (mist.value > 0f) mist.snapTo(0f)
+        }
+    }
+
+    /** Brings the land to [position]. Nobody wants to see a year go by in three seconds, so from far away it changes behind mist. */
+    suspend fun goTo(position: Double) {
+        val far = abs(position - this.position)
+        if (!isStill && far * unit < foot * 3) {
+            val millis = ((0.7 + far * 0.0005).coerceIn(0.9, 3.0) * 1000).toInt()
+            list.animateScrollBy(((position - this.position) * unit).toFloat(), tween(millis, easing = Easing { InkWay.eased(it.toDouble()).toFloat() }))
+            return
+        }
+        try {
+            mist.animateTo(1f, tween(350))
+            val below = (position * unit).toInt() - foot
+            when {
+                below < 0 -> list.scrollToItem(0, foot + below)
+                below < first -> list.scrollToItem(1, below)
+                else -> list.scrollToItem(2 + (below - first) / page, (below - first) % page)
+            }
+            mist.animateTo(0f, tween(450))
+        } finally {
+            if (mist.value > 0f) withContext(NonCancellable) { mist.snapTo(0f) }
+        }
+    }
+
+    /** Goes on until [step] has no further way, the land ends, or a finger takes it. It begins with a step of no time. */
+    suspend fun stroll(step: (seconds: Double) -> Double?) = list.scroll {
+        step(0.0)
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val way = step(((now - last) / 1e9).coerceIn(1e-6, 0.1)) ?: break
+            last = now
+            scrollBy((way * unit).toFloat())
+            if (!list.canScrollForward) break
         }
     }
 
