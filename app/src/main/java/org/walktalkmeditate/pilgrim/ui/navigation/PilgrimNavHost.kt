@@ -266,7 +266,7 @@ internal fun NavHostController.navigateToTab(route: String) {
 private val INK_PAPER_ROUTES = setOf(
     Routes.SETTINGS, Routes.SOUNDSCAPE_PICKER, Routes.RECORDINGS_LIST, Routes.SOUND_SETTINGS, Routes.DATA_SETTINGS,
     Routes.WAYS_LIST, Routes.FEEDBACK, Routes.ABOUT, Routes.APPEARANCE, Routes.VOICE_GUIDE_PICKER,
-    Routes.VOICE_GUIDE_DETAIL_PATTERN, Routes.OFFLINE_MAPS,
+    Routes.VOICE_GUIDE_DETAIL_PATTERN, Routes.OFFLINE_MAPS, Routes.MEDITATION,
 )
 
 @Composable

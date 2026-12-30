@@ -235,21 +235,5 @@ class InkSittingTest {
         assertTrue(sky(InkToday.Moon(lit = 1.0, isRightSide = true)) > sky(land.moon) + 20)
     }
 
-    /** The pictures to look at, from a made-up walk that is not a circle. */
-    @Test
-    fun `pictures to look at`() {
-        if (System.getenv("INK_PICTURES") == null) return
-        val route = (0 until 90).map { step ->
-            val turn = step / 90.0 * 2 * PI
-            val wide = 1 + 0.25 * cos(2 * turn) + 0.12 * sin(3 * turn)
-            listOf(0.5 + 0.5 * cos(turn) * wide, 0.5 + 0.4 * sin(turn) * wide)
-        }
-        for ((name, sitting) in listOf(
-            "day" to sitting(sun = 35.0, route = route), "dusk" to sitting(sun = -2.0, route = route), "night" to sitting(sun = -25.0, route = route),
-            "dark" to sitting(sun = 35.0, paper = InkPaper.DARK, route = route), "stars" to sitting(sun = -25.0, paper = InkPaper.CONSTELLATION, route = route),
-            "short" to sitting(sun = 35.0, tall = 1779.0, route = route), "pond" to sitting(sun = 10.0),
-        )) keep(name, checkNotNull(InkPainter.paint(sitting)))
-    }
-
     private companion object { const val MOON = 330 }
 }

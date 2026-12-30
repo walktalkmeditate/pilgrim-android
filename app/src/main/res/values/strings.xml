@@ -317,6 +317,9 @@
         <item quantity="one">A year ago today</item>
         <item quantity="other">%1$d years ago today</item>
     </plurals>
+    <string name="ink_water">The moon on the water</string>
+    <!-- %1$s is the date of the walk around that water, such as October 12 -->
+    <string name="ink_by_the_water">By the water of %1$s</string>
     <string name="ink_open_walk">Open the walk</string>
     <string name="ink_year_picture">The year %1$d as one picture. %2$s. %3$s, one above the other, on one trail</string>
     <plurals name="ink_moons">

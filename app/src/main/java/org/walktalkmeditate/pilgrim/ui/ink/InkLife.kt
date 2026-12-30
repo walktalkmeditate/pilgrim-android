@@ -269,7 +269,8 @@ private fun DrawScope.drawPrint(at: Offset, turn: Double, unit: Float, alpha: Fl
     drawOval(color, Offset(-1.2f * s, 1.6f * s), Size(2.4f * s, 2.2f * s), alpha)
 }
 
-private fun DrawScope.drawMote(kind: InkAir, at: Offset, size: Float, turn: Double, isDark: Boolean, alpha: Float) {
+/** [size] is how many pixels stand for one of the iPhone's points. */
+internal fun DrawScope.drawMote(kind: InkAir, at: Offset, size: Float, turn: Double, isDark: Boolean, alpha: Float) {
     when (kind) {
         InkAir.SNOW -> return drawLight(if (isDark) Color.White else Color(0.62f, 0.71f, 0.82f), at, 4.5f * size, alpha)
         InkAir.FIREFLIES -> return drawLight(Color(0.95f, 0.95f, 0.5f), at, 7f * size, alpha)
