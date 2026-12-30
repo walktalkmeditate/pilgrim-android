@@ -24,22 +24,19 @@ import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsCaching
 import org.walktalkmeditate.pilgrim.domain.WalkState
 import org.walktalkmeditate.pilgrim.domain.replayWalkEventTotals
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.HemisphereRepository
-import org.walktalkmeditate.pilgrim.widget.WidgetRefreshScheduler
 
 /**
  * App-scoped observer that fires the post-finish side-effect bundle on
  * every transition to [WalkState.Finished]:
  *  - schedule transcription for any voice recordings on the walk,
  *  - cache the device hemisphere for the next walk's seasonal vignette,
- *  - contribute to the collective counter (when opt-in is on),
- *  - kick the home-screen widget refresh.
+ *  - contribute to the collective counter (when opt-in is on).
  *
  * Centralizing here means the user gets the same finalize behavior
  * whether they tap Finish in the in-app UI (via `WalkViewModel`) or in
  * the foreground-service notification (via `WalkTrackingService`). Without
  * this observer, the notification path would silently lose collective
- * contributions and stale the widget for users who don't promptly
- * return to the app. It lives in the UI process, which may be down at that
+ * contributions for users who don't promptly return to the app. It lives in the UI process, which may be down at that
  * moment; [WalkFinishedReceiver] brings the walk back to [finalizeIfMissed].
  *
  * **Voice auto-stop ownership** — Stage 9.5-C moved voice auto-stop into
@@ -73,7 +70,6 @@ class WalkFinalizationObserver @Inject constructor(
     private val transcriptionScheduler: TranscriptionScheduler,
     private val hemisphereRepository: HemisphereRepository,
     private val collectiveRepository: CollectiveRepository,
-    private val widgetRefreshScheduler: WidgetRefreshScheduler,
     private val voicePreferences: VoicePreferencesRepository,
     private val walkMetricsCache: WalkMetricsCaching,
     private val autoTranscriptionSkipState: AutoTranscriptionSkipState,
@@ -155,7 +151,7 @@ class WalkFinalizationObserver @Inject constructor(
         // DataStore `.first()` with no upstream `.catch`, so an
         // unreadable preferences file threw straight through the rest
         // of the chain — costing the walk its collective contribution,
-        // its widget refresh AND its metrics cache, then escaping to
+        // its metrics cache, then escaping to
         // the scope's uncaught handler. Degrade to "don't transcribe"
         // and let the remaining side-effects run.
         val autoTranscribe = try {
@@ -219,18 +215,11 @@ class WalkFinalizationObserver @Inject constructor(
             Log.w(TAG, "collective recordWalk failed", t)
             null
         }
-        try {
-            widgetRefreshScheduler.scheduleRefresh()
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (t: Throwable) {
-            Log.w(TAG, "widget refresh scheduling failed", t)
-        }
         // Stage 11-A: persist distance + meditation aggregates to the
         // walk row's cache columns so Walk Summary, milestone trigger,
         // and package export read pre-computed values instead of
-        // re-traversing samples/intervals/events. Runs AFTER collective
-        // POST + widget refresh so a cache compute failure (e.g.
+        // re-traversing samples/intervals/events. Runs AFTER the
+        // collective POST so a cache compute failure (e.g.
         // walkId not yet visible due to a write that the in-memory
         // state-flow projected ahead of the row commit) never blocks
         // the user-visible side-effects.

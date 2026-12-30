@@ -2,12 +2,9 @@
 <!--
   Stage 9-A: Glance widget descriptor.
 
-  updatePeriodMillis = 86400000 (24h) is the OS-level declarative
-  refresh that picks up day-rollover for the relative-date label
-  ("Today" → "Yesterday"). The
-  WidgetRefreshScheduler also fires explicit one-shot refreshes from
-  WalkViewModel.finishWalk so walk-completion lands within the 1-min
-  success criterion.
+  updatePeriodMillis = 86400000 (24h) draws it at least once a day. The
+  hours in between are WorkManager's (InkHomeHours), and each draw asks
+  for the next one, so this also begins a chain that was cut.
 
   systemSmall (≈ 110×110dp) + systemMedium (≈ 250×110dp) parity with iOS.
 -->

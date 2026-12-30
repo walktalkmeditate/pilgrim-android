@@ -36,7 +36,6 @@ import org.walktalkmeditate.pilgrim.ui.theme.seasonal.Hemisphere
  * it hears of it from the database, in [follow].
  *
  * @param sizes those that are on the home screen.
- * @param isPlain whether a widget shows the land that comes with the app.
  * @param reload draws the widget again.
  */
 internal class InkHomeKeeper(
@@ -45,7 +44,6 @@ internal class InkHomeKeeper(
     private val sizes: suspend () -> Set<InkHomeSize>,
     private val reload: suspend () -> Unit,
     private val now: () -> Instant = Instant::now,
-    private val isPlain: suspend () -> Boolean = { false },
 ) {
     val home: InkHomeShelf = checkNotNull(shelf.home) { "A shelf without a home screen" }
 
@@ -75,19 +73,15 @@ internal class InkHomeKeeper(
         launch { shelf.forgotten.drop(1).collect { change() } }
     }
 
-    /** Draws the widget again, if it is a painting. */
+    /** Draws the widget again. */
     suspend fun change() {
-        if (home.note.isOn || isPlain()) again()
-    }
-
-    private suspend fun again() {
         changing.update { it + 1 }
         reload()
     }
 
-    /** With Ink off the widget is about the last walk again, at once. */
+    /** With Ink off the widget has the land that comes with the app, at once. */
     suspend fun turnOff() {
-        if (home.change { it.copy(isOn = false) }) again()
+        if (home.change { it.copy(isOn = false) }) change()
     }
 
     /** The walker is with their person from [since] until this is called without it. */

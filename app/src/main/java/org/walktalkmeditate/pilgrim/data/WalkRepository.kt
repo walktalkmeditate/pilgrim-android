@@ -76,16 +76,6 @@ open class WalkRepository @Inject constructor(
     suspend fun mostRecentFinishedWalk(): Walk? = walkDao.getMostRecentFinished()
 
     /**
-     * The N most-recent finished walks, ordered by end_timestamp
-     * descending. Used by the home-screen widget refresh worker to
-     * find the most recent walk that meets a reportable threshold —
-     * skipping accidental sub-minute walks that would otherwise
-     * tombstone an earlier valid record.
-     */
-    suspend fun recentFinishedWalks(limit: Int): List<Walk> =
-        walkDao.getRecentFinished(limit)
-
-    /**
      * Walks finished BEFORE [currentStart], DESC by end time, capped
      * to [limit]. Drives the Walk Summary milestone-callout chain
      * (LongestMeditation / LongestWalk / TotalDistance) — re-opening

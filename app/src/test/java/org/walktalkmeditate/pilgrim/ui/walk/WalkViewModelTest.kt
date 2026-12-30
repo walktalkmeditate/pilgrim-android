@@ -75,7 +75,6 @@ import org.walktalkmeditate.pilgrim.data.collective.CollectiveWalkSnapshot
 import org.walktalkmeditate.pilgrim.data.collective.MilestoneChecking
 import org.walktalkmeditate.pilgrim.data.collective.PostResult
 import org.walktalkmeditate.pilgrim.data.share.DeviceTokenStore
-import org.walktalkmeditate.pilgrim.widget.WidgetRefreshScheduler
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
@@ -130,7 +129,6 @@ class WalkViewModelTest {
     private lateinit var collectiveCacheStore: CollectiveCacheStore
     private lateinit var collectiveScope: CoroutineScope
     private lateinit var collectiveRepository: CollectiveRepository
-    private lateinit var fakeWidgetRefreshScheduler: FakeWidgetRefreshScheduler
     private val dispatcher = UnconfinedTestDispatcher()
     private val viewModels = mutableListOf<WalkViewModel>()
 
@@ -205,7 +203,6 @@ class WalkViewModelTest {
             milestoneChecker = NoopMilestoneChecker,
             contributionLedger = ContributionLedger(FakePreferencesDataStore(), collectiveJson),
         )
-        fakeWidgetRefreshScheduler = FakeWidgetRefreshScheduler()
         fakeVoiceGuidePauseController =
             org.walktalkmeditate.pilgrim.audio.voiceguide.FakeVoiceGuidePauseController()
         viewModel = WalkViewModel(
@@ -1664,23 +1661,6 @@ private class FakeCollectiveCounterService(
     override suspend fun post(delta: CollectiveCounterDelta): PostResult {
         recordedPosts += delta
         return postResult
-    }
-}
-
-/**
- * Stage 9-A spy for WidgetRefreshScheduler. Asserts call-count via
- * AtomicInteger, no async state observation (avoids the
- * Stage 8-B Robolectric+runBlocking deadlock pattern).
- */
-private class FakeWidgetRefreshScheduler : WidgetRefreshScheduler {
-    val callCount = java.util.concurrent.atomic.AtomicInteger(0)
-    override fun scheduleRefresh() {
-        callCount.incrementAndGet()
-    }
-
-    override fun scheduleMidnightRefresh() {
-        // No-op for VM tests — we don't exercise the daily-rotate path
-        // through the VM. WorkManagerWidgetRefreshSchedulerTest covers it.
     }
 }
 

@@ -40,7 +40,7 @@ internal class InkHomeHours @Inject constructor(@param:ApplicationContext privat
     }
 }
 
-/** With Ink off, or once the last widget is gone, no hour follows. */
+/** Once the last widget is gone, no hour follows. */
 @HiltWorker
 internal class InkHomeHourWorker @AssistedInject constructor(
     @Assisted context: Context,

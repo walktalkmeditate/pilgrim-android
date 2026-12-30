@@ -634,11 +634,6 @@
     <!-- Stage 9-A: Glance widget strings. -->
     <string name="widget_display_name">Pilgrim</string>
     <string name="widget_description">The walker on the trail, under tonight\'s moon. With Ink on, the land is your own.</string>
-    <string name="widget_relative_today">Today</string>
-    <string name="widget_relative_yesterday">Yesterday</string>
-    <string name="widget_relative_n_days_ago">%1$d days ago</string>
-    <!-- Stage 9-A: TalkBack content descriptions for the widget. -->
-    <string name="widget_a11y_last_walk">Last walk: %1$s, %2$s, %3$s. Tap to open walk summary.</string>
 
     <!-- Stage 8-B: collective counter -->
     <string name="collective_opt_in_label">Walk with the collective</string>

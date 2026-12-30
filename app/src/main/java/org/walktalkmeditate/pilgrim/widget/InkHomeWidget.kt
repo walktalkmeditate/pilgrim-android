@@ -76,36 +76,36 @@ internal class InkHomeWidget(
     private val now: () -> Instant = Instant::now,
 ) {
     /** What it looked like at the [change] it was drawn after, in every size the launcher may show it in. */
-    class First(val change: Int, val count: Int, val hasWalk: Boolean, val shown: Map<DpSize, InkHomeShown?>)
+    class First(val change: Int, val count: Int, val shown: Map<DpSize, InkHomeShown?>)
 
     private val plain = InkHomeShelf.plain(context.assets)
 
-    suspend fun first(id: GlanceId, hasWalk: Boolean): First = withContext(Dispatchers.IO) {
+    suspend fun first(id: GlanceId): First = withContext(Dispatchers.IO) {
         val change = keeper.changes.value
         // Whoever puts it on the home screen today sees the hours pass from now on.
-        if (keeper.home.note.isOn || !hasWalk) hours.next()
+        hours.next()
         val sizes = GlanceAppWidgetManager(context).getAppWidgetSizes(id).distinct()
-        First(change, sizes.size, hasWalk, sizes.associateWith { draw(it, sizes.size, hasWalk) })
+        First(change, sizes.size, sizes.associateWith { draw(it, sizes.size) })
     }
 
-    /** Null when the widget is about the last walk. */
+    /** Null when there was no memory for it. */
     @Composable
-    fun shown(first: First, hasWalk: Boolean): InkHomeShown? {
+    fun shown(first: First): InkHomeShown? {
         val size = LocalSize.current
         // A widget that has just been drawn stays under way for a while, and is not begun anew by another update.
         val change by (keeper.changes as Flow<Int>).collectAsState(first.change)
-        val shown by produceState(first.shown[size] ?: first.shown.values.firstOrNull(), size, change, hasWalk) {
-            if (change != first.change || hasWalk != first.hasWalk || size !in first.shown) value = draw(size, first.count, hasWalk)
+        val shown by produceState(first.shown[size] ?: first.shown.values.firstOrNull(), size, change) {
+            if (change != first.change || size !in first.shown) value = draw(size, first.count)
         }
         return shown
     }
 
     /**
-     * Their own land, or the one that comes with the app until theirs is painted. With Ink off the last walk goes before that, and it is null.
+     * Their own land, or with Ink off and until theirs is painted the one that comes with the app.
      *
      * @param count how many pictures the launcher is given at once. Together they may not be larger than it allows.
      */
-    suspend fun draw(size: DpSize, count: Int, hasWalk: Boolean): InkHomeShown? = withContext(Dispatchers.Default) {
+    suspend fun draw(size: DpSize, count: Int): InkHomeShown? = withContext(Dispatchers.Default) {
         try {
             val wide = size.width.value
             val high = size.height.value
@@ -114,7 +114,6 @@ internal class InkHomeWidget(
             val home = InkHomeSize.of(wide, high)
             if (wide <= 0 || high <= 0) return@withContext null
             val isOwn = InkHomePicture(keeper.home, own, isDark).isReady(home)
-            if (!isOwn && !own.isOn && hasWalk) return@withContext null
             val note = if (isOwn) own else plain.note.copy(latitude = own.latitude, longitude = own.longitude, isSouthern = isSouthern(), walkingSince = own.walkingSince)
             val picture = InkHomePicture(if (isOwn) keeper.home else plain, note, isDark)
             val moment = InkHomeMoment.of(now(), note)

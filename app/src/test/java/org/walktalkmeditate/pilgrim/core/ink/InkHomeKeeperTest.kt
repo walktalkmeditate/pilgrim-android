@@ -182,20 +182,12 @@ class InkHomeKeeperTest {
     }
 
     @Test
-    fun `a widget that is no painting is left alone by walks`() = runBlocking {
+    fun `the land that comes with the app follows the hours and the walks, too`() = runBlocking {
         val keeper = keeper()
         keeper.walk(now)
-        assertEquals("for when Ink is switched on", now.toEpochMilli(), shelf.note.walkingSince)
-        assertEquals(0, reloads)
-    }
-
-    /** It has the moon and the walker by the hour, too. */
-    @Test
-    fun `the land that comes with the app follows the hours and the walks`() = runBlocking {
-        val keeper = InkHomeKeeper(fakes.shelf, studio, { emptySet() }, { reloads += 1 }, { now }, isPlain = { true })
-        keeper.change()
+        assertEquals(now.toEpochMilli(), shelf.note.walkingSince)
         assertEquals(1, reloads)
-        keeper.walk(now)
+        keeper.change()
         assertEquals(2, reloads)
     }
 

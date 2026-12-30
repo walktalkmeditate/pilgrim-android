@@ -24,7 +24,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -73,7 +72,7 @@ class InkHomeWidgetTest {
         keeper.home.change { InkHomeNote(isOn = true, land = "a").change() }
     }
 
-    private fun draw(size: DpSize, count: Int = 1, hasWalk: Boolean = false) = runBlocking { widget.draw(size, count, hasWalk) }
+    private fun draw(size: DpSize, count: Int = 1) = runBlocking { widget.draw(size, count) }
 
     private fun color(shown: InkHomeShown?) = checkNotNull(shown).image.let { it.getPixel(it.width / 2, it.height - 2) }
 
@@ -85,7 +84,7 @@ class InkHomeWidgetTest {
         keeper.home.change { it.copy(isOn = true) }
         assertNotEquals(plain, color(draw(medium)))
         keeper.home.forget()
-        assertEquals("a walk is gone", plain, color(draw(medium, hasWalk = true)))
+        assertEquals("a walk is gone", plain, color(draw(medium)))
     }
 
     /** On 28 December 2026 most of the moon is lit, but not all of it. */
@@ -94,13 +93,6 @@ class InkHomeWidgetTest {
         val north = checkNotNull(draw(medium)).image
         isSouthern = true
         assertFalse(north.sameAs(checkNotNull(draw(medium)).image))
-    }
-
-    @Test
-    fun `with Ink off the last walk goes before the land that comes with the app`() {
-        assertNull(draw(medium, hasWalk = true))
-        paint()
-        assertNotNull(draw(medium, hasWalk = true))
     }
 
     @Test
@@ -187,14 +179,15 @@ class InkHomeWidgetTest {
     @Test
     fun `a widget that is under way follows a change`() {
         paint()
-        val first = runBlocking { InkHomeWidget.First(keeper.changes.value, 1, true, mapOf(medium to widget.draw(medium, 1, true))) }
+        val first = runBlocking { InkHomeWidget.First(keeper.changes.value, 1, mapOf(medium to widget.draw(medium, 1))) }
         var shown: InkHomeShown? = null
-        compose.setContent { CompositionLocalProvider(LocalSize provides medium) { shown = widget.shown(first, hasWalk = true) } }
+        compose.setContent { CompositionLocalProvider(LocalSize provides medium) { shown = widget.shown(first) } }
         compose.waitForIdle()
         assertEquals("Path. The walker is on the trail", shown?.words)
         runBlocking { keeper.walk(clock) }
         compose.waitUntil(10_000) { shown?.words == "Path. Out walking with you" }
+        val own = color(shown)
         runBlocking { keeper.turnOff() }
-        compose.waitUntil(10_000) { shown == null }
+        compose.waitUntil(10_000) { color(shown) != own }
     }
 }

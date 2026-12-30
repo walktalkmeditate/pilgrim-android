@@ -169,18 +169,9 @@ class PilgrimApp : Application(), Configuration.Provider {
     @Inject lateinit var collectiveRouteCatalogServiceProvider: Provider<CollectiveRouteCatalogService>
 
     /**
-     * Stage 9-A: home-screen widget refresh scheduler. PilgrimApp.onCreate
-     * arms the next-midnight refresh so the widget's relative-date label
-     * stays current even when the user never opens the app. The Worker self-reschedules on each run, so this
-     * boot-time enqueue is only needed when WorkManager's queue is empty
-     * (fresh install, "Clear data", or rare WorkManager DB corruption).
-     */
-    @Inject lateinit var widgetRefreshSchedulerProvider: Provider<org.walktalkmeditate.pilgrim.widget.WidgetRefreshScheduler>
-
-    /**
      * Stage 9-B: subscribes to `WalkController.state` and runs the
      * post-finish side-effect bundle (transcription scheduling,
-     * hemisphere refresh, collective contribution, widget refresh) on
+     * hemisphere refresh, collective contribution) on
      * every transition to Finished. Centralizing here means the
      * notification-action Finish path gets the same finalize
      * orchestration as the in-app Finish path. Eager `@Inject` so the
@@ -286,14 +277,6 @@ class PilgrimApp : Application(), Configuration.Provider {
         // Only what a process without a screen needs. The wallpaper, the
         // hourly widget, the watchdog's alarm and a walk that ends in
         // `:tracker` start one as well. The rest waits in [open].
-
-        // Stage 9-A: ensure the widget's midnight refresh is enqueued.
-        // Worker self-reschedules on each run; this boot-time call
-        // covers the empty-queue case (fresh install, after "Clear
-        // data", or after a long stretch where the chain ran out).
-        // KEEP and a name for each day leave a run that is already
-        // pending, or due, as it is.
-        widgetRefreshSchedulerProvider.get().scheduleMidnightRefresh()
 
         // Force Hilt to instantiate the walk-finalization observer so
         // its `init { scope.launch { ... } }` block subscribes to the
