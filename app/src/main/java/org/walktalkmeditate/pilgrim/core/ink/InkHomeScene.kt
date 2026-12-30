@@ -31,7 +31,7 @@ internal data class InkHomeScene(val land: Land, val size: InkHomeSize, val pape
     /**
      * What stays the same in every size and light.
      *
-     * @property water the largest water of this moon, and [mark] what its latest walk left.
+     * @property water the largest water of this moon, or the still pond, and [mark] what its latest walk left.
      */
     @Serializable
     data class Land(val dayOfYear: Double, val water: EmakiMonth.Walk?, val mark: Mark?) {
@@ -42,11 +42,11 @@ internal data class InkHomeScene(val land: Land, val size: InkHomeSize, val pape
         fun reflection(size: InkHomeSize): InkHomeSize.Moon? = size.lake.let { InkReflection.on(water, it.x, it.y, it.width, it.tilt) }
 
         companion object {
-            /** The same water and the same mark as on Path. */
+            /** The same water and the same mark as on Path. A moon without water is bare paper there, and here it has the still pond. */
             fun of(roll: EmakiRoll, land: InkLand, now: Instant): Land {
                 val room = InkToday.Room(stand = 1000.0, foot = 2174.0, clock = 0.0)
                 val today = InkToday.of(roll, land.takeIf { it.places.isNotEmpty() }, InkPaper.LIGHT, WalkMode.Wander, room, now)
-                return Land(today.dayOfYear, today.water, today.marks.firstOrNull()?.let { Mark(it.trace, it.seed) })
+                return Land(today.dayOfYear, today.water ?: InkSitting.still(), today.marks.firstOrNull()?.let { Mark(it.trace, it.seed) })
             }
         }
     }

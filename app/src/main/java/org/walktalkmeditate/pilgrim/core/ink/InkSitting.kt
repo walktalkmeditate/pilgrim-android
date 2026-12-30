@@ -47,10 +47,7 @@ internal data class InkSitting(
     /** @property away how far it is from there to the closest shore. */
     class Widest(val x: Double, val y: Double, val away: Double)
 
-    val water = EmakiMonth.Walk(
-        index = 0, km = 0.0, climb = 0.0, sitMinutes = 0.0, talkMinutes = 0.0, photos = emptyList(), condition = EmakiWeather.CLEAR, windSpeed = 0.0,
-        sunElevation = sunElevation, dwell = emptyList(), route = route ?: POND, seekArrivals = 0, honorArrival = false, waypoints = 0,
-    )
+    val water = still(route, sunElevation)
     val horizon: Double = horizon(tall)
     val place = Place(500.0, horizon + mix(430.0, 487.0, room(tall)), 900.0, mix(0.5, 0.56, room(tall)))
 
@@ -109,6 +106,12 @@ internal data class InkSitting(
             val east = abs((longitude - here.second + 540) % 360 - 180) * cos(Math.toRadians(here.first))
             return (hypot(latitude - here.first, east) * 1000).roundToLong()
         }
+
+        /** Water and nothing else about a walk. Without a route it is a small still pond. */
+        fun still(route: List<List<Double>>? = null, sunElevation: Double = 0.0) = EmakiMonth.Walk(
+            index = 0, km = 0.0, climb = 0.0, sitMinutes = 0.0, talkMinutes = 0.0, photos = emptyList(), condition = EmakiWeather.CLEAR, windSpeed = 0.0,
+            sunElevation = sunElevation, dwell = emptyList(), route = route ?: POND, seekArrivals = 0, honorArrival = false, waypoints = 0,
+        )
 
         private val POND = (0 until 90).map { step ->
             val turn = step / 90.0 * 2 * PI

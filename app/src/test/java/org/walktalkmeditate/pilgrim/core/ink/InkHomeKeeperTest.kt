@@ -192,6 +192,17 @@ class InkHomeKeeperTest {
     }
 
     @Test
+    fun `there is water before the first walk of a moon`() = runBlocking {
+        val keeper = keeper(emptySet())
+        keeper.refresh()
+        val lake = shelf.note.reflections
+        fakes.walks = emptyList()
+        keeper.refresh()
+        assertEquals("the moon lies on the pond, too", lake.keys, shelf.note.reflections.keys)
+        assertNotEquals(lake, shelf.note.reflections)
+    }
+
+    @Test
     fun `Ink off is off at once`() = runBlocking {
         val keeper = keeper(emptySet())
         keeper.refresh()

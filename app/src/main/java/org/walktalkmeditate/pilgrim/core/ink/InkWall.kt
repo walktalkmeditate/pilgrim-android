@@ -122,13 +122,13 @@ internal data class InkWallLand(
     }
 
     companion object {
-        /** The same water and the same marks as on Path. Without [roll] it is bare land. */
+        /** The same water and the same marks as on Path, and the still pond before a moon has any. Without [roll] it is bare land. */
         fun of(roll: EmakiRoll?, land: InkLand?, now: Instant, zone: ZoneId = ZoneId.systemDefault()): InkWallLand {
             val today = InkToday.of(roll, land?.takeIf { it.places.isNotEmpty() }, InkPaper.LIGHT, WalkMode.Wander, InkToday.Room(1000.0, 2174.0, 0.0), now, zone)
             val walks = roll?.book?.walks.orEmpty()
             val last = walks.lastOrNull { it.latitude != null }
             return InkWallLand(
-                dayOfYear = today.dayOfYear, water = today.water, marks = today.marks.map { InkHomeScene.Land.Mark(it.trace, it.seed) }, landHeight = today.landHeight,
+                dayOfYear = today.dayOfYear, water = today.water ?: roll?.let { InkSitting.still() }, marks = today.marks.map { InkHomeScene.Land.Mark(it.trace, it.seed) }, landHeight = today.landHeight,
                 passes = today.passes, weather = today.weather, weatherUntil = walks.lastOrNull()?.end?.plus(Duration.ofDays(1))?.toEpochMilli() ?: 0,
                 latitude = last?.latitude?.roundToInt()?.toDouble(), longitude = last?.longitude?.roundToInt()?.toDouble(),
                 isSouthern = last?.latitude?.let { it < 0 } ?: (roll?.book?.wishes?.hemisphere == Hemisphere.Southern), lanterns = InkHomeKeeper.lanterns(walks, now, zone),
