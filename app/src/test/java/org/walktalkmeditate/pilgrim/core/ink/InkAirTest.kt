@@ -146,7 +146,10 @@ class InkAirTest {
         }
         pass(1.0)
         assertEquals(0, looked)
-        pass(5.0)
+        // A short rest between two scrolls is one, too.
+        pass(1.2)
+        pass(1.0, isMoving = true)
+        pass(2.0)
         pass(1.0, isMoving = true)
         pass(9.0)
         assertEquals(1, looked)

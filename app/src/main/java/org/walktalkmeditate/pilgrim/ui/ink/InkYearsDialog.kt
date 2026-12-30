@@ -37,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -74,8 +75,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWords
@@ -184,11 +188,20 @@ private fun Header(
     var part by remember { mutableStateOf<Double?>(null) }
     var writing by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(chosen, isFilm) { writing?.cancel() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val view = LocalView.current
+    val isWriting = part != null
+    DisposableEffect(isWriting) {
+        if (isWriting) view.keepScreenOn = true
+        onDispose { if (isWriting) view.keepScreenOn = false }
+    }
     fun shareFilm(painter: InkFilmPainter) {
         part = 0.0
         writing = scope.launch {
             try {
-                val file = years.file(context, painter) { part = it }
+                val file = years.file(painter) { part = it }
+                // From the background nothing opens, and nobody would hear of it.
+                lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
                 if (file == null) Toast.makeText(context, failed, Toast.LENGTH_SHORT).show()
                 else context.startActivity(EtegamiShareIntentFactory.buildFromFile(context, file, share, mime = "video/mp4"))
             } catch (_: ActivityNotFoundException) {

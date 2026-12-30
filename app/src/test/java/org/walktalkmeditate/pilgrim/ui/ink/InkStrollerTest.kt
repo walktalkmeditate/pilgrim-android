@@ -181,6 +181,40 @@ class InkStrollerTest {
         assertEquals(0, opened)
     }
 
+    /** Near the house the land lies still and the walker goes on alone. */
+    @Test
+    fun `next light leaves nobody out`() {
+        show()
+        lateinit var asker: InkAsker
+        compose.runOnIdle {
+            asker = InkAsker(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined), stroller)
+            val said = (0..5).associate { land.places[it].walk.id to listOf("My mother laughed.") }
+            asker.read = { said to emptyList() }
+            asker.toggle()
+        }
+        compose.waitUntil(5_000) { asker.asking != null }
+        compose.runOnIdle { asker.ask("mother") }
+        val seen = (0..5).map {
+            compose.mainClock.advanceTimeBy(5_000)
+            compose.runOnIdle { stroller.looking(checkNotNull(stroller.ground)).also { asker.goOn() } }
+        }
+        assertEquals((5 downTo 0).map { land.places[it].up }, seen)
+    }
+
+    @Test
+    fun `whoever slides away has thought better of it`() {
+        show()
+        compose.onNodeWithTag("land").performTouchInput { down(walkerAt()) }
+        compose.mainClock.advanceTimeBy(1500)
+        compose.onNodeWithTag("land").performTouchInput { moveBy(Offset(120f, 0f)) }
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithTag("land").performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(1000)
+        assertFalse(stroller.isStrolling)
+        assertEquals(0, steps.picture)
+        assertEquals(0, opened)
+    }
+
     @Test
     fun `at dusk a word lights its walks and by day nothing is left`() {
         show()

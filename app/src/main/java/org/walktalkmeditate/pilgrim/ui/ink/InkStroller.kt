@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -90,6 +91,7 @@ internal class InkStroller(
     private val isStill: Boolean,
     private val isSeen: () -> Boolean,
     private val alone: String,
+    private val silence: InkSilence? = null,
     private val onTap: () -> Unit,
 ) {
     var ground: InkGround? = null
@@ -240,10 +242,22 @@ internal class InkStroller(
     fun glide(place: InkLand.Place) {
         val ground = ground ?: return
         stop()
-        going = scope.launch { ground.ride.goTo(ground.way.position(ground.down(place.up))) }
+        going = scope.launch { go(ground, place) }
+    }
+
+    private suspend fun go(ground: InkGround, place: InkLand.Place) {
+        ground.ride.goTo(ground.way.position(ground.down(place.up)))
+        gone = place to ground.ride.position
     }
 
     // Walking
+
+    /** The one held last, and where the land lay for it. Near the house the walker is already further on than the land. */
+    private var gone: Pair<InkLand.Place, Double>? = null
+
+    /** How high somebody is on the land. It is the place they went to for as long as the land still lies there. */
+    fun looking(ground: InkGround): Double =
+        gone?.takeIf { (_, position) -> abs(position - ground.ride.position) < 30 }?.first?.up ?: ground.up(ground.way.looked(ground.ride.position))
 
     fun begin() {
         val ground = ground ?: return
@@ -279,8 +293,13 @@ internal class InkStroller(
         isStrolling = false
         hearing = null
         asking?.cancel()
-        voice.stop()
+        hush()
         said = null
+    }
+
+    private fun hush() {
+        voice.stop()
+        silence?.back(this)
     }
 
     private var stroll = InkStroll()
@@ -288,6 +307,7 @@ internal class InkStroller(
     private var hearing: InkPassing? = null
     private var heard = 0.0
     private var asking: Job? = null
+    private var looked = 0.0
 
     /** How far the land goes on, or null at the end. */
     private fun step(seconds: Double): Double? {
@@ -295,25 +315,34 @@ internal class InkStroller(
         if (seconds == 0.0) {
             stroll = InkStroll()
             passed = null
+            looked = 0.0
             return 0.0
         }
         if (stroll.isOver || !isSeen()) return null
-        listen(ground, seconds)
+        // The phone is asked now and then, and not with every picture.
+        looked += seconds
+        if (looked > 0.4) {
+            looked = 0.0
+            if (silence?.isOnCall == true) return null
+            if (voice.isPlaying && silence?.isAllowed == false) hush()
+        }
+        if (voice.isPlaying && silence?.isTaken == true) hush()
+        listen(ground, if (isStill) looking(ground) else ground.walker, seconds)
         return stroll.step(seconds, isListening = hearing != null)
     }
 
-    private fun listen(ground: InkGround, seconds: Double) {
+    private fun listen(ground: InkGround, up: Double, seconds: Double) {
         hearing?.let { now ->
             heard += seconds
             voice.loudness(min(heard / 0.6, (now.seconds - heard) / InkPassing.FADE).toFloat())
             if (heard > now.seconds - InkPassing.FADE) said = null
             if (heard >= now.seconds) {
-                voice.stop()
+                hush()
                 hearing = null
             }
             return
         }
-        val place = InkStroll.said(ground.walker, ground.land)?.takeIf { it.walk.id != passed } ?: return
+        val place = InkStroll.said(up, ground.land)?.takeIf { it.walk.id != passed } ?: return
         passed = place.walk.id
         asking?.cancel()
         asking = scope.launch {
@@ -321,7 +350,7 @@ internal class InkStroller(
             if (!isStrolling) return@launch
             heard = 0.0
             hearing = what
-            what.path?.let { voice.say(file(it)) }
+            what.path?.let { if (silence?.take(this@InkStroller) != false) voice.say(file(it)) }
             what.words?.let { said = InkNote(it, ground.down(place.up + max(place.half, 60.0) + 46)) }
         }
     }
@@ -339,8 +368,7 @@ internal class InkStroller(
             }
             val ground = ground
             if (isDone || ground == null) return
-            val next = InkStroll.older(ground.walker, ground.land) ?: return
-            ground.ride.goTo(ground.way.position(ground.down(next.up)))
+            go(ground, InkStroll.older(looking(ground), ground.land) ?: return)
             since = 0.0
         }
     }
@@ -376,8 +404,20 @@ internal fun Modifier.held(stroller: InkStroller) = pointerInput(stroller) {
         var isMeant = false
         try {
             // From now on the finger means nothing else.
-            do { val event = awaitPointerEvent(PointerEventPass.Initial).also { all -> all.changes.forEach { it.consume() } } } while (event.changes.any { it.pressed })
-            isMeant = true
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                // Whoever slides away has thought better of it.
+                if (event.changes.any { (it.position - down.position).getDistance() > 30.dp.toPx() }) {
+                    do { val rest = awaitPointerEvent(PointerEventPass.Initial).also { all -> all.changes.forEach { it.consume() } } } while (rest.changes.any { it.pressed })
+                    break
+                }
+                // A gesture of the system ends with a finger that somebody else has already used.
+                val isTaken = event.changes.any { it.isConsumed }
+                event.changes.forEach { it.consume() }
+                if (event.changes.any { it.pressed }) continue
+                isMeant = !isTaken
+                break
+            }
         } finally {
             stroller.letGo(target, isMeant)
         }

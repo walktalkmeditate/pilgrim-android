@@ -63,6 +63,14 @@ class InkLandTest {
         assertTrue(abs(land.suns[0].up - land.places[2].up) < 120)
     }
 
+    /** Somebody may walk on that day alone, year after year. */
+    @Test
+    fun `the same day of another year has its own sun`() {
+        val walks = listOf("2025-12-21", "2026-12-21").map { EmakiWalks.walk(noon(it)) { copy(line = EmakiWalks.loop) } }
+        val land = InkLand.of(EmakiBook(walks, EmakiLedger(), EmakiWishes(), noon("2026-12-30")))
+        assertEquals(listOf(SeasonalMarker.WinterSolstice, SeasonalMarker.WinterSolstice), land.suns.map { it.turning })
+    }
+
     @Test
     fun `in the south June is winter`() {
         assertEquals(listOf(SeasonalMarker.WinterSolstice), summer(latitude = -40.0).suns.map { it.turning })

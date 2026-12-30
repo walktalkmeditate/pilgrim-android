@@ -44,6 +44,9 @@ internal data class InkWay(val room: InkToday.Room, val last: Double, val end: D
     /** Where the land has to be for the walker to stand at [y], counted from the top of Path. */
     fun position(y: Double): Double = max(journal, min(y - middle, end))
 
+    /** Where on the land somebody looks, as far down the screen as the walker usually is. */
+    fun looked(position: Double): Double = position + middle
+
     /** Nearer on Path, and smaller on the land. */
     fun walkerHeight(position: Double): Double = mix(165.0, 118.0, clamp(position / journal))
 

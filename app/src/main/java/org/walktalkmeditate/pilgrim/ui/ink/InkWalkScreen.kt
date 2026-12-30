@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.times
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.lang.ref.WeakReference
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -154,7 +155,11 @@ internal fun ClockColor(isDark: Boolean) {
     val view = LocalView.current
     val window = view.context.findActivity()?.window ?: return
     val bars = remember(window) { WindowCompat.getInsetsController(window, view) }
-    val wishes = remember(window) { clocks.getOrPut(window) { ClockWishes({ !bars.isAppearanceLightStatusBars }) { bars.isAppearanceLightStatusBars = !it } } }
+    val wishes = remember(window) {
+        clocks.getOrPut(window) {
+            ClockWishes({ !bars.isAppearanceLightStatusBars }, clear = strip(window)) { bars.isAppearanceLightStatusBars = !it }
+        }
+    }
     val wish = remember(wishes) { ClockWishes.Wish() }
     DisposableEffect(wishes, wish, isDark) {
         wishes.put(wish, isDark)
@@ -166,25 +171,46 @@ internal fun ClockColor(isDark: Boolean) {
 private val clocks = WeakHashMap<Window, ClockWishes>()
 
 /**
+ * Until Android 14 the app lays a strip of its own paper behind the clock.
+ * Over the painted land it would hide the sky, and a light clock with it.
+ */
+@Suppress("DEPRECATION")
+private fun strip(window: Window): (Boolean) -> Unit {
+    val own = WeakReference(window)
+    var before = 0
+    return { isClear ->
+        own.get()?.let {
+            if (isClear) before = it.statusBarColor
+            it.statusBarColor = if (isClear) android.graphics.Color.TRANSPARENT else before
+        }
+    }
+}
+
+/**
  * What the pages on the screen want the clock to be. While one gives way to
  * another there are two of them: the later one counts, and when the earlier
  * one goes nothing changes. After the last the clock is as it was found.
  */
-internal class ClockWishes(private val isDark: () -> Boolean, private val set: (Boolean) -> Unit) {
+internal class ClockWishes(private val isDark: () -> Boolean, private val clear: (Boolean) -> Unit = {}, private val set: (Boolean) -> Unit) {
     class Wish { var isDark = false }
 
     private val all = mutableListOf<Wish>()
     private var found = false
 
     fun put(wish: Wish, isDark: Boolean) {
-        if (all.isEmpty()) found = this.isDark()
+        if (all.isEmpty()) {
+            found = this.isDark()
+            clear(true)
+        }
         wish.isDark = isDark
         if (wish !in all) all += wish
         set(all.last().isDark)
     }
 
     fun take(wish: Wish) {
-        if (all.remove(wish)) set(all.lastOrNull()?.isDark ?: found)
+        if (!all.remove(wish)) return
+        if (all.isEmpty()) clear(false)
+        set(all.lastOrNull()?.isDark ?: found)
     }
 }
 

@@ -86,6 +86,6 @@ internal fun InkFilmStage(painter: InkFilmPainter, ambience: InkAmbience?, modif
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) { with(painter) { paint(time) } }
-        if (!isPlaying && (time == 0.0 || time >= seconds)) Icon(Icons.Filled.PlayArrow, contentDescription = null, Modifier.size(56.dp), tint = Color.White.copy(alpha = 0.9f))
+        if (!isPlaying) Icon(Icons.Filled.PlayArrow, contentDescription = null, Modifier.size(56.dp), tint = Color.White.copy(alpha = 0.9f))
     }
 }

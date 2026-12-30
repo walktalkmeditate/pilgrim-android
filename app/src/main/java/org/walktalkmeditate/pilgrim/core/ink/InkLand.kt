@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.core.ink
 
+import java.time.Duration
 import java.time.ZoneOffset
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -100,7 +101,10 @@ internal class InkLand private constructor(
 
     /** Oldest first. The sun stands still for three days, and only the first walk of them has it. */
     val suns: List<Sun> = places.mapIndexedNotNull { index, place ->
-        val turning = place.turning?.takeIf { it != places.getOrNull(index - 1)?.turning } ?: return@mapIndexedNotNull null
+        val turning = place.turning ?: return@mapIndexedNotNull null
+        val before = places.getOrNull(index - 1)
+        // The walk before may have been on the same day of another year.
+        if (before?.turning == turning && Duration.between(before.walk.start, place.walk.start).toDays() < 10) return@mapIndexedNotNull null
         val middle = if (place.isLeft) 954.0 else 46.0
         val up = place.up + 52
         Sun(turning, x = if (place.isLeft) 1000.0 else 0.0, up = up, reach = place.up - 30, sign = Words(middle - 28, middle + 28, top = up - 62, bottom = up - 172))

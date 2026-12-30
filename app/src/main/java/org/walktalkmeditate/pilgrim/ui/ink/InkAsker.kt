@@ -96,16 +96,17 @@ import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
  * Dusk on the land, and a word that lights the walks it was said on. Nothing
  * that was read or asked is kept when it is day again.
  *
+ * @param before the word that was asked when somebody left for another screen at dusk.
  * Ported from `Pilgrim/Scenes/Ink/InkAsker.swift`.
  */
 @Stable
-internal class InkAsker(private val scope: CoroutineScope, private val stroller: InkStroller) {
+internal class InkAsker(private val scope: CoroutineScope, private val stroller: InkStroller, before: String? = null) {
     /** What was written down of the recordings of every walk, and the words that come back in them. */
     var read: suspend () -> Pair<Map<String, List<String>>, List<String>> = { emptyMap<String, List<String>>() to emptyList() }
 
-    var isDusk by mutableStateOf(false)
+    var isDusk by mutableStateOf(before != null)
         private set
-    var word by mutableStateOf("")
+    var word by mutableStateOf(before.orEmpty())
         private set
     var lights by mutableStateOf<List<InkAsking.Light>>(emptyList())
         private set
@@ -117,7 +118,7 @@ internal class InkAsker(private val scope: CoroutineScope, private val stroller:
         private set
 
     /** The word that [lights] are for. */
-    var asked by mutableStateOf("")
+    var asked by mutableStateOf(before.orEmpty())
         private set
     val isDark: Boolean get() = asking != null && lights.isEmpty() && InkAsking.isEnough(asked)
     private var typing: Job? = null
@@ -153,7 +154,7 @@ internal class InkAsker(private val scope: CoroutineScope, private val stroller:
             asking = found
             offered = words
             // Somebody may have been faster.
-            if (word.isNotEmpty()) ask(word)
+            if (word.isNotEmpty()) ask(word, isGoing = word != asked)
         }
     }
 
@@ -166,20 +167,22 @@ internal class InkAsker(private val scope: CoroutineScope, private val stroller:
         }
     }
 
-    fun ask(text: String) {
+    /** The land goes to the nearest light, unless it was only read again. */
+    fun ask(text: String, isGoing: Boolean = true) {
         typing?.cancel()
         word = text
         val asking = asking ?: return
         asked = text
         lights = asking.lights(text)
-        val up = stroller.ground?.walker ?: return
+        if (!isGoing) return
+        val up = stroller.ground?.let(stroller::looking) ?: return
         lights.minByOrNull { abs(it.place.up - up) }?.let { stroller.glide(it.place) }
     }
 
     /** The next older light, and after the oldest the newest again. */
     fun goOn() {
-        val up = stroller.ground?.walker ?: return
-        (lights.lastOrNull { it.place.up < up - 40 } ?: lights.lastOrNull())?.let { stroller.glide(it.place) }
+        val up = stroller.ground?.let(stroller::looking) ?: return
+        (lights.lastOrNull { it.place.up < up - 1 } ?: lights.lastOrNull())?.let { stroller.glide(it.place) }
     }
 }
 
@@ -281,8 +284,9 @@ private fun DrawScope.glow(at: Offset, reach: Float, strength: Float) = drawCirc
 
 /** The line where the word is written, and what may be asked. */
 @Composable
-internal fun InkAskFront(asker: InkAsker, paper: InkPaper, clock: Dp, strength: () -> Float) {
-    BackHandler(enabled = asker.isDusk) { asker.day() }
+internal fun InkAskFront(asker: InkAsker, paper: InkPaper, clock: Dp, isCovered: Boolean, strength: () -> Float) {
+    // A walk that is opened from its light is closed first.
+    BackHandler(enabled = asker.isDusk && !isCovered) { asker.day() }
     if (!asker.isDusk) return
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
@@ -304,7 +308,7 @@ internal fun InkAskFront(asker: InkAsker, paper: InkPaper, clock: Dp, strength: 
             BasicTextField(
                 asker.word, asker::type, Modifier.fillMaxWidth(0.8f).focusRequester(focus).testTag("ink_ask").semantics { contentDescription = name },
                 textStyle = style, singleLine = true, cursorBrush = SolidColor(GLOW),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Search),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
                     manager.clearFocus()
                     asker.ask(asker.word)

@@ -170,6 +170,9 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
 
     val soundscapeVolume: Float get() = sounds.soundscapeVolume.value
 
+    /** The word at dusk, while somebody is on another screen. Kept nowhere else. */
+    var asked: String? = null
+
     /** For asking the land: what was written down on each walk, and the words that come back. */
     suspend fun said(): Pair<Map<String, List<String>>, List<String>> {
         val said = recordings.saidOnWalks().filter { it.words != VoiceRecording.NO_SPEECH_PLACEHOLDER }.groupBy({ it.walk }, { it.words })

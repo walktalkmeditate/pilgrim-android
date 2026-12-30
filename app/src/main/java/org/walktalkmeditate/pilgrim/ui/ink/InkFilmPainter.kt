@@ -114,8 +114,10 @@ internal class InkFilmPainter(context: Context, val film: InkFilm, picture: Bitm
     }
 
     /** Letters are measured for a page as wide as the file. [y] is their middle. */
-    private fun DrawScope.write(text: String, letters: Paint, alpha: Double, y: Float) {
+    private fun DrawScope.write(text: String, all: Paint, alpha: Double, y: Float) {
         if (alpha < 0.01) return
+        // The screen and the file may be painted at the same time.
+        val letters = Paint(all)
         val scale = size.width / InkFilm.WIDE
         letters.alpha = (alpha * 255).roundToInt()
         val canvas = drawContext.canvas.nativeCanvas

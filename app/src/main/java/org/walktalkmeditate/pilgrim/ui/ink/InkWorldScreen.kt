@@ -45,6 +45,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -71,6 +72,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -243,12 +245,12 @@ internal fun InkWorldScreen(
         val watched = LocalLifecycleOwner.current.lifecycle
         val nowSide by rememberUpdatedState(side)
         val alone = stringResource(R.string.ink_only_walk)
-        val silence = remember { InkSilence(viewModel.audio) { audible.value } }
+        val silence = remember { InkSilence(context.applicationContext, viewModel.audio) { audible.value } }
         val ambience = remember(silence) { InkAmbience(silence, viewModel::sound, usual = { viewModel.soundscapeVolume }) }
         val isSeen = { nowSide == InkSide.JOURNAL && opened.value == null && year == null && watched.currentState == Lifecycle.State.RESUMED }
         val stroller = remember(steps, isStill) {
             InkStroller(
-                scope, steps, answers, InkQuietVoice(), isStill, alone = alone, onTap = { touches.dispatch(HapticEvent.LightDot(0)) },
+                scope, steps, answers, InkQuietVoice(), isStill, alone = alone, silence = silence, onTap = { touches.dispatch(HapticEvent.LightDot(0)) },
                 isSeen = isSeen,
             ).apply {
                 passing = { uuid -> viewModel.passing(uuid, isHeard = silence.isAllowed) }
@@ -261,13 +263,16 @@ internal fun InkWorldScreen(
             }
         }
         stroller.ground = land?.let { InkGround(it, way, ride, unitPx) }
-        DisposableEffect(stroller) { onDispose { stroller.stop() } }
+        // Pictures stop with the screen, and a voice would go on without them.
+        LifecycleResumeEffect(stroller) { onPauseOrDispose { stroller.stop() } }
         val asker = remember(stroller) {
-            InkAsker(scope, stroller).also { asker ->
+            InkAsker(scope, stroller, before = viewModel.asked).also { asker ->
                 asker.read = viewModel::said
                 stroller.isDusk = { asker.isDusk }
             }
         }
+        // Somebody who goes on to a summary or to the seals comes back to the same evening.
+        DisposableEffect(asker) { onDispose { viewModel.asked = asker.word.takeIf { asker.isDusk } } }
         val dusk = rememberUpdatedState(duskStrength(asker))
         LaunchedEffect(asker, land) { asker.look() }
         // Path is where somebody is about to set out, and it is silent.
@@ -284,8 +289,13 @@ internal fun InkWorldScreen(
         }
         LaunchedEffect(side) {
             stroller.stop()
-            if (side != InkSide.JOURNAL) asker.day()
+            if (side == InkSide.PATH) asker.day()
             steps.visit()
+            // Where nothing moves by itself nobody looks back, and it has to be said without that.
+            if (side == InkSide.JOURNAL && (isStill || isSaving)) {
+                delay(1_600)
+                steps.onLookBack()
+            }
         }
         val holdThem = stringResource(R.string.ink_hold_walker)
         steps.onLookBack = {
@@ -297,6 +307,12 @@ internal fun InkWorldScreen(
                 delay(3_600)
                 if (stroller.hint === note) stroller.hint = null
             }
+        }
+
+        var day by remember { mutableStateOf(LocalDate.now()) }
+        LifecycleResumeEffect(Unit) {
+            day = LocalDate.now()
+            onPauseOrDispose { }
         }
 
         val hasLand = land != null
@@ -358,18 +374,21 @@ internal fun InkWorldScreen(
                 // A pull that begins on the choices moves the land all the same, and goes on when they have melted away.
                 .scrollable(list, Orientation.Vertical, enabled = land != null, reverseDirection = true, flingBehavior = fling),
         ) {
-            InkLandList(state, land, topPage, units, list, ride, way, unit, clock, bar, fling, hanging, touches, stroller, day = { 1 - dusk.value }, onShow = journal::show, onOpenYears = { if (!stroller.isSwallowing && !asker.isDusk) openYears(it) }) { uuid ->
+            // On another day the newest moon may say something else.
+            key(day) { InkLandList(state, land, topPage, units, list, ride, way, unit, clock, bar, fling, hanging, touches, stroller, day = { 1 - dusk.value }, onShow = journal::show, onOpenYears = { if (!stroller.isSwallowing && !asker.isDusk) openYears(it) }) { uuid ->
                 if (stroller.isSwallowing || asker.isDusk) return@InkLandList
                 touches.dispatch(HapticEvent.LightDot(0))
                 opened.value = uuid
-            }
+            } }
             InkPathPainting(path, { ride.position }, unitPx)
             InkPathLights(path, beat, { ride.position }, unitPx)
             InkLife(beat, prints, land, path.shown ?: path.today, paper, landTop = room.foot + room.clock, { ride.position }, unitPx)
             val isDarkening by remember { derivedStateOf { dusk.value > 0 } }
             if (isDarkening) InkDusk(paper) { dusk.value }
             InkWalkerView(path, land, way, steps, beat, { ride.position }, unitPx, dusk = { dusk.value })
+            val focus = LocalFocusManager.current
             InkLamps(asker, stroller, unit, clock, bar) { uuid ->
+                focus.clearFocus()
                 touches.dispatch(HapticEvent.LightDot(0))
                 opened.value = uuid
             }
@@ -421,7 +440,7 @@ internal fun InkWorldScreen(
                         asker.toggle()
                     },
                 )
-                InkAskFront(asker, paper, clock) { dusk.value }
+                InkAskFront(asker, paper, clock, isCovered = opened.value != null) { dusk.value }
             }
             // Gone from the land means closed, too: it may have been released or deleted from its summary.
             val here = if (lastSide == InkSide.JOURNAL) opened else remembered
@@ -454,12 +473,14 @@ internal fun InkWorldScreen(
         }
         year?.let { first ->
             val years = remember(land != null) { viewModel.years() }
-            if (journal.roll != null) InkYearsDialog(years, state.edition, first, paper, units, ambience = remember { InkAmbience(InkSilence(viewModel.audio) { audible.value }, viewModel::sound, usual = { viewModel.soundscapeVolume }) }, onClose = { year = null })
+            if (journal.roll != null) InkYearsDialog(years, state.edition, first, paper, units, ambience = remember { InkAmbience(InkSilence(context.applicationContext, viewModel.audio) { audible.value }, viewModel::sound, usual = { viewModel.soundscapeVolume }) }, onClose = { year = null })
         }
         val isMisty by remember { derivedStateOf { underWay.mist.value > 0f } }
         if (isMisty) {
             Box(
                 Modifier.fillMaxSize().graphicsLayer { alpha = underWay.mist.value }.background(InkColors.paper(paper))
+                    // Whoever touches it means the walker, who is on the way to the next walk.
+                    .pointerInput(stroller) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false); stroller.stop() } }
                     .clickable(remember { MutableInteractionSource() }, indication = null) {},
             )
         }

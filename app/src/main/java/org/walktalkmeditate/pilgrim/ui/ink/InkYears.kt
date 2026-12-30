@@ -10,7 +10,6 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.createBitmap
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.UUID
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -89,9 +88,9 @@ internal class InkYears(private val journal: InkJournal, private val studio: Ema
     }
 
     /** Null when it could not be written, or a walk has gone in the meantime. */
-    suspend fun file(context: Context, painter: InkFilmPainter, onPart: (Double) -> Unit): File? {
+    suspend fun file(painter: InkFilmPainter, onPart: (Double) -> Unit): File? {
         val edition = journal.roll?.edition ?: return null
-        val passing = File(context.cacheDir, "film-${UUID.randomUUID()}.mp4")
+        val passing = studio.shelf.placeForFilm()
         if (!InkFilmWriter.write(painter, passing, onPart = onPart)) return null
         return studio.shelf.shareFilm(passing, "Pilgrim ${painter.film.year.year}", edition)
     }

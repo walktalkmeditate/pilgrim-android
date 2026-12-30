@@ -3,6 +3,7 @@ package org.walktalkmeditate.pilgrim.ui.ink
 
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.util.Log
@@ -31,39 +32,49 @@ import org.walktalkmeditate.pilgrim.core.ink.InkFilm
 internal object InkFilmWriter {
     private const val KIND = MediaFormat.MIMETYPE_VIDEO_AVC
     private const val TAG = "InkFilmWriter"
+    private val SIZES = listOf(InkFilm.WIDE to InkFilm.TALL, 720 to 1280)
 
     /** False when it could not be written. Cancelled, it leaves nothing behind either. [seconds] is for tests. */
     suspend fun write(painter: InkFilmPainter, file: File, seconds: Double = painter.film.seconds, onPart: (Double) -> Unit = {}): Boolean = withContext(Dispatchers.Default) {
-        var isWritten = false
-        try {
-            paint(painter, file, (seconds * InkFilm.RATE).roundToInt()) { part ->
-                ensureActive()
-                onPart(part)
+        // Not every encoder of every phone keeps its promises, and most phones have more than one.
+        // A smaller film is better than none.
+        SIZES.flatMap { size -> encoders().map { it to size } }.any { (name, size) ->
+            var isWritten = false
+            try {
+                paint(painter, file, name, size, (seconds * InkFilm.RATE).roundToInt()) { part ->
+                    ensureActive()
+                    onPart(part)
+                }
+                isWritten = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                Log.w(TAG, "$name could not write", e)
+            } catch (e: IllegalStateException) {
+                // Which is what an encoder says when it does not like something.
+                Log.w(TAG, "$name could not encode", e)
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "$name cannot do this", e)
+            } finally {
+                if (!isWritten) file.delete()
             }
-            isWritten = true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: IOException) {
-            Log.w(TAG, "Could not write", e)
-        } catch (e: IllegalStateException) {
-            // Which is what an encoder says when it does not like something.
-            Log.w(TAG, "Could not encode", e)
-        } catch (e: IllegalArgumentException) {
-            Log.w(TAG, "No encoder for this", e)
-        } finally {
-            if (!isWritten) file.delete()
+            isWritten
         }
-        isWritten
     }
 
-    private fun paint(painter: InkFilmPainter, file: File, count: Int, onPart: (Double) -> Unit) {
-        val codec = MediaCodec.createEncoderByType(KIND)
+    /** The phone's own favorite first. */
+    private fun encoders(): List<String> = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { info ->
+        info.isEncoder && info.supportedTypes.any { it.equals(KIND, ignoreCase = true) } &&
+            MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface in info.getCapabilitiesForType(KIND).colorFormats
+    }.map { it.name }.take(3)
+
+    private fun paint(painter: InkFilmPainter, file: File, name: String, size: Pair<Int, Int>, count: Int, onPart: (Double) -> Unit) {
+        val (wide, tall) = size
+        val codec = MediaCodec.createByCodecName(name)
         var surface: Surface? = null
         var muxer: MediaMuxer? = null
         try {
-            // An older phone may only make smaller films.
-            val sizes = codec.codecInfo.getCapabilitiesForType(KIND).videoCapabilities
-            val (wide, tall) = if (sizes?.isSizeSupported(InkFilm.WIDE, InkFilm.TALL) != false) InkFilm.WIDE to InkFilm.TALL else 720 to 1280
+            require(codec.codecInfo.getCapabilitiesForType(KIND).videoCapabilities?.isSizeSupported(wide, tall) != false) { "not $wide by $tall" }
             val format = MediaFormat.createVideoFormat(KIND, wide, tall).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, 6_000_000)
@@ -86,7 +97,7 @@ internal object InkFilmWriter {
                     page.unlockCanvasAndPost(canvas)
                 }
                 // Never far ahead, or the encoder would leave out what it cannot follow.
-                film.take(until = number - 2)
+                film.follow(number)
                 if (number % 15 == 0) onPart(number / count.toDouble())
             }
             film.take(until = count)
@@ -110,11 +121,19 @@ internal object InkFilmWriter {
         private var track = -1
         private val info = MediaCodec.BufferInfo()
 
-        fun take(until: Int) {
-            // Some encoders give nothing before they have seen a few.
+        /** How many pictures this encoder keeps to itself. */
+        private var kept = 2
+
+        fun follow(number: Int) {
+            if (!take(until = number - kept) && kept < 16) kept++
+        }
+
+        /** False when it did not give so many in a tenth of a second. */
+        fun take(until: Int): Boolean {
             var tries = 0
             while (taken < until && tries < 20) if (!next(waiting = 5_000)) tries++
             while (next(waiting = 0)) Unit
+            return taken >= until
         }
 
         fun finish() {

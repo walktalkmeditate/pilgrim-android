@@ -52,7 +52,8 @@ class InkAmbienceTest {
     private var isEnabled = true
     private val isMoving = mutableStateOf(false)
     private var here: InkSounds? = InkSounds.STREAM
-    private val ambience = InkAmbience(InkSilence(audio) { isEnabled }, file = { File("a") }, usual = { 0.4f }) {
+    private val silence = InkSilence(ApplicationProvider.getApplicationContext(), audio) { isEnabled }
+    private val ambience = InkAmbience(silence, file = { File("a") }, usual = { 0.4f }) {
         Player().also { players += it }
     }
 
@@ -113,5 +114,38 @@ class InkAmbienceTest {
         shadowOf(audio).lastAudioFocusRequest.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS)
         advanceTimeBy(300)
         assertFalse(ambience.isPlaying)
+    }
+
+    /** A recording was meant for one, and not for the whole train. */
+    @Test
+    fun `without its headphones it is quiet`() = runTest {
+        backgroundScope.launch { ambience.run({ isMoving.value }, { false }, { here }) }
+        move(true, 1500)
+        assertTrue(ambience.isPlaying)
+        ApplicationProvider.getApplicationContext<Context>().sendBroadcast(android.content.Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        advanceTimeBy(300)
+        assertFalse(ambience.isPlaying)
+    }
+
+    @Test
+    fun `it comes back when it may again and the land still moves`() = runTest {
+        backgroundScope.launch { ambience.run({ isMoving.value }, { false }, { here }) }
+        here = null
+        move(true, 1500)
+        assertTrue("on Path it is silent", players.isEmpty())
+        here = InkSounds.FIRE
+        advanceTimeBy(2000)
+        assertTrue(ambience.isPlaying)
+    }
+
+    @Test
+    fun `the focus is kept for as long as one of them sounds`() {
+        assertTrue(silence.take("land"))
+        assertTrue(silence.take("voice"))
+        silence.back("land")
+        assertEquals(null, shadowOf(audio).lastAbandonedAudioFocusRequest)
+        silence.back("voice")
+        assertEquals(1, listOfNotNull(shadowOf(audio).lastAbandonedAudioFocusRequest).size)
     }
 }
