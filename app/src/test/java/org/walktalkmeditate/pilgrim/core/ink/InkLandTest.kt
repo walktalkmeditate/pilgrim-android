@@ -4,6 +4,7 @@ package org.walktalkmeditate.pilgrim.core.ink
 import android.app.Application
 import java.time.Instant
 import kotlin.math.abs
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -13,6 +14,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.walktalkmeditate.pilgrim.core.celestial.SeasonalMarker
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiAlmanac
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiBook
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiLedger
@@ -39,6 +41,62 @@ class InkLandTest {
     fun `without walks there is no land`() {
         assertEquals(0.0, land(emptyList()).height, 0.0)
         assertEquals(0, land(emptyList()).pageCount)
+    }
+
+    private fun noon(day: String): Instant = Instant.parse(day + "T12:00:00Z")
+
+    /** A walk each week of June, three of them around the solstice, and one in July. */
+    private fun summer(latitude: Double = 40.0): InkLand {
+        val walks = listOf("2026-06-07", "2026-06-14", "2026-06-20", "2026-06-21", "2026-06-22", "2026-07-05").mapIndexed { index, day ->
+            EmakiWalks.walk(noon(day), latitude = latitude) { copy(line = if (index % 2 == 0) EmakiWalks.loop else EmakiWalks.line) }
+        }
+        return InkLand.of(EmakiBook(walks, EmakiLedger(), EmakiWishes(), noon("2026-07-08")))
+    }
+
+    @Test
+    fun `only the first walk of a solstice has its sun`() {
+        val land = summer()
+        val solstice = SeasonalMarker.SummerSolstice
+        assertEquals(listOf(null, null, solstice, solstice, solstice, null), land.places.map { it.turning })
+        assertEquals(listOf(solstice), land.suns.map { it.turning })
+        assertEquals("across the trail from its walk", if (land.places[2].isLeft) 1000.0 else 0.0, land.suns[0].x, 0.0)
+        assertTrue(abs(land.suns[0].up - land.places[2].up) < 120)
+    }
+
+    @Test
+    fun `in the south June is winter`() {
+        assertEquals(listOf(SeasonalMarker.WinterSolstice), summer(latitude = -40.0).suns.map { it.turning })
+    }
+
+    /** Pages are kept by what is on them, and nobody should have to wait for all of them again. */
+    @Test
+    fun `a page without a turning does not know of any`() {
+        val land = summer()
+        val sun = land.suns[0]
+        for (number in 0 until land.pageCount) {
+            val page = land.page(number, InkPaper.LIGHT)
+            assertEquals(page.suns.isNotEmpty(), Json.encodeToString(InkPage.serializer(), page).contains("suns"))
+            if (page.bottom < sun.up && page.top > sun.up) assertEquals(1, page.suns.size)
+        }
+        assertFalse(Json.encodeToString(InkPage.serializer(), land(walks(3)).page(0, InkPaper.LIGHT)).contains("suns"))
+    }
+
+    @Test
+    fun `the sign of a solstice stands clear of words and water`() {
+        val days = listOf("2026-05-30", "2026-06-07", "2026-06-14", "2026-06-21", "2026-06-29", "2026-07-05")
+        for (stretch in listOf(1.0, 1.8)) for (first in 0..1) {
+            val walks = days.drop(first).map { day ->
+                EmakiWalks.walk(noon(day)) { copy(line = EmakiWalks.loop, km = 14.0, intention = "a long walk to the sea and back") }
+            }
+            val land = InkLand.of(EmakiBook(walks, EmakiLedger(), EmakiWishes(), noon("2026-07-08")), stretch)
+            val sign = land.suns[0].sign
+            for (words in land.words) if (words.left < sign.right && words.right > sign.left) {
+                assertFalse("stretch $stretch", words.bottom < sign.top && words.top > sign.bottom)
+            }
+            for (place in land.places) if (place.x - place.width / 2 < sign.right && place.x + place.width / 2 > sign.left) {
+                assertFalse("stretch $stretch", place.up - place.half < sign.top && place.up + place.half > sign.bottom)
+            }
+        }
     }
 
     @Test

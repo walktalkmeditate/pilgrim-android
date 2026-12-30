@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +26,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -37,6 +39,8 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,6 +53,10 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.R
+import org.walktalkmeditate.pilgrim.core.celestial.bannerTextRes
+import org.walktalkmeditate.pilgrim.core.celestial.kanji
+import org.walktalkmeditate.pilgrim.core.celestial.turningMarkerForToday
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiAlmanac
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWords
 import org.walktalkmeditate.pilgrim.core.ink.InkLand
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
@@ -82,7 +90,9 @@ internal fun InkTitle(moon: InkLand.Moon, count: Int, paper: InkPaper, unit: Dp,
     // Over a night sky the words are light on every paper.
     val isNight = moon.hasSky && moon.sunElevation < -3
     val isRight = moon.hasSky && !moon.isMoonLeft
-    val below = if (moon.hasSky) "${EmakiWords.month(moon.index)} · ${EmakiWords.count(count)}" else stringResource(R.string.ink_still_being_painted)
+    val below = if (moon.hasSky) "${EmakiWords.month(moon.index)} · ${EmakiWords.count(count)}"
+        // As a line under a title it has no full stop.
+        else turningMarkerForToday()?.bannerTextRes()?.let { stringResource(it).removeSuffix(".") } ?: stringResource(R.string.ink_still_being_painted)
     val name = EmakiWords.name(moon.index)
     val left = if (!moon.hasSky) 72 else if (isRight) 280 else 278
     Column(
@@ -103,6 +113,30 @@ internal fun InkTitle(moon: InkLand.Moon, count: Int, paper: InkPaper, unit: Dp,
             color = if (isNight) InkColors.ink(InkPaper.DARK) else InkColors.ink(paper),
         )
         Text(below, style = pilgrimType.caption, textAlign = align, color = if (isNight) InkColors.ink(InkPaper.DARK) else InkColors.quiet(paper))
+    }
+}
+
+/**
+ * The sign of a solstice or an equinox, one above the other as they are
+ * written. It is spoken with the walk.
+ */
+@Composable
+internal fun InkTurningSign(sun: InkLand.Sun, y: Dp, unit: Dp, paper: InkPaper, modifier: Modifier = Modifier) {
+    val color = EmakiAlmanac.turningColor(sun.turning)?.let { (red, green, blue) -> Color((red / 255).toFloat(), (green / 255).toFloat(), (blue / 255).toFloat()) } ?: return
+    val half = unit * ((sun.sign.top - sun.sign.bottom) / 2).toFloat()
+    // It is part of the picture, and does not grow with the text.
+    val size = with(LocalDensity.current) { (half * 0.9f).toSp() }
+    Column(
+        modifier.offset(x = unit * sun.sign.left.toFloat(), y = y).width(unit * (sun.sign.right - sun.sign.left).toFloat()).clearAndSetSemantics {},
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        for (letter in sun.turning.kanji().orEmpty()) {
+            Text(
+                "$letter", Modifier.height(half).wrapContentSize(unbounded = true), softWrap = false,
+                style = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = size, lineHeight = size),
+                color = if (paper == InkPaper.LIGHT) color else lerp(color, Color.White, 0.5f),
+            )
+        }
     }
 }
 
@@ -160,7 +194,7 @@ internal fun InkWalkSign(
         stringResource(R.string.ink_released_walk, EmakiWords.day(walk.start), distance)
     } else {
         "${EmakiWords.day(walk.start)}, $distance"
-    }
+    } + place.turning?.let { ", ${it.displayName}" }.orEmpty()
     val width = unit * (if (place.hasWater) 330 else 300)
     val water = if (place.hasWater) unit * 92 else 0.dp
     val interaction = remember { MutableInteractionSource() }

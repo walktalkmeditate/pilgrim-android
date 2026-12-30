@@ -6,6 +6,7 @@ import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlinx.serialization.Serializable
+import org.walktalkmeditate.pilgrim.core.celestial.SeasonalMarker
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiCanvas
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiMonth
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiRule
@@ -51,6 +52,7 @@ internal data class InkPage(
     val rares: List<Rare> = emptyList(),
     val years: Int = 0,
     val turns: List<Double> = emptyList(),
+    val suns: List<Sun> = emptyList(),
 ) {
     /** A clearing in the land, with its moon. */
     @Serializable
@@ -74,6 +76,21 @@ internal data class InkPage(
     /** The land of a moon that is painted by a rule of its own. */
     @Serializable
     data class Rare(val rule: EmakiRule, val foot: Double, val top: Double)
+
+    /**
+     * A low sun at the edge of the page, beside a walk on a solstice or an
+     * equinox. Its light falls across the trail, down to [reach] on the
+     * other side.
+     *
+     * @property x one of the two edges.
+     */
+    @Serializable
+    data class Sun(val turning: SeasonalMarker, val x: Double, val up: Double, val reach: Double) {
+        companion object {
+            /** Farther than this, up or down, nothing of it is seen. */
+            const val LIGHT = 330.0
+        }
+    }
 
     @Serializable
     data class Hill(

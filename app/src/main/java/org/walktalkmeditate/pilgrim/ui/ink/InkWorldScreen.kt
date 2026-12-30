@@ -575,6 +575,11 @@ private fun InkPageItem(
                     )
                 }
             }
+            for (sun in land.suns) {
+                if (sun.sign.top < bottom || sun.sign.top >= top) continue
+                val down = y(sun.sign.top)
+                InkTurningSign(sun, down, unit, state.paper, Modifier.graphicsLayer { alpha = strength(down.toPx()) })
+            }
             for (index in land.placesOn(number).asReversed()) {
                 val place = land.places[index]
                 InkWalkSign(place, land.wordsMiddle(place), y(place.up), unit, state.paper, units, strength, onOpenWalk)
