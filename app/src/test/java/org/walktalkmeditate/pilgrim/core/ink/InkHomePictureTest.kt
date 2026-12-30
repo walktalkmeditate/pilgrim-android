@@ -47,6 +47,7 @@ class InkHomePictureTest {
         fun keep(image: Bitmap, file: File) = file.apply { checkNotNull(parentFile).mkdirs() }.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
         for (light in lights) keep(checkNotNull(InkPainter.paint(InkHomeScene(land, size, paper, light))), shelf.picture(size, paper.key, light, "a"))
         if (!shelf.moon.exists()) keep(InkPainter.wholeMoon(), shelf.moon)
+        if (!shelf.reflection.exists()) keep(InkPainter.reflection(), shelf.reflection)
         for (isNight in listOf(false, true)) {
             if (shelf.figure(InkHomeShelf.Figure.LANTERN, paper.key, isNight).exists()) continue
             val walker = InkWalker.paint(paper, isNight)
@@ -138,6 +139,35 @@ class InkHomePictureTest {
         }
         assertTrue(bright(isRightSide = true, x = 780) > bright(isRightSide = true, x = 704) + 60)
         assertTrue(bright(isRightSide = false, x = 704) > bright(isRightSide = false, x = 780) + 60)
+    }
+
+    /** What the app writes down about its land. */
+    private val lakeside by lazy { note.copy(reflections = InkHomeSize.entries.associate { it.key to checkNotNull(land.reflection(it)) }) }
+
+    @Test
+    fun `on nights when the moon is full it lies on the lake`() {
+        leave(InkHomeSize.LARGE, InkPaper.LIGHT, InkHomeLight.NIGHT)
+        val at = lakeside.reflections.getValue(InkHomeSize.LARGE.key)
+        fun bright(moment: InkHomeMoment, note: InkHomeNote = lakeside): Int {
+            val image = checkNotNull(picture(InkHomeSize.LARGE, moment, note = note))
+            return Color.red(image.getPixel((at.x * 0.82).roundToInt(), (at.y * 0.82).roundToInt()))
+        }
+        val full = bright(at(21.0, day = 24))
+        assertTrue("$full", full > 200)
+        assertTrue("not when half of it is lit", bright(at(21.0, day = 24).copy(lit = 0.5)) < full - 60)
+        assertTrue("nor on land without a lake", bright(at(21.0, day = 24), note) < full - 60)
+    }
+
+    @Test
+    fun `the full moon on the lake in every size`() {
+        for (paper in listOf(InkPaper.LIGHT, InkPaper.DARK)) for (size in InkHomeSize.entries) {
+            leave(size, paper, InkHomeLight.NIGHT)
+            keep(checkNotNull(picture(size, at(21.0, day = 24), note = lakeside.copy(paper = paper.key))), "full-${size.key}-${paper.key}")
+        }
+        val lantern = at(21.0, day = 24) { copy(lanterns = mapOf("12-24" to "walk")) }
+        keep(checkNotNull(picture(InkHomeSize.LARGE, lantern, note = lakeside)), "full-lantern")
+        keep(checkNotNull(picture(InkHomeSize.SMALL, at(21.0, day = 24), shape = 2.4, note = lakeside)), "full-tower")
+        keep(checkNotNull(picture(InkHomeSize.MEDIUM, at(21.0, day = 24), shape = 0.27, note = lakeside)), "full-strip")
     }
 
     @Test

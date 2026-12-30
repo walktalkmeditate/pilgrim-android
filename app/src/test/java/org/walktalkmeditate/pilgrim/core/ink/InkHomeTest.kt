@@ -5,6 +5,10 @@ import android.app.Application
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -17,6 +21,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.walktalkmeditate.pilgrim.core.celestial.MoonCalc
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiBook
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiLedger
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiWishes
+import org.walktalkmeditate.pilgrim.core.emaki.shore
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeMoment.Walker
 
 /** `UnitTests/Ink/InkHomeTests.swift` */
@@ -77,6 +86,13 @@ class InkHomeTest {
     }
 
     @Test
+    fun `the moon is on the water only on nights when it is full`() {
+        assertTrue(moment(5, 31, 23.0).isMoonOnWater)
+        assertFalse("not by day", moment(5, 31, 12.0).isMoonOnWater)
+        assertFalse("nor without a moon", moment(6, 14, 23.0).isMoonOnWater)
+    }
+
+    @Test
     fun `a lantern is there only on its day`() {
         assertEquals("walk", moment(6, 20, 12.0) { copy(lanterns = mapOf("06-20" to "walk")) }.lantern)
         assertNull(moment(6, 21, 12.0) { copy(lanterns = mapOf("06-20" to "walk")) }.lantern)
@@ -108,6 +124,43 @@ class InkHomeTest {
             assertTrue(size.lake.x + size.lake.width / 2 < 1000)
             assertTrue(size.moon.y - size.moon.radius > 0)
         }
+    }
+
+    /** Round, bent, narrow at one end, and with a bay straight above its widest water. */
+    private val lakes: Map<String, List<List<Double>>> = mapOf(
+        "round" to EmakiWalks.loop.route,
+        "bent" to around { turn -> 1 + 0.16 * sin(turn * 2 + 0.7) + 0.12 * sin(turn * 3 + 2) },
+        "pointed" to around { turn -> 1 + 0.45 * cos(turn) },
+        "slanted" to around { turn -> 1 + 0.4 * sin(2 * turn) },
+        "with a bay" to around { turn -> if (abs(turn - 1.5 * PI) < 0.12) 2.2 else 1.0 },
+    )
+
+    private fun around(wide: (Double) -> Double) = (0..160).map { step -> step / 160.0 * 2 * PI }.map { listOf(cos(it) * wide(it), 0.6 * sin(it) * wide(it)) }
+
+    private fun water(route: List<List<Double>>) = EmakiWalks.walk(date(6, 1, 12.0)) { copy(line = EmakiWalks.loop) }.let { walk ->
+        checkNotNull(EmakiBook(listOf(walk), EmakiLedger(), EmakiWishes(), date(6, 2, 12.0)).painted(walk, 0, 12.0) { null }).copy(route = route)
+    }
+
+    /** The whole of it, or it would shine on the land. */
+    @Test
+    fun `the moon and its light lie inside every lake`() {
+        val places = InkHomeSize.entries.map { it.name to it.lake } + ("WALL" to InkHomeSize.Lake(700.0, 1400.0, 340.0, 0.24))
+        for ((name, lake) in places) for ((kind, route) in lakes) {
+            val told = "$name $kind"
+            val moon = checkNotNull(InkReflection.on(water(route), lake.x, lake.y, lake.width, lake.tilt)) { told }
+            val shore = shore(route, lake.x, lake.y, lake.width, lake.tilt)
+            val disc = (0 until 24).map { it / 24.0 * 2 * PI }.map { cos(it) to 0.62 * sin(it) }
+            val light = listOf(-0.6, 0.0, 0.6).flatMap { across -> listOf(1.0, 1.5, 2.0, 2.5).map { across to it } }
+            for ((x, y) in disc + light) assertTrue("$told $x $y", InkSitting.holds(shore, moon.x + x * moon.radius, moon.y + y * moon.radius))
+            assertTrue("$told is large enough to be seen: ${moon.radius}", moon.radius > lake.width * 0.03)
+        }
+    }
+
+    @Test
+    fun `a stream is too narrow for the moon`() {
+        val lake = InkHomeSize.LARGE.lake
+        assertNull(InkReflection.on(water(EmakiWalks.line.route), lake.x, lake.y, lake.width, lake.tilt))
+        assertNull(InkReflection.on(null, lake.x, lake.y, lake.width, lake.tilt))
     }
 
     // Any shape a launcher may give
@@ -169,7 +222,7 @@ class InkHomeTest {
     fun `a note comes back as it was left`() {
         val shelf = shelf()
         assertFalse("off until the app says otherwise", shelf.note.isOn)
-        val note = InkHomeNote(isOn = true, latitude = 48.0, longitude = 2.0, land = "a", walkingSince = 5, lanterns = mapOf("01-02" to "walk"))
+        val note = InkHomeNote(isOn = true, latitude = 48.0, longitude = 2.0, land = "a", walkingSince = 5, lanterns = mapOf("01-02" to "walk"), reflections = mapOf("small" to InkHomeSize.Moon(1.0, 2.0, 3.0)))
         assertTrue(shelf.change { note })
         assertEquals(note, shelf().note)
         assertFalse("nothing is different", shelf.change { it })
@@ -178,7 +231,7 @@ class InkHomeTest {
     @Test
     fun `a walk that is forgotten leaves no picture and no place`() {
         val shelf = shelf()
-        shelf.change { InkHomeNote(isOn = true, latitude = 48.0, longitude = 2.0, land = "a", lanterns = mapOf("01-02" to "walk")) }
+        shelf.change { InkHomeNote(isOn = true, latitude = 48.0, longitude = 2.0, land = "a", lanterns = mapOf("01-02" to "walk"), reflections = mapOf("small" to InkHomeSize.Moon(1.0, 2.0, 3.0))) }
         shelf.keep(byteArrayOf(1), shelf.picture(InkHomeSize.SMALL, "light", InkHomeLight.DAY, "a"))
         assertEquals(setOf(InkHomeLight.DAY), shelf.lights(InkHomeSize.SMALL, "light", "a"))
         shelf.forget()

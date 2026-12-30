@@ -19,8 +19,8 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiCanvas
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiPigment
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiPoint
 
-/** The walker standing, their steps, sitting, and the lantern, for one paper and one light. */
-internal class InkWallFigures(val standing: Bitmap, val steps: List<Bitmap>, val sitting: Bitmap, val lantern: Bitmap)
+/** The walker standing, their steps, sitting, and the lantern, for one paper and one light, and the moon as it lies on water. */
+internal class InkWallFigures(val standing: Bitmap, val steps: List<Bitmap>, val sitting: Bitmap, val lantern: Bitmap, val reflection: Bitmap)
 
 /** The land from the sky down to the lower edge, in one bitmap, and what it shows. */
 internal class InkWallPainting(val image: Bitmap, val today: InkToday, val land: InkWallLand, val edition: Int)
@@ -40,6 +40,9 @@ internal class InkWallPicture(private val page: InkWallPage, val painting: InkWa
     val water = InkWallWater.of(painting.today)
     private val horizon = painting.today.horizon
     private val shore = water?.let(::shore)
+
+    /** Where the full moon lies on the lake. Never by the light of day, which is still shown when the night has only just begun. */
+    private val moon = painting.today.takeIf { it.sunElevation < -6 }?.let { InkReflection.on(it.water, InkToday.WATER_X, it.waterY, InkToday.WATER_WIDTH, it.waterTilt) }
     private val isDark = painting.today.isDarkBelow
     private val corners = FloatArray((ROWS + 1) * 2 * 2)
     private val sheet = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -50,8 +53,12 @@ internal class InkWallPicture(private val page: InkWallPage, val painting: InkWa
     }
     private val oval = RectF()
 
-    /** The painting alone. Its rows are moved apart by the way along the valley, all at once and without a seam. */
-    fun drawLand(canvas: Canvas, moment: InkWallMoment, alpha: Double) {
+    /**
+     * The painting alone. Its rows are moved apart by the way along the valley, all at once and without a seam.
+     *
+     * @param reflection the moon for the lake, on nights when it is full. It comes and goes with the painting it lies on.
+     */
+    fun drawLand(canvas: Canvas, moment: InkWallMoment, alpha: Double, reflection: Bitmap? = null) {
         for (row in 0..ROWS) {
             val y = page.room.foot * row / ROWS
             val left = ((page.shift(y, moment.page, horizon) - InkWallPage.SIDE) * page.unit).toFloat()
@@ -64,12 +71,10 @@ internal class InkWallPicture(private val page: InkWallPage, val painting: InkWa
         }
         sheet.alpha = (255 * alpha).toInt()
         canvas.drawBitmapMesh(painting.image, 1, ROWS, corners, 0, null, 0, sheet)
+        if (moon != null && reflection != null) onPage(canvas, moment) { at(canvas, moon.y, moment) { canvas.drawInkReflection(reflection, moon, alpha) } }
     }
 
-    fun drawLife(canvas: Canvas, moment: InkWallMoment, figures: InkWallFigures?) {
-        canvas.save()
-        canvas.scale(page.unit.toFloat(), page.unit.toFloat())
-        canvas.translate(-InkWallPage.SIDE.toFloat(), -moment.top.toFloat())
+    fun drawLife(canvas: Canvas, moment: InkWallMoment, figures: InkWallFigures?) = onPage(canvas, moment) {
         moment.ring?.let { (from, ring) -> drawRing(canvas, from, ring, moment) }
         if (moment.hasLantern && figures != null) at(canvas, painting.today.floating.y, moment) { drawFloating(canvas, figures.lantern, moment) }
         when (moment.walker) {
@@ -84,6 +89,14 @@ internal class InkWallPicture(private val page: InkWallPage, val painting: InkWa
                 canvas.drawInkFigure(if (moment.picture == 0) figures.standing else figures.steps[moment.picture - 1], place)
             }
         }
+    }
+
+    /** For whatever is measured as the painting is. */
+    private inline fun onPage(canvas: Canvas, moment: InkWallMoment, draw: () -> Unit) {
+        canvas.save()
+        canvas.scale(page.unit.toFloat(), page.unit.toFloat())
+        canvas.translate(-InkWallPage.SIDE.toFloat(), -moment.top.toFloat())
+        draw()
         canvas.restore()
     }
 

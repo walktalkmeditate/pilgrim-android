@@ -68,6 +68,7 @@ class InkHomeKeeperTest {
         assertTrue(shelf.note.isOn)
         assertEquals(InkHomeLight.entries.toSet(), lights(InkHomeSize.SMALL))
         assertEquals(40.0, shelf.note.latitude)
+        assertEquals("where the moon lies on the lake", InkHomeSize.entries.map { it.key }.toSet(), shelf.note.reflections.keys)
         val before = reloads
         keeper.refresh()
         assertEquals("nothing has changed", 18, fakes.homes.size)
@@ -147,6 +148,7 @@ class InkHomeKeeperTest {
         refreshing.join()
         val kept = InkHomeShelf.Figure.entries.map { shelf.figure(it, "light", isNight = false) }.filter { it.exists() }
         val whole = InkWalker.paint(InkPaper.LIGHT, isNight = false)
+        if (shelf.reflection.exists()) assertTrue(BitmapFactory.decodeFile(shelf.reflection.path).sameAs(InkPainter.reflection()))
         for (file in kept) {
             val image = BitmapFactory.decodeFile(file.path)
             if (file.name.startsWith("standing")) assertTrue(image.sameAs(whole.first()))
@@ -154,6 +156,7 @@ class InkHomeKeeperTest {
         }
         keeper.refresh()
         assertTrue(shelf.note.isOn)
+        assertTrue(BitmapFactory.decodeFile(shelf.reflection.path).sameAs(InkPainter.reflection()))
     }
 
     @Test

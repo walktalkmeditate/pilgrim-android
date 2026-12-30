@@ -126,7 +126,7 @@ internal class InkHomeKeeper(
             }
             // From the first light on there is something to show in every size that is on the home screen.
             if (!isNoted && (shown.isNotEmpty() || isBasic)) {
-                note(roll, last, papers, key)
+                note(roll, last, papers, key, scene)
                 isNoted = true
             }
         }
@@ -134,15 +134,16 @@ internal class InkHomeKeeper(
         if (isPainted) change()
     }
 
-    private suspend fun note(roll: EmakiRoll, last: EmakiWalk?, papers: Pair<InkPaper, InkPaper>, key: String) {
+    private suspend fun note(roll: EmakiRoll, last: EmakiWalk?, papers: Pair<InkPaper, InkPaper>, key: String, scene: InkHomeScene.Land) {
         currentCoroutineContext().ensureActive()
         val lanterns = lanterns(roll.book.walks, now())
+        val reflections = buildMap { for (size in InkHomeSize.entries) scene.reflection(size)?.let { put(size.key, it) } }
         var isChanged = false
         shelf.atHome(roll.edition) { home ->
             isChanged = home.change { before ->
                 if (isOff) return@change before
                 before.copy(
-                    isOn = true, paper = papers.first.key, darkPaper = papers.second.key, land = key, lanterns = lanterns,
+                    isOn = true, paper = papers.first.key, darkPaper = papers.second.key, land = key, lanterns = lanterns, reflections = reflections,
                     latitude = last?.latitude?.roundToInt()?.toDouble(), longitude = last?.longitude?.roundToInt()?.toDouble(),
                     isSouthern = last?.latitude?.let { it < 0 } ?: (roll.book.wishes.hemisphere == Hemisphere.Southern),
                 )
@@ -151,10 +152,11 @@ internal class InkHomeKeeper(
         if (isChanged) change()
     }
 
-    /** The walker, their lantern and the moon. They never change, so they are painted once for each paper. */
+    /** The walker, their lantern, and the moon in the sky and on the water. They never change, so they are painted once for each paper. */
     private suspend fun figures(papers: List<InkPaper>, edition: Int): Boolean {
         val png = Bitmap.CompressFormat.PNG
         if (!home.moon.exists() && !keep(studio.wholeMoon() ?: return false, png, home.moon, edition)) return false
+        if (!home.reflection.exists() && !keep(studio.reflection() ?: return false, png, home.reflection, edition)) return false
         for (paper in papers) for (isNight in listOf(false, true)) {
             fun file(figure: InkHomeShelf.Figure) = home.figure(figure, paper.key, isNight)
             if (InkHomeShelf.Figure.entries.all { file(it).exists() }) continue

@@ -49,7 +49,8 @@ internal enum class InkHomeSize(
         lake = Lake(710.0, 700.0, 400.0, 0.3), trailWidth = 20.0, trailFrom = EmakiPoint(470.0, 575.0), trailTo = EmakiPoint(420.0, 1130.0), bend = 90.0,
     );
 
-    class Moon(val x: Double, val y: Double, val radius: Double)
+    @Serializable
+    data class Moon(val x: Double, val y: Double, val radius: Double)
     class Lake(val x: Double, val y: Double, val width: Double, val tilt: Double)
     class Place(val x: Double, val y: Double, val height: Double)
 
@@ -106,6 +107,7 @@ internal enum class InkHomeLight(val sun: Double) {
  * @property walkingSince when the walk began that is on now, in milliseconds.
  * @property isAsked somebody has looked at how to add the widget, so every size is painted before it is there.
  * @property lanterns walks of other years by the day they were on, such as "12-27".
+ * @property reflections where the moon lies on the lake on the nights when it is full, by [InkHomeSize.key]. Only a round walk has room for it.
  */
 @Serializable
 internal data class InkHomeNote(
@@ -119,6 +121,7 @@ internal data class InkHomeNote(
     val walkingSince: Long? = null,
     val isAsked: Boolean = false,
     val lanterns: Map<String, String> = emptyMap(),
+    val reflections: Map<String, InkHomeSize.Moon> = emptyMap(),
 )
 
 /**
@@ -137,6 +140,9 @@ internal data class InkHomeMoment(val sun: Double, val lit: Double, val isRightS
 
     /** After this the walker is by moonlight, and so is the lantern. */
     val isNight: Boolean get() = sun < -6
+
+    /** A few nights of each month the moon is on the water, too. */
+    val isMoonOnWater: Boolean get() = isNight && lit > 0.9
 
     companion object {
         /** Where the day begins and ends on the trail. */
@@ -187,6 +193,9 @@ internal class InkHomeShelf(private val folder: File) {
 
     val moon = File(figures, "moon.png")
 
+    /** The moon as it lies on water. */
+    val reflection = File(figures, "reflection.png")
+
     fun lights(size: InkHomeSize, paper: String, land: String): Set<InkHomeLight> =
         if (land.isEmpty()) emptySet() else InkHomeLight.entries.filterTo(HashSet()) { picture(size, paper, it, land).exists() }
 
@@ -215,7 +224,7 @@ internal class InkHomeShelf(private val folder: File) {
     fun forget() {
         remove(lands)
         remove(walls)
-        change { it.copy(land = "", lanterns = emptyMap(), latitude = null, longitude = null) }
+        change { it.copy(land = "", lanterns = emptyMap(), reflections = emptyMap(), latitude = null, longitude = null) }
     }
 
     val names: List<String> get() = lands.list().orEmpty().sorted()

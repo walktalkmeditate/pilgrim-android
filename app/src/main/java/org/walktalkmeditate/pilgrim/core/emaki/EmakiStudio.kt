@@ -210,6 +210,15 @@ internal class EmakiStudio(
         }
     }
 
+    /** The moon as it lies on water. */
+    suspend fun reflection(): Bitmap? = atWork {
+        try {
+            InkPainter.reflection()
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
     suspend fun walker(paper: InkPaper, isNight: Boolean): List<Bitmap>? = atWork {
         try {
             InkWalker.paint(paper, isNight)

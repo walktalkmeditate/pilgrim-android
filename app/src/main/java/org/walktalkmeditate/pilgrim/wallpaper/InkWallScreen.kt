@@ -81,6 +81,9 @@ internal class InkWallScreen(
     private var figures: InkWallFigures? = null
     private var figuresFor: Pair<InkPaper, Boolean>? = null
     private var day: InkHomeMoment? = null
+
+    /** The moon lay on the lake of the painting [before]. */
+    private var wasMoonOnWater = false
     private var walkingSince: Instant? = null
 
     /** Where the walker comes from, and where the hour puts them. */
@@ -204,8 +207,8 @@ internal class InkWallScreen(
             canvas.drawColor(InkWallPicture.paper(paper))
             if (picture != null) {
                 val moment = moment(page, time)
-                before?.drawLand(canvas, moment, 1.0)
-                picture.drawLand(canvas, moment, moment.shown)
+                before?.drawLand(canvas, moment, 1.0, figures?.reflection?.takeIf { wasMoonOnWater })
+                picture.drawLand(canvas, moment, moment.shown, figures?.reflection?.takeIf { day?.isMoonOnWater == true })
                 picture.drawLife(canvas, moment, figures)
                 if (moment.air > 0) drawAir(canvas, page, moment)
             }
@@ -324,6 +327,7 @@ internal class InkWallScreen(
         if (!isSame) {
             if (!motion.isStill) {
                 before = last
+                wasMoonOnWater = day?.isMoonOnWater == true
                 airBefore = air
             }
             motion.come(clock(), isFirst = last == null)

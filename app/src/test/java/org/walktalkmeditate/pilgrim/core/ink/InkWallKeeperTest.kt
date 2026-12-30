@@ -158,6 +158,8 @@ class InkWallKeeperTest {
         assertEquals(InkWalker.STEPS, again.steps.size)
         assertTrue("the same picture", first.steps[3].sameAs(again.steps[3]))
         assertTrue(first.sitting.sameAs(again.sitting))
+        assertTrue("and the moon that lies on the lake", first.reflection.sameAs(again.reflection))
+        assertTrue(home.reflection.exists())
     }
 
     /** Many look at the home screen for a second, and one painting takes several. */

@@ -170,25 +170,28 @@ internal class InkWallKeeper(
         val steps = home.steps(paper.key, isNight)
         val sitting = home.figure(InkHomeShelf.Figure.SITTING, paper.key, isNight)
         val lantern = home.figure(InkHomeShelf.Figure.LANTERN, paper.key, isNight)
-        figures(steps, sitting, lantern)?.let { return@withContext it }
+        figures(steps, sitting, lantern, home.reflection)?.let { return@withContext it }
         val walker = studio.walker(paper, isNight) ?: return@withContext null
         val floating = studio.lantern(isDark = paper != InkPaper.LIGHT || isNight) ?: return@withContext null
+        val reflection = studio.reflection() ?: return@withContext null
         val going = walker.subList(0, InkWalker.STEPS + 1)
         val sheet = Bitmap.createBitmap(InkWalker.WIDE * going.size, InkWalker.TALL, Bitmap.Config.ARGB_8888)
         Canvas(sheet).let { canvas -> going.forEachIndexed { number, step -> canvas.drawBitmap(step, (number * InkWalker.WIDE).toFloat(), 0f, null) } }
         currentCoroutineContext().ensureActive()
-        for ((image, file) in listOf(walker.last() to sitting, floating to lantern, sheet to steps)) {
+        for ((image, file) in listOf(walker.last() to sitting, floating to lantern, reflection to home.reflection, sheet to steps)) {
             val out = ByteArrayOutputStream()
             if (image.compress(Bitmap.CompressFormat.PNG, 100, out)) shelf.atHome(shelf.edition) { it.keep(out.toByteArray(), file) }
         }
-        InkWallFigures(going.first(), going.drop(1), walker.last(), floating)
+        InkWallFigures(going.first(), going.drop(1), walker.last(), floating, reflection)
     }
 
-    private fun figures(steps: File, sitting: File, lantern: File): InkWallFigures? = try {
+    private fun figures(steps: File, sitting: File, lantern: File, reflection: File): InkWallFigures? = try {
         val sheet = read(steps)
         if (sheet == null || sheet.width != InkWalker.WIDE * (InkWalker.STEPS + 1)) null else {
             val going = (0..InkWalker.STEPS).map { Bitmap.createBitmap(sheet, it * InkWalker.WIDE, 0, InkWalker.WIDE, InkWalker.TALL) }
-            read(sitting)?.let { sits -> read(lantern)?.let { InkWallFigures(going.first(), going.drop(1), sits, it) } }
+            val sits = read(sitting) ?: return null
+            val floating = read(lantern) ?: return null
+            read(reflection)?.let { InkWallFigures(going.first(), going.drop(1), sits, floating, it) }
         }
     } catch (_: OutOfMemoryError) {
         null

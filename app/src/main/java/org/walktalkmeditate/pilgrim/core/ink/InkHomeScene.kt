@@ -38,6 +38,9 @@ internal data class InkHomeScene(val land: Land, val size: InkHomeSize, val pape
         @Serializable
         data class Mark(val trace: InkTrace, val seed: Int)
 
+        /** Where the full moon lies on the lake in this [size]. */
+        fun reflection(size: InkHomeSize): InkHomeSize.Moon? = size.lake.let { InkReflection.on(water, it.x, it.y, it.width, it.tilt) }
+
         companion object {
             /** The same water and the same mark as on Path. */
             fun of(roll: EmakiRoll, land: InkLand, now: Instant): Land {

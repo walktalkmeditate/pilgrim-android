@@ -72,6 +72,7 @@ internal class InkHomePicture(private val shelf: InkHomeShelf, private val note:
         land.recycle()
         used(shelf.moon) { canvas.drawInkMoon(it, window.moon, moment, alpha = if (paper == LIGHT) 1.0 else 0.92) }
         if (hasWalker && moment.walker == InkHomeMoment.Walker.Away) canvas.drawInkFootprints(window, isDark)
+        note.reflections[size.key]?.takeIf { moment.isMoonOnWater }?.let { at -> used(shelf.reflection) { canvas.drawInkReflection(it, at) } }
         if (moment.lantern != null) used(shelf.figure(InkHomeShelf.Figure.LANTERN, paper, moment.isNight)) { canvas.drawInkLantern(it, window) }
         if (hasWalker) when (val walker = moment.walker) {
             InkHomeMoment.Walker.Away -> Unit
@@ -110,6 +111,15 @@ private fun Canvas.drawInkLantern(image: Bitmap, window: InkHomeWindow) {
     val left = at.x - InkFloatingLantern.WATERLINE.x * k
     val top = at.y - InkFloatingLantern.WATERLINE.y * k
     drawBitmap(image, null, RectF(left.toFloat(), top.toFloat(), (left + InkFloatingLantern.WIDE * k).toFloat(), (top + InkFloatingLantern.TALL * k).toFloat()), FILTER)
+}
+
+/** The full moon as it lies on a lake, [shown] of it from 0 to 1. */
+internal fun Canvas.drawInkReflection(image: Bitmap, at: InkHomeSize.Moon, shown: Double = 1.0) {
+    val k = at.radius / InkReflection.RADIUS
+    val left = at.x - InkReflection.WIDTH * k / 2
+    val top = at.y - InkReflection.MIDDLE * k
+    val box = RectF(left.toFloat(), top.toFloat(), (left + InkReflection.WIDTH * k).toFloat(), (top + InkReflection.HEIGHT * k).toFloat())
+    drawBitmap(image, null, box, Paint(FILTER).apply { alpha = (255 * 0.88 * shown).toInt() })
 }
 
 /** As much of the moon as the sun reaches, and its light in the air around it. */

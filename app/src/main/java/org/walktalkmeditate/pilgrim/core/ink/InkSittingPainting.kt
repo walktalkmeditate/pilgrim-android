@@ -3,12 +3,15 @@ package org.walktalkmeditate.pilgrim.core.ink
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import kotlin.math.min
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiCanvas
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiGround
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiLake
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiMonth
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiPigment
 import org.walktalkmeditate.pilgrim.core.emaki.paintLake
 import org.walktalkmeditate.pilgrim.core.emaki.paintMoonIn
+import org.walktalkmeditate.pilgrim.core.emaki.shore
 import org.walktalkmeditate.pilgrim.core.emaki.veiled
 
 // Ported from `Pilgrim/Models/Ink/InkPainter+Sitting.swift`.
@@ -71,12 +74,30 @@ private fun InkPainter.paint(sitting: InkSitting, window: Int, isWanted: () -> B
     return canvas.image().also { stage.brush.recycle() }
 }
 
-/** How large the moon is in the picture of [reflection], and where its middle lies. */
+/** How large the moon is in the picture of [reflection], where its middle lies, and where all of it lies on a lake. */
 internal object InkReflection {
     const val WIDTH = 420
     const val HEIGHT = 520
     const val RADIUS = 122.0
     const val MIDDLE = 130.0
+
+    /** The widest water of a round walk's lake. Null on a stream, which is too narrow for it. */
+    fun on(walk: EmakiMonth.Walk?, x: Double, y: Double, width: Double, tilt: Double): InkHomeSize.Moon? {
+        if (walk == null || !walk.isLoop) return null
+        val shore = shore(walk.route, x, y, width, tilt)
+        val widest = InkSitting.widest(shore)
+        val largest = min(widest.away * 0.6, width * 0.11)
+        // Its broken light reaches far down and to both sides, and none of it may lie on the land.
+        fun isWater(down: Double) = SIDES.all { InkSitting.holds(shore, widest.x + it * largest, down) }
+        val bottom = generateSequence(widest.y) { it + 1 }.first { !isWater(it) }
+        val top = generateSequence(widest.y) { it - 1 }.first { !isWater(it) }
+        val high = bottom - top
+        if (high <= 0) return null
+        val radius = min(largest, high * 0.92 / 3.2)
+        return InkHomeSize.Moon(widest.x, top + high * 0.04 + radius * 0.66, radius)
+    }
+
+    private val SIDES = listOf(-0.7, 0.0, 0.7)
 }
 
 /** The moon as it lies on the water, with its broken light below it. A picture with nothing behind it, to be cut into strips. */

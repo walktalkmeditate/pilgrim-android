@@ -44,6 +44,9 @@ internal data class InkSitting(
     class Place(val x: Double, val y: Double, val width: Double, val tilt: Double)
     class Moon(val x: Double, val y: Double, val radius: Double)
 
+    /** @property away how far it is from there to the closest shore. */
+    class Widest(val x: Double, val y: Double, val away: Double)
+
     val water = EmakiMonth.Walk(
         index = 0, km = 0.0, climb = 0.0, sitMinutes = 0.0, talkMinutes = 0.0, photos = emptyList(), condition = EmakiWeather.CLEAR, windSpeed = 0.0,
         sunElevation = sunElevation, dwell = emptyList(), route = route ?: POND, seekArrivals = 0, honorArrival = false, waypoints = 0,
@@ -53,7 +56,7 @@ internal data class InkSitting(
 
     /** Where the water ends, and where the breath lies on it. */
     val shore: List<EmakiPoint> = shore(water.route, place.x, place.y, place.width, place.tilt)
-    val moon: Moon = widest(shore)
+    val moon: Moon = widest(shore).let { Moon(it.x, it.y, clamp(it.away * 0.62, 66.0, 122.0)) }
 
     /** Where the walker sits. */
     val seat: EmakiPoint = seat(tall)
@@ -114,21 +117,21 @@ internal data class InkSitting(
         }
 
         /** The middle of a bent lake may be land, so the moon looks for the place farthest from every shore. */
-        private fun widest(shore: List<EmakiPoint>): Moon {
+        fun widest(shore: List<EmakiPoint>): Widest {
             val left = shore.minOf { it.x }
             val top = shore.minOf { it.y }
             val width = shore.maxOf { it.x } - left
             val height = shore.maxOf { it.y } - top
-            var best = Moon(left + width / 2, top + height / 2, 0.0)
+            var best = Widest(left + width / 2, top + height / 2, 0.0)
             for (row in 1 until 20) for (column in 1 until 32) {
                 val x = left + width * column / 32
                 val y = top + height * row / 20
                 if (!holds(shore, x, y)) continue
                 // The water is seen from the side, so down is farther than it looks.
                 val away = shore.minOf { hypot(it.x - x, (it.y - y) * 1.5) }
-                if (away > best.radius) best = Moon(x, y, away)
+                if (away > best.away) best = Widest(x, y, away)
             }
-            return Moon(best.x, best.y, clamp(best.radius * 0.62, 66.0, 122.0))
+            return best
         }
 
         /** Water that a walk went around twice is water, as the brush fills it. */

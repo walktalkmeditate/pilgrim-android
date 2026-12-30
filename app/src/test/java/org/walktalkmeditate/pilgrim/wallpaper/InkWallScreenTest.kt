@@ -4,6 +4,7 @@ package org.walktalkmeditate.pilgrim.wallpaper
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlinx.coroutines.CoroutineScope
@@ -381,6 +382,30 @@ class InkWallScreenTest {
         time += 3600
         ready { screen.show() }
         assertTrue(screen.pass(5.0) <= 1)
+    }
+
+    /** The brightest of what is on the lake, where the painting itself is all of one color. */
+    private fun brightestOnTheLake(): Int {
+        val page = InkWallPage(90, 198)
+        val y = ((page.room.stand - 262 - page.top(1.0)) * page.unit).toInt()
+        return (y - 4..y + 4).flatMap { row -> (50..75).map { Color.blue(glass.image.getPixel(it, row)) } }.max()
+    }
+
+    @Test
+    fun `the full moon lies on the lake and asks for no frame`() = test { screen ->
+        now = EmakiWalks.hour(21.0, day = 5, moon = 334)
+        screen.settled()
+        val without = brightestOnTheLake()
+        screen.hide()
+        now = EmakiWalks.hour(21.0, day = 15, moon = 334)
+        screen.settled()
+        assertTrue("$without ${brightestOnTheLake()}", brightestOnTheLake() > without + 60)
+        assertNull(glass.asked)
+        assertEquals(0, screen.pass(3600.0))
+        screen.hide()
+        now = EmakiWalks.hour(12.0, day = 16, moon = 334)
+        screen.settled()
+        assertEquals("by day it is gone", without, brightestOnTheLake())
     }
 
     @Test

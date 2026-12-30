@@ -15,6 +15,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,10 +58,13 @@ class InkWallPictureTest {
 
     private fun figures(paper: InkPaper, isNight: Boolean): InkWallFigures {
         val all = InkWalker.paint(paper, isNight)
-        return InkWallFigures(all.first(), all.subList(1, 1 + InkWalker.STEPS), all.last(), InkFloatingLantern.paint(isDark = paper != InkPaper.LIGHT || isNight))
+        return InkWallFigures(all.first(), all.subList(1, 1 + InkWalker.STEPS), all.last(), InkFloatingLantern.paint(isDark = paper != InkPaper.LIGHT || isNight), InkPainter.reflection())
     }
 
     private fun at(hour: Double) = LocalDate.of(2026, 12, 28).atStartOfDay().toInstant(ZoneOffset.UTC).plusSeconds((hour * 3600).toLong())
+
+    /** Hours from the same midnight, on the evening when the moon was full. */
+    private val full = 21.0 - 4 * 24
 
     private fun painting(page: InkWallPage, paper: InkPaper, hour: Double, land: InkWallLand = this.land): InkWallPainting {
         val today = land.today(page.room, paper, land.hour(at(hour), ZoneOffset.UTC))
@@ -80,7 +84,7 @@ class InkWallPictureTest {
         )
         val out = Bitmap.createBitmap(page.wide, page.high, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        picture.drawLand(canvas, moment, 1.0)
+        picture.drawLand(canvas, moment, 1.0, figures.reflection.takeIf { day.isMoonOnWater })
         picture.drawLife(canvas, moment, figures)
         InkWallAir.of(painting.today, page.unit)?.draw(canvas, page, moment, air)
         return out
@@ -122,6 +126,56 @@ class InkWallPictureTest {
             for ((view, down) in listOf("lock" to 0.0, "home" to 1.0)) keep(draw(shape, painting, figures, 13.0, down), "$name-$view")
         }
         keep(draw(page, painting(page, InkPaper.LIGHT, 13.0, InkWallLand.of(null, null, now, ZoneOffset.UTC)), figures, 13.0), "bare-home")
+    }
+
+    @Test
+    fun `the full moon on the lake`() {
+        val page = InkWallPage(720, 1584)
+        for (paper in listOf(InkPaper.LIGHT, InkPaper.DARK)) {
+            val painting = painting(page, paper, full)
+            val figures = figures(paper, isNight = true)
+            for ((view, down) in listOf("lock" to 0.0, "between" to 0.5, "home" to 1.0)) keep(draw(page, painting, figures, full, down), "full-${paper.key}-$view")
+            if (paper == InkPaper.LIGHT) keep(draw(page, painting, figures, full, lantern = true, ring = 0.25, isLit = true), "full-ring")
+        }
+    }
+
+    /** Where the moon on the lake is on the screen: the middle of all that is different without it. Null when nothing is. */
+    private fun moonOnWater(page: InkWallPage, painting: InkWallPainting, down: Double = 1.0, valley: Double = 0.5): EmakiPoint? {
+        val moment = InkWallMoment(page.top(down), valley, 1.0, InkHomeMoment.Walker.Away, false, 0.0, 0, 0.0, null, 0.0, 0.0)
+        fun pixels(reflection: Bitmap?) = Bitmap.createBitmap(page.wide, page.high, Bitmap.Config.ARGB_8888).let { image ->
+            InkWallPicture(page, painting).drawLand(Canvas(image), moment, 1.0, reflection)
+            IntArray(page.wide * page.high).also { image.getPixels(it, 0, page.wide, 0, 0, page.wide, page.high) }
+        }
+        val with = pixels(InkPainter.reflection())
+        val without = pixels(null)
+        val seen = with.indices.filter { with[it] != without[it] }.ifEmpty { return null }
+        return EmakiPoint(seen.map { it % page.wide }.average(), seen.map { it / page.wide }.average())
+    }
+
+    private fun bareLand(page: InkWallPage, hour: Double) = land.today(page.room, InkPaper.LIGHT, land.hour(at(hour), ZoneOffset.UTC)).let { today ->
+        InkWallPainting(white(page).apply { eraseColor(Color.rgb(40, 60, 90)) }, today, land, 0)
+    }
+
+    @Test
+    fun `the moon on the lake goes with the ground`() {
+        val page = InkWallPage(960, 2110)
+        val painting = bareLand(page, full)
+        val home = checkNotNull(moonOnWater(page, painting))
+        val y = home.y + page.top(1.0)
+        assertTrue("on the water", InkWallWater.of(painting.today)!!.holds(home.x + InkWallPage.SIDE, y))
+        val horizon = painting.today.horizon
+        val first = checkNotNull(moonOnWater(page, painting, valley = 0.0))
+        val last = checkNotNull(moonOnWater(page, painting, valley = 1.0))
+        assertEquals("along the valley", page.shift(y, 0.0, horizon) - page.shift(y, 1.0, horizon), first.x - last.x, 1.5)
+        val between = checkNotNull(moonOnWater(page, painting, down = 0.8))
+        assertEquals("and on the way down", page.top(1.0) - page.top(0.8), between.y - home.y, 1.5)
+    }
+
+    /** The phone was put down by day, and the first frame of the night still shows the day. */
+    @Test
+    fun `the moon never lies on a lake in daylight`() {
+        val page = InkWallPage(480, 1055)
+        assertNull(moonOnWater(page, bareLand(page, 13.0)))
     }
 
     @Test
