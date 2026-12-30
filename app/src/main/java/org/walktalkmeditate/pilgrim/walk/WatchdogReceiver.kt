@@ -78,11 +78,24 @@ class WatchdogReceiver : BroadcastReceiver() {
                 Log.w(TAG, "watchdog: startForegroundService failed", t)
             }
         }
-        // Chain the next check. Walk is still active; keep watching.
-        watchdog.schedule()
+        // Chain the next check. A walk that has been silent for hours is
+        // given up here, but never ended: that is for whoever opens the
+        // app next ([WalkRecovery]). Before that moved out of the process
+        // start, this very alarm ended such a walk by starting the process,
+        // and without a limit it would now ring until then.
+        val lastSign = repository.lastLocationSampleFor(activeWalk.id)?.timestamp ?: activeWalk.startTimestamp
+        if (keepsWatching(fgsAlive, lastSign, System.currentTimeMillis())) {
+            watchdog.schedule()
+        } else {
+            Log.w(TAG, "watchdog: walk=${activeWalk.id} silent since $lastSign, no longer watching")
+        }
     }
 
-    private companion object {
-        const val TAG = "WatchdogReceiver"
+    internal companion object {
+        private const val TAG = "WatchdogReceiver"
+        private const val PATIENCE_MS = 6L * 60L * 60L * 1000L
+
+        /** While the tracker is there always, however long somebody rests, and without it for [PATIENCE_MS]. */
+        fun keepsWatching(isFgsAlive: Boolean, lastSign: Long, now: Long): Boolean = isFgsAlive || now - lastSign < PATIENCE_MS
     }
 }

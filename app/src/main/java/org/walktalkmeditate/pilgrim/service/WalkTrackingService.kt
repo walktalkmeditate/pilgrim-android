@@ -1009,14 +1009,31 @@ class WalkTrackingService : Service() {
          * the list always contains the caller's services regardless
          * of the limit.
          */
-        fun isFgsAlive(context: android.content.Context): Boolean {
+        fun isFgsAlive(context: android.content.Context): Boolean = isListed(context) { it.foreground }
+
+        /**
+         * Whether the tracker records or may be about to. The system
+         * lists a service it killed and will start again with the time of
+         * its restart, and one that has been started (redelivered, or
+         * revived by [org.walktalkmeditate.pilgrim.walk.WatchdogReceiver])
+         * before it reaches the foreground. Its walk is still unfinished in
+         * Room then, and whoever ends it takes the walk away from the
+         * tracker that is coming back for it.
+         */
+        fun isExpected(context: android.content.Context): Boolean =
+            isListed(context) { it.foreground || it.started || it.restarting != 0L }
+
+        private fun isListed(
+            context: android.content.Context,
+            isWanted: (android.app.ActivityManager.RunningServiceInfo) -> Boolean,
+        ): Boolean {
             val am = context.getSystemService(android.app.ActivityManager::class.java)
                 ?: return false
             val name = WalkTrackingService::class.java.name
             return try {
                 @Suppress("DEPRECATION")
                 am.getRunningServices(Int.MAX_VALUE)
-                    .any { it.service.className == name && it.foreground }
+                    .any { it.service.className == name && isWanted(it) }
             } catch (t: Throwable) {
                 // ActivityManager can throw on some hardened ROMs.
                 // Fall back to the conservative answer (assume FGS
@@ -1026,7 +1043,7 @@ class WalkTrackingService : Service() {
                 // — far less harmful than tombstoning a live walk.
                 android.util.Log.w(
                     "WalkTrackingService",
-                    "isFgsAlive: ActivityManager query failed, assuming alive",
+                    "ActivityManager query failed, assuming the tracker is alive",
                     t,
                 )
                 true

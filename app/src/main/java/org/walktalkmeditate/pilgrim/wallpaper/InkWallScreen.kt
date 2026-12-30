@@ -97,6 +97,17 @@ internal class InkWallScreen(
     var colors: WallpaperColors? = null
         private set
 
+    init {
+        // Hidden or not. The route of a walk that is gone must not stay in memory until somebody looks again.
+        scope.launch {
+            keeper.forgotten.collect {
+                if (shown?.let { keeper.isForgotten(it.painting) } != true) return@collect
+                drop()
+                redraw()
+            }
+        }
+    }
+
     // What happens
 
     fun resize(wide: Int, high: Int) {
@@ -318,6 +329,7 @@ internal class InkWallScreen(
         shown = null
         before = null
         colors = null
+        day = null
     }
 
     private companion object {

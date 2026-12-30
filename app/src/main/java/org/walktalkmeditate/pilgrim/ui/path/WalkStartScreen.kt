@@ -305,7 +305,7 @@ internal fun WalkStartEffects(onEnterActiveWalk: (WalkMode) -> Unit, walkViewMod
     // so a config change doesn't re-fire the redirect.
     //
     // After the launch-side recovery refactor, there's no longer an
-    // unfinished walk to RESTORE — `PilgrimApp.onCreate.recoverStaleWalks`
+    // unfinished walk to RESTORE — `WalkRecovery`, from `PilgrimApp.open`,
     // finalizes any walk-with-endTimestamp-null on cold launch and
     // arms the recovery banner. So this LaunchedEffect just redirects
     // to ActiveWalk if a walk was somehow already in-progress on the

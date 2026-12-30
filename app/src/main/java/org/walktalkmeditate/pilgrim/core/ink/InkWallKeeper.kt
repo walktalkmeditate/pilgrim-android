@@ -18,6 +18,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -40,21 +42,39 @@ internal class InkWallKeeper(
     fun isForgotten(painting: InkWallPainting): Boolean = painting.edition != shelf.edition
 
     /** The walks as they were read last. They are read again only for another [walks], after a walk was forgotten, and on another day. */
-    private class Read(val land: InkWallLand, val walks: Any?, val edition: Int, val day: LocalDate)
+    private class Read(val land: InkWallLand, val walks: Any?, val edition: Int, val day: LocalDate, val isBare: Boolean = false)
+
+    private val reading = Mutex()
 
     @Volatile private var read: Read? = null
+
+    /** What is painted of the page that is under way. Many look at their home screen for a second only, and the next look goes on from here. */
+    private class Begun(val today: InkToday, val edition: Int, val windows: List<Bitmap>)
+
+    @Volatile private var begun: Begun? = null
+
+    /** The wallpaper and its preview want the same page, and it is painted for both. */
+    private val brush = Mutex()
+
+    /** For as long as the app lives. Nothing here keeps the route of a walk that is gone. */
+    suspend fun follow(): Unit = forgotten.collect {
+        read?.let { if (it.edition != shelf.edition) read = null }
+        begun?.let { if (it.edition != shelf.edition) begun = null }
+    }
 
     @Serializable
     private data class Note(val land: InkWallLand, val paper: InkPaper, val hour: InkWallLand.Hour, val brush: Int = InkPainter.BRUSH)
 
     /** What was painted last for this page, on whatever paper and at whatever hour. */
-    suspend fun kept(page: InkWallPage): InkWallPainting? = withContext(Dispatchers.IO) {
+    suspend fun kept(page: InkWallPage): InkWallPainting? = kept(page) { true }
+
+    private suspend fun kept(page: InkWallPage, isWanted: (Note) -> Boolean): InkWallPainting? = withContext(Dispatchers.IO) {
         val edition = shelf.edition
         try {
             val bytes = home.wall(page.tall).readBytes()
             val input = DataInputStream(bytes.inputStream())
             val note = Json.decodeFromString(Note.serializer(), input.readUTF8())
-            if (note.brush != InkPainter.BRUSH) return@withContext null
+            if (note.brush != InkPainter.BRUSH || !isWanted(note)) return@withContext null
             val from = bytes.size - input.available()
             val image = BitmapFactory.decodeByteArray(bytes, from, input.available()) ?: return@withContext null
             image.setHasAlpha(false)
@@ -90,33 +110,51 @@ internal class InkWallKeeper(
             Log.w(TAG, "Could not read the walks", e)
             // This hour over bare land, but never in the place of a land that is there.
             if (shown != null) return null
-            Read(InkWallLand.of(null, null, now(), zone()), walks, shelf.edition, now().atZone(zone()).toLocalDate())
+            Read(InkWallLand.of(null, null, now(), zone()), walks, shelf.edition, now().atZone(zone()).toLocalDate(), isBare = true)
         }
         val hour = read.land.hour(now(), zone())
         val today = read.land.today(page.room, paper, hour)
         if (shown != null && !isForgotten(shown) && shown.today == today) {
+            // Another light had begun, and it is over again.
+            if (begun?.today?.room == today.room) begun = null
             return if (shown.land == read.land) null else InkWallPainting(shown.image, today, read.land, shown.edition)
         }
-        val windows = (0 until InkWallPicture.windows(page)).map { studio.image(today, it) ?: return null }
+        return brush.withLock {
+            // Somebody else may have waited for the same.
+            val other = kept(page) { it.land == read.land && it.paper == paper && it.hour == hour }
+            val painted = other ?: paint(page, today, read) ?: return null
+            if (other == null && !read.isBare) keep(painted, Note(read.land, paper, hour), page)
+            // It may have been forgotten while it was painted.
+            painted.takeUnless(::isForgotten)
+        }
+    }
+
+    private suspend fun paint(page: InkWallPage, today: InkToday, read: Read): InkWallPainting? {
+        for (number in 0 until InkWallPicture.windows(page)) {
+            val sofar = begun?.takeIf { it.today == today && it.edition == read.edition }?.windows.orEmpty()
+            if (number < sofar.size) continue
+            val window = studio.image(today, number) ?: return null
+            if (read.edition != shelf.edition) return null
+            begun = Begun(today, read.edition, sofar + window)
+        }
+        val windows = begun?.takeIf { it.today == today }?.windows ?: return null
+        begun = null
         val image = withContext(Dispatchers.Default) {
             try {
                 InkWallPicture.whole(page, windows)
             } catch (_: OutOfMemoryError) {
                 null
             }
-        } ?: return null
-        val painting = InkWallPainting(image, today, read.land, read.edition)
-        if (this.read === read) keep(painting, Note(read.land, paper, hour), page)
-        // It may have been forgotten while it was painted.
-        return painting.takeUnless(::isForgotten)
+        }
+        return image?.let { InkWallPainting(it, today, read.land, read.edition) }
     }
 
-    private suspend fun read(walks: Any?): Read {
+    private suspend fun read(walks: Any?): Read = reading.withLock {
         val day = now().atZone(zone()).toLocalDate()
-        read?.takeIf { it.walks == walks && it.edition == shelf.edition && it.day == day }?.let { return it }
+        read?.takeIf { it.walks == walks && it.edition == shelf.edition && it.day == day }?.let { return@withLock it }
         val roll = studio.open(now())
         val land = withContext(Dispatchers.Default) { InkWallLand.of(roll, InkLand.of(roll.book, 1.0, roll.shared, roll.colors), now(), zone()) }
-        return Read(land, walks, roll.edition, day).also { read = it }
+        Read(land, walks, roll.edition, day).also { read = it }
     }
 
     private suspend fun keep(painting: InkWallPainting, note: Note, page: InkWallPage) = withContext(Dispatchers.IO) {

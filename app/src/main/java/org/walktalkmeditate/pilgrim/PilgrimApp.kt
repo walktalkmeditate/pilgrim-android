@@ -8,17 +8,22 @@ import androidx.work.Configuration
 import com.mapbox.common.MapboxOptions
 import dagger.hilt.android.HiltAndroidApp
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Provider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.audio.MeditationBellObserver
 import org.walktalkmeditate.pilgrim.audio.OrphanSweeperScheduler
 import org.walktalkmeditate.pilgrim.audio.honor.ShareIdRedactingMedia3Logger
 import org.walktalkmeditate.pilgrim.core.flags.ReleaseFlags
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
+import org.walktalkmeditate.pilgrim.core.ink.InkWallKeeper
 import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesSeeder
 import org.walktalkmeditate.pilgrim.audio.voiceguide.VoiceGuideOrchestrator
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepoScope
@@ -27,13 +32,13 @@ import org.walktalkmeditate.pilgrim.data.collective.routes.CollectiveRouteCatalo
 import org.walktalkmeditate.pilgrim.data.launcher.IconSwitcher
 import org.walktalkmeditate.pilgrim.data.soundscape.SoundscapeAutoDownloadObserver
 import org.walktalkmeditate.pilgrim.data.voiceguide.VoiceGuideDownloadObserver
-import org.walktalkmeditate.pilgrim.data.recovery.WalkRecoveryRepository
 import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsBackfillCoordinator
 import org.walktalkmeditate.pilgrim.ui.ink.InkPreferences
-import org.walktalkmeditate.pilgrim.walk.WalkController
+import org.walktalkmeditate.pilgrim.walk.WalkCompanions
 import org.walktalkmeditate.pilgrim.walk.WalkFinalizationObserver
 import org.walktalkmeditate.pilgrim.walk.WalkFinalizationScope
 import org.walktalkmeditate.pilgrim.walk.WalkLifecycleObserver
+import org.walktalkmeditate.pilgrim.walk.WalkRecovery
 import org.walktalkmeditate.pilgrim.walk.honor.HonorFinalizer
 import org.walktalkmeditate.pilgrim.walk.seek.SeekOrchestrator
 import org.walktalkmeditate.pilgrim.widget.InkHomeWidget
@@ -186,6 +191,7 @@ class PilgrimApp : Application(), Configuration.Provider {
 
     @Inject internal lateinit var inkHomeKeeperProvider: Provider<InkHomeKeeper>
     @Inject internal lateinit var inkPreferencesProvider: Provider<InkPreferences>
+    @Inject internal lateinit var inkWallKeeperProvider: Provider<InkWallKeeper>
 
     /**
      * Stage 9.5-C: voice-recorder auto-stop on every in-progress →
@@ -209,21 +215,16 @@ class PilgrimApp : Application(), Configuration.Provider {
     @Inject lateinit var autoTranscriptionSkipClearObserverProvider:
         Provider<org.walktalkmeditate.pilgrim.walk.AutoTranscriptionSkipClearObserver>
 
-    /**
-     * Cold-launch recovery: any Walk row whose `end_timestamp IS NULL`
-     * is a walk the OS killed (swipe-from-recents, force-stop, low-mem
-     * kill) without going through the normal `finishWalk` path.
-     * `recoverStaleWalks` finalizes them in Room and returns the most
-     * recent recovered walkId so the Path tab can show a transient
-     * banner — iOS-parity recovery UX.
-     *
-     * Runs once at process start. Warm launches (the process was already
-     * alive) don't re-run this — `Application.onCreate` only fires on
-     * cold start, exactly when we want recovery to apply.
-     */
-    @Inject lateinit var walkControllerProvider: Provider<WalkController>
     @Inject lateinit var walkRepositoryProvider: Provider<org.walktalkmeditate.pilgrim.data.WalkRepository>
-    @Inject lateinit var walkRecoveryRepositoryProvider: Provider<WalkRecoveryRepository>
+
+    /**
+     * Any Walk row whose `end_timestamp IS NULL` is a walk the OS killed
+     * without going through the normal `finishWalk` path. Runs before the
+     * first screen of a process ([open]) so the Path tab can show a
+     * transient banner — iOS-parity recovery UX. `MainActivity` runs it
+     * again for a later launch in the same process.
+     */
+    @Inject lateinit var walkRecoveryProvider: Provider<WalkRecovery>
     @Inject lateinit var walkTrackingWatchdogProvider: Provider<org.walktalkmeditate.pilgrim.walk.WalkTrackingWatchdog>
 
     /**
@@ -276,104 +277,23 @@ class PilgrimApp : Application(), Configuration.Provider {
             return
         }
 
-        // Mapbox reads the public access token (pk.xxx) here — the token
-        // value is injected from local.properties at build time via
-        // BuildConfig.MAPBOX_ACCESS_TOKEN. Empty token is accepted but
-        // map tiles will fail to load; the placeholder map card handles
-        // that visually until a valid token is configured.
-        MapboxOptions.accessToken = BuildConfig.MAPBOX_ACCESS_TOKEN
-
         // Every `.get()` below forces Hilt to construct the underlying
         // singleton + its dependency graph. Tracker process early-
         // returned above, so it never reaches these calls and the
         // associated graph (observer coroutine scopes, voice-guide /
         // soundscape DataStore subscriptions, etc.) never instantiates
         // there — that's the rss savings.
-        orphanSweeperSchedulerProvider.get().scheduleDaily()
-
-        // U6: unconditional on every process start — the scheduler's KEEP
-        // policy dedupes a redundant call while a sweep is already
-        // enqueued/running, and the worker's own toggle/battery/
-        // completion guards decide whether real work happens.
-        threadsBackfillSchedulerProvider.get().ensureScheduled()
-
-        // Seed bell + soundscape selection defaults on first launch
-        // so MeditationBellObserver's null-id "None" guard doesn't
-        // silence a fresh install. runBlocking matches the
-        // recoverStaleWalks precedent — single DataStore.edit, <50ms.
-        try {
-            kotlinx.coroutines.runBlocking {
-                soundsPreferencesSeederProvider.get().seedDefaultsIfNeeded()
-            }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (t: Throwable) {
-            Log.w(TAG, "seedDefaultsIfNeeded failed", t)
-        }
-
-        // Force Hilt to instantiate the bell observer so its `init`
-        // block subscribes to the walk-state flow for the whole app
-        // process. Without this reference the `@Singleton` binding
-        // stays lazy and bells silently don't fire.
-        meditationBellObserverProvider.get()
-
-        // Start the voice-guide auto-select observer for the app's
-        // process lifetime. Its collection on `catalog.packStates`
-        // lives on `VoiceGuideCatalogScope`, so no per-screen tether.
-        voiceGuideDownloadObserverProvider.get().start()
-
-        // The audio gates first, so the first prompt's level has a
-        // publisher listening; a no-op with the release flag off.
-        uiAudioGatePublisherProvider.get().start()
-
-        // Start the voice-guide playback orchestrator. Observes the
-        // walk-state flow + selected-pack flow and drives the player
-        // via per-session scheduler coroutines on VoiceGuidePlaybackScope.
-        voiceGuideOrchestratorProvider.get().start()
-
-        // Start the seek orchestrator (U9). Observes the walk-state flow
-        // and boots/tears down the seek engine per session; wander walks
-        // cost one no-op state check per transition.
-        seekOrchestratorProvider.get().start()
-        seekPreferencesPublisherProvider.get().start()
-
-        // The soundscape playback orchestrator is NOT started here. It
-        // runs in the :tracker process (WalkTrackingService) so the
-        // ambient loop survives a UI-process o-kill mid-meditation;
-        // starting it here too would loop two ExoPlayers on the same
-        // file whenever both processes are alive. (Auto-download below
-        // stays in the UI process — downloads are UI-driven, anytime.)
-
-        // Start the soundscape auto-download observer. Triggers a
-        // manifest sync and enqueues background downloads for any
-        // soundscape assets not already on disk (iOS parity).
-        soundscapeAutoDownloadObserverProvider.get().start()
-
-        // U3: refresh the collective route catalog once per process —
-        // Application.onCreate matches iOS AppDelegate's once-per-launch
-        // semantics, and the service's CAS dedup makes re-entry a no-op.
-        collectiveRouteCatalogServiceProvider.get().syncIfNeeded()
-
-        // Stage 8-B: warm the collective-counter cache once per
-        // process. fetchIfStale is TTL-gated so a re-launch within
-        // 216s is a no-op.
-        val collectiveRepository = collectiveRepositoryProvider.get()
-        collectiveScopeProvider.get().launch {
-            try {
-                collectiveRepository.fetchIfStale()
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (t: Throwable) {
-                Log.w(TAG, "boot fetchIfStale failed", t)
-            }
-        }
+        //
+        // Only what a process without a screen needs. The wallpaper, the
+        // hourly widget, the watchdog's alarm and a walk that ends in
+        // `:tracker` start one as well. The rest waits in [open].
 
         // Stage 9-A: ensure the widget's midnight refresh is enqueued.
         // Worker self-reschedules on each run; this boot-time call
         // covers the empty-queue case (fresh install, after "Clear
         // data", or after a long stretch where the chain ran out).
-        // REPLACE policy in the scheduler de-dupes if a chain run is
-        // already pending.
+        // KEEP and a name for each day leave a run that is already
+        // pending, or due, as it is.
         widgetRefreshSchedulerProvider.get().scheduleMidnightRefresh()
 
         // Force Hilt to instantiate the walk-finalization observer so
@@ -402,52 +322,90 @@ class PilgrimApp : Application(), Configuration.Provider {
         // controller state flow for the whole process.
         autoTranscriptionSkipClearObserverProvider.get()
 
-        // Stage 11-A: arm the cache backfill coordinator. Idempotent
-        // start() — re-invocation is a no-op via AtomicBoolean.
-        walkMetricsBackfillCoordinatorProvider.get().start()
+        // The wallpaper drops what it holds of a walk that is forgotten,
+        // whether or not anybody looks at it.
+        inkHomeScope.launch { inkWallKeeperProvider.get().follow() }
 
-        // Cold-launch stale-walk recovery. Any walk with end_timestamp
-        // NULL is one the OS killed (swipe-from-recents, force-stop,
-        // low-memory kill) without a normal finishWalk. Auto-finalize
-        // in Room + arm the recovery banner. iOS-parity UX (their
-        // WalkSessionGuard.recoverIfNeeded does the same on cold start
-        // via the JSON checkpoint file).
-        //
-        // CRITICAL gate under the `:tracker` process split: if
-        // WalkTrackingService FGS is still alive in `:tracker`, the
-        // walk is in-progress there — UI was o-killed mid-walk and is
-        // just restarting. Finalizing here would tombstone a live
-        // walk: tracker keeps writing route samples to a row that UI
-        // has marked Finished, and the user sees the recovered banner
-        // instead of the ActiveWalkScreen they expected. Same FGS
-        // check the warm-launch path uses.
-        //
-        // runBlocking on the main thread is acceptable here: the recovery
-        // path is a single Room SELECT + a small fixed number of UPDATEs
-        // (typically 0-1 walks). Total cost <50ms in practice. Running
-        // synchronously here guarantees the banner is armed before any
-        // UI composition reads `recoveredWalkId`, eliminating a
-        // visible-then-flash-away race.
-        if (org.walktalkmeditate.pilgrim.service.WalkTrackingService.isFgsAlive(this)) {
-            Log.i(TAG, "recoverStaleWalks: FGS alive in :tracker, NOT finalizing on cold launch")
-        } else {
-            Log.i(TAG, "recoverStaleWalks: starting cold-launch recovery sweep")
+        // Without a screen the walk's companions come only for a walk
+        // that `:tracker` really records. See [WalkCompanions].
+        inkHomeScope.launch {
+            companions.awaitRecording(walkRepositoryProvider.get().observeActiveWalk()) {
+                org.walktalkmeditate.pilgrim.service.WalkTrackingService.isFgsAlive(this@PilgrimApp)
+            }
+            withContext(Dispatchers.Main) {
+                // The process before this one died in the middle of the walk, and its watch over the tracker goes on.
+                if (companions.start()) walkTrackingWatchdogProvider.get().schedule()
+            }
+        }
+    }
+
+    private val companions = WalkCompanions(::startCompanions)
+
+    private val hasOpened = AtomicBoolean(false)
+
+    /**
+     * The first Activity of this process is about to be created. Before
+     * 2.3.0 all of this was in [onCreate], but the wallpaper, the hourly
+     * widget and the watchdog start the process too, and they need neither
+     * the network nor any of the sweeps, and must never end a walk
+     * ([WalkRecovery]).
+     *
+     * @return false for every later one.
+     */
+    internal fun open(): Boolean {
+        if (!hasOpened.compareAndSet(false, true)) return false
+        // Mapbox reads the public access token (pk.xxx) here — the token
+        // value is injected from local.properties at build time via
+        // BuildConfig.MAPBOX_ACCESS_TOKEN. Empty token is accepted but
+        // map tiles will fail to load; the placeholder map card handles
+        // that visually until a valid token is configured.
+        MapboxOptions.accessToken = BuildConfig.MAPBOX_ACCESS_TOKEN
+
+        // First, or a walk that is over would still seem to go on for everything below.
+        walkRecoveryProvider.get().recover()
+
+        orphanSweeperSchedulerProvider.get().scheduleDaily()
+
+        // U6: unconditional on every process start — the scheduler's KEEP
+        // policy dedupes a redundant call while a sweep is already
+        // enqueued/running, and the worker's own toggle/battery/
+        // completion guards decide whether real work happens.
+        threadsBackfillSchedulerProvider.get().ensureScheduled()
+
+        companions.start()
+
+        // Start the voice-guide auto-select observer for the app's
+        // process lifetime. Its collection on `catalog.packStates`
+        // lives on `VoiceGuideCatalogScope`, so no per-screen tether.
+        voiceGuideDownloadObserverProvider.get().start()
+
+        // Start the soundscape auto-download observer. Triggers a
+        // manifest sync and enqueues background downloads for any
+        // soundscape assets not already on disk (iOS parity).
+        soundscapeAutoDownloadObserverProvider.get().start()
+
+        // U3: refresh the collective route catalog once per process —
+        // Application.onCreate matches iOS AppDelegate's once-per-launch
+        // semantics, and the service's CAS dedup makes re-entry a no-op.
+        collectiveRouteCatalogServiceProvider.get().syncIfNeeded()
+
+        // Stage 8-B: warm the collective-counter cache once per
+        // process. fetchIfStale is TTL-gated so a re-launch within
+        // 216s is a no-op.
+        val collectiveRepository = collectiveRepositoryProvider.get()
+        collectiveScopeProvider.get().launch {
             try {
-                val recoveredId = kotlinx.coroutines.runBlocking {
-                    walkControllerProvider.get().recoverStaleWalks()
-                }
-                if (recoveredId != null) {
-                    walkRecoveryRepositoryProvider.get().markRecoveredBlocking(recoveredId)
-                    Log.i(TAG, "recoverStaleWalks armed banner for walk=$recoveredId")
-                } else {
-                    Log.i(TAG, "recoverStaleWalks: no stale walks")
-                }
+                collectiveRepository.fetchIfStale()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (t: Throwable) {
-                Log.w(TAG, "recoverStaleWalks failed", t)
+                Log.w(TAG, "boot fetchIfStale failed", t)
             }
         }
+
+        // Stage 11-A: arm the cache backfill coordinator. Idempotent
+        // start() — re-invocation is a no-op via AtomicBoolean.
+        walkMetricsBackfillCoordinatorProvider.get().start()
 
         // After recovery, whether it ran or a live :tracker walk skipped
         // it: runAtLaunch only finishes walks already finished and keeps
@@ -478,16 +436,16 @@ class PilgrimApp : Application(), Configuration.Provider {
         // gate needs a stable answer, so probe Room directly via the
         // same blocking pattern recoverStaleWalks uses. `recoverStaleWalks`
         // above has already finalized any orphan walk, so any walk
-        // still in `getActiveWalk()` is genuinely live in :tracker.
-        val activeWalk = kotlinx.coroutines.runBlocking {
+        // still in `getActiveWalk()` is live in :tracker, or about to be.
+        val activeWalk = runBlocking {
             walkRepositoryProvider.get().getActiveWalk()
         }
         val walkInProgress = activeWalk != null
         // Arm the watchdog on every cold launch where a walk is in
         // progress — covers the case where the UI process was o-killed
-        // mid-walk, the FGS is still alive in :tracker, and the new
-        // UI process needs to resume watchdog duty. Idempotent;
-        // cancels any prior schedule first.
+        // mid-walk, the FGS is still alive in :tracker or on its way
+        // back, and the new UI process needs to resume watchdog duty.
+        // Idempotent; cancels any prior schedule first.
         if (walkInProgress) {
             walkTrackingWatchdogProvider.get().schedule()
         } else {
@@ -504,6 +462,51 @@ class PilgrimApp : Application(), Configuration.Provider {
                 Log.w(TAG, "icon reconcile failed", t)
             }
         }
+        return true
+    }
+
+    private fun startCompanions() {
+        // Seed bell + soundscape selection defaults on first launch
+        // so MeditationBellObserver's null-id "None" guard doesn't
+        // silence a fresh install. runBlocking matches the
+        // recoverStaleWalks precedent — single DataStore.edit, <50ms.
+        try {
+            runBlocking {
+                soundsPreferencesSeederProvider.get().seedDefaultsIfNeeded()
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (t: Throwable) {
+            Log.w(TAG, "seedDefaultsIfNeeded failed", t)
+        }
+
+        // Force Hilt to instantiate the bell observer so its `init`
+        // block subscribes to the walk-state flow for the whole app
+        // process. Without this reference the `@Singleton` binding
+        // stays lazy and bells silently don't fire.
+        meditationBellObserverProvider.get()
+
+        // The audio gates first, so the first prompt's level has a
+        // publisher listening; a no-op with the release flag off.
+        uiAudioGatePublisherProvider.get().start()
+
+        // Start the voice-guide playback orchestrator. Observes the
+        // walk-state flow + selected-pack flow and drives the player
+        // via per-session scheduler coroutines on VoiceGuidePlaybackScope.
+        voiceGuideOrchestratorProvider.get().start()
+
+        // Start the seek orchestrator (U9). Observes the walk-state flow
+        // and boots/tears down the seek engine per session; wander walks
+        // cost one no-op state check per transition.
+        seekOrchestratorProvider.get().start()
+        seekPreferencesPublisherProvider.get().start()
+
+        // The soundscape playback orchestrator is NOT started here. It
+        // runs in the :tracker process (WalkTrackingService) so the
+        // ambient loop survives a UI-process o-kill mid-meditation;
+        // starting it here too would loop two ExoPlayers on the same
+        // file whenever both processes are alive. (Auto-download below
+        // stays in the UI process — downloads are UI-driven, anytime.)
     }
 
     /**

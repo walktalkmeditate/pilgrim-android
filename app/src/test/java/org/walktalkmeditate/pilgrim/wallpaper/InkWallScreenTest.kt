@@ -28,6 +28,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudioFakes
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
@@ -308,6 +309,20 @@ class InkWallScreenTest {
         assertFalse("only paper", water == glass.image.getPixel(45, 100))
         assertNull(screen.colors)
         until { screen.colors != null }
+    }
+
+    @Test
+    fun `hidden it lets go of a walk that is forgotten at once`() = test { screen ->
+        screen.settled()
+        screen.hide()
+        val before = glass.frames
+        assertNotNull(ReflectionHelpers.getField<Any?>(screen, "shown"))
+        fakes.shelf.forget(listOf(now))
+        until { ReflectionHelpers.getField<Any?>(screen, "shown") == null }
+        assertNull(screen.colors)
+        assertNull(ReflectionHelpers.getField<Any?>(screen, "day"))
+        assertEquals("and draws nothing", before, glass.frames)
+        assertNull(glass.asked)
     }
 
     @Test

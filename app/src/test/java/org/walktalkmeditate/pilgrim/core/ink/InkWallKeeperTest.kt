@@ -8,7 +8,10 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -24,6 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudioFakes
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
 
@@ -154,5 +158,60 @@ class InkWallKeeperTest {
         assertEquals(InkWalker.STEPS, again.steps.size)
         assertTrue("the same picture", first.steps[3].sameAs(again.steps[3]))
         assertTrue(first.sitting.sameAs(again.sitting))
+    }
+
+    /** Many look at the home screen for a second, and one painting takes several. */
+    @Test
+    fun `short looks add up to a painting`() = runBlocking {
+        val keeper = keeper()
+        fakes.whilePainting = { Thread.sleep(150) }
+        val look = launch { keeper.painting(page, InkPaper.LIGHT, 1, null) }
+        withTimeout(30_000) { while (fakes.windows.size < 2) delay(1) }
+        look.cancelAndJoin()
+        assertNotNull(keeper.painting(page, InkPaper.LIGHT, 1, null))
+        assertEquals("the first window is not painted again", listOf(0, 1, 1), fakes.windows.map { it.second })
+    }
+
+    @Test
+    fun `what was begun for another light or before a walk was forgotten is no help`() = runBlocking {
+        val keeper = keeper()
+        suspend fun begin() {
+            val look = launch { keeper.painting(page, InkPaper.LIGHT, 1, null) }
+            val before = fakes.windows.size
+            withTimeout(30_000) { while (fakes.windows.size < before + 2) delay(1) }
+            look.cancelAndJoin()
+            fakes.windows.clear()
+        }
+        fakes.whilePainting = { Thread.sleep(100) }
+        begin()
+        now = EmakiWalks.hour(21.0, day = 5, moon = 334)
+        keeper.painting(page, InkPaper.LIGHT, 1, null)
+        assertEquals(listOf(0, 1), fakes.windows.map { it.second })
+        now = EmakiWalks.hour(12.0, day = 5, moon = 334)
+        begin()
+        fakes.shelf.forget(listOf(now))
+        keeper.painting(page, InkPaper.LIGHT, 1, null)
+        assertEquals(listOf(0, 1), fakes.windows.map { it.second })
+    }
+
+    @Test
+    fun `two who wait for the same get it from one painting`() = runBlocking {
+        val keeper = keeper()
+        fakes.whilePainting = { Thread.sleep(50) }
+        val both = List(2) { async { keeper.painting(page, InkPaper.LIGHT, 1, null) } }.awaitAll()
+        assertEquals(2, fakes.windows.size)
+        assertEquals(both[0]?.today, both[1]?.today)
+    }
+
+    @Test
+    fun `it keeps no route of a walk that is gone`() = runBlocking {
+        val keeper = keeper()
+        val following = launch { keeper.follow() }
+        keeper.painting(page, InkPaper.LIGHT, 1, null)
+        fun read() = ReflectionHelpers.getField<Any?>(keeper, "read")
+        assertNotNull(read())
+        fakes.shelf.forget(listOf(now))
+        withTimeout(30_000) { while (read() != null) delay(1) }
+        following.cancel()
     }
 }
