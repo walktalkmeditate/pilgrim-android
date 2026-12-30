@@ -33,7 +33,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -46,6 +49,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.times
 import kotlin.math.abs
 import kotlin.math.cos
@@ -59,6 +65,7 @@ import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.R
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiCanvas
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
+import org.walktalkmeditate.pilgrim.core.ink.InkHangingLantern
 import org.walktalkmeditate.pilgrim.core.ink.InkSway
 import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
 import org.walktalkmeditate.pilgrim.ui.design.seals.SealSpec
@@ -129,7 +136,7 @@ internal class InkHanging(private val isStill: Boolean) {
 }
 
 /** The painted parts, made once for each season and light. */
-internal class InkBranchPicture(val leaves: ImageBitmap, val wood: ImageBitmap)
+internal class InkBranchPicture(val leaves: ImageBitmap, val wood: ImageBitmap, val lantern: Pair<ImageBitmap, ImageBitmap>? = null)
 
 /**
  * The branch with the latest seal on its thread, in the corner of the painted
@@ -146,7 +153,10 @@ internal fun InkBranchView(
     hasAir: () -> Boolean,
     onOpenSeals: () -> Unit,
     modifier: Modifier = Modifier,
+    isLit: Boolean = false,
+    onAsk: () -> Unit = {},
 ) {
+    val dusk by animateFloatAsState(if (isLit) 1f else 0f, tween(if (LocalReduceMotion.current) 300 else 1500), label = "dusk")
     LaunchedEffect(hanging) { hanging.run() }
     LaunchedEffect(hanging) { hanging.breezes(hasAir) }
     val strength by animateFloatAsState(if (hanging.isClear) 1f else 0.3f, tween(400), label = "branch")
@@ -175,14 +185,22 @@ internal fun InkBranchView(
                     drawLine(THREAD, Offset(size.width / 2, 0f), Offset(size.width / 2, end), strokeWidth = 4 * px)
                 },
         ) {
-            Box(Modifier.offset(y = length - radius).graphicsLayer { translationY = (hanging.lift * px).toFloat() }) {
+            Box(
+                Modifier.offset(y = length - radius).graphicsLayer {
+                    translationY = (hanging.lift * px).toFloat()
+                    alpha = 1 - 0.4f * dusk
+                },
+            ) {
                 InkSealTag(picture?.wood, seal, Modifier.size(radius * 2), onOpenSeals)
             }
         }
+        picture?.lantern?.let { InkLanternTag(it, hanging, unit, px, y(InkBranch.LANTERN_KNOT.y), isLit, dusk, onAsk) }
         if (picture != null) {
             val box = InkBranch.FRAME
             Image(
                 picture.leaves, contentDescription = null, contentScale = ContentScale.FillBounds,
+                // Dusk falls on it, too.
+                colorFilter = if (dusk == 0f) null else ColorFilter.tint(DUSK.copy(alpha = 0.55f * dusk), BlendMode.SrcAtop),
                 modifier = Modifier
                     .offset(x = box.x0.toFloat() * unit, y = y(box.y0))
                     .requiredSize((box.x1 - box.x0).toFloat() * unit, (box.y1 - box.y0).toFloat() * unit)
@@ -195,6 +213,51 @@ internal fun InkBranchView(
                         alpha = strength
                     },
             )
+        }
+    }
+}
+
+/** The paper lantern. Lit, it makes dusk on the land, and touched again it is day. */
+@Composable
+private fun InkLanternTag(pictures: Pair<ImageBitmap, ImageBitmap>, hanging: InkHanging, unit: Dp, px: Float, y: Dp, isLit: Boolean, dusk: Float, onAsk: () -> Unit) {
+    val name = stringResource(if (isLit) R.string.ink_lantern_lit else R.string.ink_lantern)
+    val action = stringResource(if (isLit) R.string.ink_lantern_day else R.string.ink_lantern_ask)
+    val wide = unit * InkHangingLantern.WIDE
+    val tall = unit * InkHangingLantern.TALL
+    val thread = unit * InkBranch.LANTERN_THREAD.toFloat()
+    // A finger needs more than a small lantern.
+    val touch = DpSize(wide.coerceAtLeast(48.dp), tall.coerceAtLeast(48.dp))
+    Box(
+        Modifier.offset(x = InkBranch.LANTERN_KNOT.x.toFloat() * unit - touch.width / 2, y = y).requiredSize(touch.width, thread + touch.height).graphicsLayer {
+            val across = InkBranch.LANTERN_KNOT.x - InkBranch.ROOT.x
+            val down = InkBranch.LANTERN_KNOT.y - InkBranch.ROOT.y
+            translationX = ((across * cos(hanging.bend) - down * sin(hanging.bend) - across) * px).toFloat()
+            translationY = ((across * sin(hanging.bend) + down * cos(hanging.bend) - down - hanging.lift) * px).toFloat()
+            rotationZ = Math.toDegrees(hanging.swing * 0.8).toFloat()
+            transformOrigin = TransformOrigin(0.5f, 0f)
+        }.drawBehind {
+            // As much longer as the branch is higher.
+            val end = (thread.toPx() + (hanging.lift * px).toFloat()).coerceAtLeast(0f) + 1.dp.toPx()
+            drawLine(LANTERN_THREAD, Offset(size.width / 2, 0f), Offset(size.width / 2, end), strokeWidth = 2.4f * px)
+        },
+    ) {
+        Box(
+            Modifier.offset(y = thread).size(touch).graphicsLayer { translationY = (hanging.lift * px).toFloat().coerceAtLeast(-thread.toPx()) }
+                .drawBehind {
+                    if (dusk == 0f) return@drawBehind
+                    val middle = Offset(size.width / 2, tall.toPx() * 0.55f)
+                    val reach = 150 * px
+                    drawCircle(
+                        Brush.radialGradient(0f to LANTERN_LIGHT.copy(alpha = 0.7f), 0.4f to LANTERN_LIGHT.copy(alpha = 0.25f), 1f to LANTERN_LIGHT.copy(alpha = 0f), center = middle, radius = reach),
+                        reach, middle, alpha = dusk,
+                    )
+                }
+                .testTag("ink_lantern").clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClickLabel = action, onClick = onAsk)
+                .semantics { contentDescription = name },
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Image(pictures.first, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.requiredSize(wide, tall))
+            if (dusk > 0) Image(pictures.second, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.requiredSize(wide, tall).graphicsLayer { alpha = dusk })
         }
     }
 }
@@ -258,5 +321,8 @@ internal fun sealPrint(seal: SealSpec, context: Context, onDark: Boolean = false
 }
 
 private val THREAD = Color(0.72f, 0.2f, 0.14f)
+private val LANTERN_THREAD = Color(0.2f, 0.17f, 0.15f)
+private val LANTERN_LIGHT = Color(1f, 0.8f, 0.42f)
+private val DUSK = Color(0.13f, 0.18f, 0.33f)
 private val PRINT = Color(0.62f, 0.16f, 0.1f)
 private val PRINT_ON_DARK = Color(0.93f, 0.45f, 0.36f)

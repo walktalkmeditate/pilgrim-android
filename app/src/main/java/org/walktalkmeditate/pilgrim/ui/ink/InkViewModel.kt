@@ -3,6 +3,7 @@ package org.walktalkmeditate.pilgrim.ui.ink
 
 import android.content.Context
 import android.media.AudioManager
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -30,10 +31,12 @@ import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
 import org.walktalkmeditate.pilgrim.core.ink.InkPassing
 import org.walktalkmeditate.pilgrim.core.ink.InkSounds
+import org.walktalkmeditate.pilgrim.core.threads.ThreadIntentionSuggestions
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.appearance.AppearancePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.audio.AudioManifestService
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
+import org.walktalkmeditate.pilgrim.data.dao.VoiceRecordingDao
 import org.walktalkmeditate.pilgrim.data.dao.WalkDao
 import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.entity.Walk
@@ -63,6 +66,8 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
     private val sounds: SoundsPreferencesRepository,
     private val manifest: AudioManifestService,
     private val soundscapes: SoundscapeFileStore,
+    private val recordings: VoiceRecordingDao,
+    private val threads: ThreadIntentionSuggestions,
     @param:ApplicationContext private val context: Context,
     unitsPreferences: UnitsPreferencesRepository,
     shares: CachedShareStore,
@@ -125,10 +130,15 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
     /** Kept while the Journal is, so that coming back to it does not paint the branch again. */
     suspend fun branch(season: InkBranch.Season, isNight: Boolean): InkBranchPicture? {
         painted?.let { (forSeason, forNight, picture) -> if (forSeason == season && forNight == isNight) return picture }
-        val picture = studio.branch(season, isNight)?.let { InkBranchPicture(it.leaves.asImageBitmap(), it.wood.asImageBitmap()) } ?: return null
+        val picture = studio.branch(season, isNight)?.let { InkBranchPicture(it.leaves.asImageBitmap(), it.wood.asImageBitmap(), lantern()) } ?: return null
         painted = Triple(season, isNight, picture)
         return picture
     }
+
+    private var lantern: Pair<ImageBitmap, ImageBitmap>? = null
+
+    private suspend fun lantern(): Pair<ImageBitmap, ImageBitmap>? =
+        lantern ?: studio.hangingLantern()?.let { (day, night) -> day.asImageBitmap() to night.asImageBitmap() }?.also { lantern = it }
 
     fun years() = InkYears(journal, studio)
 
@@ -159,6 +169,12 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
     fun sound(sound: InkSounds): File? = manifest.asset(sound.id)?.takeIf(soundscapes::isAvailable)?.let(soundscapes::fileFor)
 
     val soundscapeVolume: Float get() = sounds.soundscapeVolume.value
+
+    /** For asking the land: what was written down on each walk, and the words that come back. */
+    suspend fun said(): Pair<Map<String, List<String>>, List<String>> {
+        val said = recordings.saidOnWalks().filter { it.words != VoiceRecording.NO_SPEECH_PLACEHOLDER }.groupBy({ it.walk }, { it.words })
+        return said to threads.everything()
+    }
 
     fun recording(path: String): File = files.absolutePath(path)
 

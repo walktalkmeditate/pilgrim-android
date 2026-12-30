@@ -94,6 +94,9 @@ internal class InkStroller(
 ) {
     var ground: InkGround? = null
 
+    /** Nobody is held and nobody sets off in the dark. */
+    var isDusk: () -> Boolean = { false }
+
     /** What was said on a walk, and what of it may be heard now. */
     var passing: suspend (uuid: String) -> InkPassing? = { null }
     var file: (path: String) -> java.io.File = { java.io.File(it) }
@@ -118,7 +121,7 @@ internal class InkStroller(
     /** What a finger at [at] would hold, null for nothing. */
     fun target(at: Offset, finger: Float): Held? {
         val ground = ground ?: return null
-        if (isStrolling || !ground.isInJournal) return null
+        if (isStrolling || isDusk() || !ground.isInJournal) return null
         if (walkerBox(ground)?.contains(at) == true) return Held.Walker
         val unit = ground.unit
         return ground.land.water((at.x / unit).toDouble(), ground.up(ground.ride.position + at.y / unit), (finger / unit).toDouble())?.let(Held::Water)
@@ -233,11 +236,18 @@ internal class InkStroller(
         }
     }
 
+    /** The land goes to a walk, and nothing else happens there. */
+    fun glide(place: InkLand.Place) {
+        val ground = ground ?: return
+        stop()
+        going = scope.launch { ground.ride.goTo(ground.way.position(ground.down(place.up))) }
+    }
+
     // Walking
 
     fun begin() {
         val ground = ground ?: return
-        if (isStrolling || !ground.isInJournal) return
+        if (isStrolling || isDusk() || !ground.isInJournal) return
         stop()
         onStrolled()
         greeting = InkGreeting()

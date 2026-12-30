@@ -180,4 +180,31 @@ class InkStrollerTest {
         assertTrue("${at(0)}", at(0).y in 0f..600f)
         assertEquals(0, opened)
     }
+
+    @Test
+    fun `at dusk a word lights its walks and by day nothing is left`() {
+        show()
+        lateinit var asker: InkAsker
+        compose.runOnIdle {
+            asker = InkAsker(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined), stroller)
+            stroller.isDusk = { asker.isDusk }
+            val said = listOf(0, 9, 17).associate { land.places[it].walk.id to listOf("My mother laughed.") }
+            asker.read = { said to listOf("mother", "dust") }
+            asker.toggle()
+        }
+        assertTrue(asker.isDusk)
+        compose.waitUntil(5_000) { asker.asking != null }
+        assertEquals(listOf("mother"), asker.offered)
+        compose.runOnIdle { asker.ask("mother") }
+        assertEquals(listOf(0, 9, 17).map { land.places[it].walk.id }, asker.lights.map { it.place.walk.id })
+        assertNull("nobody is held in the dark", stroller.target(walkerAt(), 20f))
+        compose.runOnIdle { stroller.begin() }
+        assertFalse(stroller.isStrolling)
+        compose.runOnIdle { asker.ask("father") }
+        assertTrue(asker.isDark)
+        compose.runOnIdle { asker.toggle() }
+        assertFalse(asker.isDusk)
+        assertNull("nothing that was read is kept", asker.asking)
+        assertTrue(asker.lights.isEmpty() && asker.word.isEmpty())
+    }
 }

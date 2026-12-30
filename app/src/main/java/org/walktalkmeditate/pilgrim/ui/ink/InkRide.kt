@@ -23,8 +23,10 @@ import androidx.compose.runtime.withFrameNanos
 import kotlin.math.abs
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.walktalkmeditate.pilgrim.core.ink.InkWay
 
 /** The two places where the land comes to rest. */
@@ -57,6 +59,8 @@ internal class InkRide(
     private val isStill: Boolean,
     private val under: InkUnderWay = InkUnderWay(),
 ) {
+    /** Whether the land that can be seen is there. */
+    var isPainted: () -> Boolean = { true }
     val mist get() = under.mist
     var isRiding by under::isRiding
         private set
@@ -116,6 +120,8 @@ internal class InkRide(
                 below < first -> list.scrollToItem(1, below)
                 else -> list.scrollToItem(2 + (below - first) / page, (below - first) % page)
             }
+            // Far away nothing may be painted yet, and there would be only bare paper behind the mist.
+            withTimeoutOrNull(2_500) { while (!isPainted()) delay(50) }
             mist.animateTo(0f, tween(450))
         } finally {
             if (mist.value > 0f) withContext(NonCancellable) { mist.snapTo(0f) }

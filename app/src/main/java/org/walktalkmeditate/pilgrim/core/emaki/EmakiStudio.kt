@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.core.ink.InkFloatingLantern
+import org.walktalkmeditate.pilgrim.core.ink.InkHangingLantern
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeScene
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPainter
@@ -299,6 +300,15 @@ internal class EmakiStudio(
     suspend fun branch(season: InkBranch.Season, isNight: Boolean): InkBranch.Picture? = atWork {
         try {
             sources.paintBranch(season, isNight)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    /** The paper lantern on the branch, by day and lit. */
+    suspend fun hangingLantern(): Pair<Bitmap, Bitmap>? = atWork {
+        try {
+            InkHangingLantern.paint(isLit = false) to InkHangingLantern.paint(isLit = true)
         } catch (_: OutOfMemoryError) {
             null
         }
