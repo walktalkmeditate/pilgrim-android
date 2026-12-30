@@ -192,12 +192,29 @@ internal class InkHomeShelf(private val folder: File) {
 
     fun keep(bytes: ByteArray, file: File) = file.writeWhole(bytes)
 
+    /** The steps of the walker side by side, for the wallpaper. */
+    fun steps(paper: String, isNight: Boolean) = File(figures, "steps_${paper}_${if (isNight) "night" else "day"}.png")
+
+    // The wallpaper
+
+    private val walls = File(folder, "Wall")
+
+    /** One file for the picture and what it shows, so that neither is ever there without the other. */
+    fun wall(tall: Int) = File(walls, "$tall")
+
+    /** A phone that folds or is turned has two screens. What was painted for any other is no longer looked at. */
+    fun keepWall(bytes: ByteArray, tall: Int) {
+        wall(tall).writeWhole(bytes)
+        walls.listFiles().orEmpty().sortedByDescending { it.lastModified() }.filter { it.name != "$tall" }.drop(1).forEach(::remove)
+    }
+
     /** Pictures of a land that is no longer this one. */
     fun tidy(land: String) = names.filter { !it.startsWith("${land}_") }.forEach { remove(File(lands, it)) }
 
     /** Whatever shows a route. */
     fun forget() {
         remove(lands)
+        remove(walls)
         change { it.copy(land = "", lanterns = emptyMap(), latitude = null, longitude = null) }
     }
 

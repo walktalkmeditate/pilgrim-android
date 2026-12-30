@@ -72,7 +72,7 @@ internal fun InkPainter.paint(today: InkToday, window: Int, isWanted: () -> Bool
     stage.veiled(if (isDark) NIGHT_WATER else land) { stage.paintWater(today, tone = if (isDark) 0.75 else 0.95) }
     stage.veiled(land) { stage.paintLowLand(today) }
     stage.veiled(if (isDark) NIGHT_TRAIL else land) { stage.paintTrail(today, tone = if (isDark) 0.45 else 0.75) }
-    canvas.quiet(today, land)
+    if (today.room.hasChoices) canvas.quiet(today, land)
     stage.paintMarks(today, land)
     stage.paintMode(today, land, light = if (isDark) NIGHT_WATER else land)
     val image = canvas.image() ?: return null

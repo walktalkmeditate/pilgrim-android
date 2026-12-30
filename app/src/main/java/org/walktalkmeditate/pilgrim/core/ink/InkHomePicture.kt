@@ -22,6 +22,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiPoint
 
 /**
  * Path as the home screen shows it, in one bitmap: the land in its light, and
@@ -143,23 +144,24 @@ private fun Canvas.drawInkMoon(image: Bitmap, moon: InkHomeSize.Moon, moment: In
 
 /** Away from here, along the trail, and smaller the farther they are. */
 private fun Canvas.drawInkFootprints(window: InkHomeWindow, isDark: Boolean) {
-    val half = window.size.trailWidth
     for (step in 0 until 9) {
         val part = window.part(0.12 + 0.075 * step)
-        val here = window.size.trail(part)
-        val next = window.size.trail(part + 0.02)
-        val near = part.pow(0.8)
-        val side = if (step % 2 == 0) 1 else -1
-        val x = (here.x + side * half * 0.42 * (0.25 + near)).toFloat()
-        val y = here.y.toFloat()
-        val wide = (half * 0.5 * (0.3 + near) / 2).toFloat()
-        val long = (half * 0.95 * (0.3 + near) / 2).toFloat()
-        save()
-        rotate(Math.toDegrees(atan2(next.y - here.y, next.x - here.x) + PI / 2).toFloat(), x, y)
-        drawOval(RectF(x - wide, y - long, x + wide, y + long), Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isDark) Color.WHITE else Color.rgb(61, 69, 84)
-            alpha = (255 * min(1.0, 0.25 + 0.4 * near)).toInt()
-        })
-        restore()
+        drawInkFootprint(step, window.size.trail(part), window.size.trail(part + 0.02), window.size.trailWidth, near = part.pow(0.8), isDark)
     }
+}
+
+/** One of a pair, on the way from [here] to [next]. [near] is 1 where the trail leaves the picture, and it is [half] of itself wide there. */
+internal fun Canvas.drawInkFootprint(step: Int, here: EmakiPoint, next: EmakiPoint, half: Double, near: Double, isDark: Boolean) {
+    val side = if (step % 2 == 0) 1 else -1
+    val x = (here.x + side * half * 0.42 * (0.25 + near)).toFloat()
+    val y = here.y.toFloat()
+    val wide = (half * 0.5 * (0.3 + near) / 2).toFloat()
+    val long = (half * 0.95 * (0.3 + near) / 2).toFloat()
+    save()
+    rotate(Math.toDegrees(atan2(next.y - here.y, next.x - here.x) + PI / 2).toFloat(), x, y)
+    drawOval(RectF(x - wide, y - long, x + wide, y + long), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (isDark) Color.WHITE else Color.rgb(61, 69, 84)
+        alpha = (255 * min(1.0, 0.25 + 0.4 * near)).toInt()
+    })
+    restore()
 }

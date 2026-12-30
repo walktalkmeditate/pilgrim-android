@@ -13,6 +13,7 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiShelf
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeShelf
+import org.walktalkmeditate.pilgrim.core.ink.InkWallKeeper
 import org.walktalkmeditate.pilgrim.widget.InkHomeHours
 import org.walktalkmeditate.pilgrim.widget.InkHomeWidget
 
@@ -28,6 +29,11 @@ internal object InkHomeModule {
     @Singleton
     fun provideKeeper(@ApplicationContext context: Context, shelf: EmakiShelf, studio: EmakiStudio, hours: InkHomeHours) =
         InkHomeKeeper(shelf, studio, sizes = { InkHomeWidget.placed(context) }, reload = { InkHomeWidget.reload(context, hours) })
+
+    /** One for the wallpaper and its preview, so that they read the walks once. */
+    @Provides
+    @Singleton
+    fun provideWallKeeper(shelf: EmakiShelf, studio: EmakiStudio) = InkWallKeeper(shelf, studio)
 
     @Provides
     fun provideWidget(@ApplicationContext context: Context, keeper: InkHomeKeeper, hours: InkHomeHours) = InkHomeWidget(context, keeper, hours)

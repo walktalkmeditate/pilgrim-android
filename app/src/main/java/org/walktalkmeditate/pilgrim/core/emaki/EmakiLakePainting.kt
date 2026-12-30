@@ -44,12 +44,7 @@ internal fun EmakiStage.paintLake(
     tone: Double = 1.0,
 ): EmakiLake {
     val scale = width / 420
-    val halfWidth = if (walk.isLoop) null else width * 0.06
-    val outline = if (halfWidth != null) {
-        middleLine(walk.route, x, y, width - 2 * halfWidth, tilt)
-    } else {
-        shore(walk.route, x, y, width, tilt)
-    }
+    val (outline, halfWidth) = lakeOutline(walk, x, y, width, tilt)
     val frame = EmakiCanvas.Box(x - width / 2, y - width * tilt / 2, x + width / 2, y + width * tilt / 2)
     val line = measureShore(outline, halfWidth, frame, scale)
     val canvas = this.canvas
@@ -102,6 +97,13 @@ internal fun EmakiStage.paintLake(
         val place = line.place(column, row)
         line.isWater[place] && line.distance[place] > 9 * scale
     }
+}
+
+/** The shore of round water, or the middle of narrow water and how far its shore is from there. */
+internal fun lakeOutline(walk: EmakiMonth.Walk, x: Double, y: Double, width: Double, tilt: Double): Pair<List<EmakiPoint>, Double?> {
+    if (walk.isLoop) return shore(walk.route, x, y, width, tilt) to null
+    val halfWidth = width * 0.06
+    return middleLine(walk.route, x, y, width - 2 * halfWidth, tilt) to halfWidth
 }
 
 /** Whether a point is on the water and at least this far from its shore. */
