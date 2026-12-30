@@ -28,7 +28,7 @@ internal class InkWallPainting(val image: Bitmap, val today: InkToday, val land:
 /** One moment of the wallpaper. */
 internal class InkWallMoment(
     val top: Double, val page: Double, val shown: Double, val walker: InkHomeMoment.Walker, val hasLantern: Boolean, val feet: Double, val picture: Int,
-    val lit: Double, val ring: Pair<EmakiPoint, InkBreath.Ring>?, val unrest: Double, val time: Double,
+    val lit: Double, val ring: Pair<EmakiPoint, InkBreath.Ring>?, val unrest: Double, val time: Double, val air: Double = 0.0,
 )
 
 /**

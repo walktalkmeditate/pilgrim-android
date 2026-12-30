@@ -228,9 +228,17 @@ internal class InkWallMotion {
 
     /** The phone saves its battery, or its animations are removed. Everything is at its end then. */
     var isStill = false
+        set(value) {
+            field = value
+            // For good, or it would be there again all at once when the phone is plugged in.
+            if (value) air = NOTHING
+        }
 
     /** Whether anything has steps to take or water to float on. After dark and during a walk mostly nothing does. */
     var isLively = true
+
+    /** Whether the painting that is shown has anything in its air. Between the seasons it is clear. */
+    var hasAir = false
 
     /** The phone is locked, and nobody has come in yet. */
     var isWaiting = false
@@ -240,6 +248,7 @@ internal class InkWallMotion {
     private var walk = InkSpan(1.0, 1.0)
     private var fade = InkSpan(1.0, 1.0)
     private var light = InkSpan(0.0, 0.0)
+    private var air = NOTHING
     private var touched: Ring? = null
 
     /** When they stood still last. */
@@ -261,8 +270,10 @@ internal class InkWallMotion {
             hasSlept -> InkSpan(0.0, 1.0, time, RIDE)
             else -> LAND
         }
-        // Coming back from an app every few seconds they are not on their way every time.
-        if (isWaiting) walk = InkSpan(0.0, 0.0) else if (hasSlept || isPreview || time - rested > PATIENCE) step(if (isPreview) time + PREVIEW else time)
+        // Coming back from an app every few seconds they are not on their way every time, and the air is not moved every time.
+        val isFresh = hasSlept || isPreview || time - rested > PATIENCE
+        if (isWaiting) walk = InkSpan(0.0, 0.0) else if (isFresh) step(if (isPreview) time + PREVIEW else time)
+        if (isFresh) blow(time)
     }
 
     /** Somebody has come in. Heard of in several ways, and only the first counts. */
@@ -271,6 +282,7 @@ internal class InkWallMotion {
         isWaiting = false
         if (behind == Behind.BOTH) ride = InkSpan(0.0, 1.0, time, RIDE)
         step(time)
+        if (!goes(air, time)) blow(time)
     }
 
     fun lock() {
@@ -294,6 +306,10 @@ internal class InkWallMotion {
         rested = walk.end
     }
 
+    private fun blow(time: Double) {
+        if (!isStill) air = InkSpan(0.0, AIR, time, AIR)
+    }
+
     fun touch(at: EmakiPoint, time: Double) {
         if (!isStill && !isWaiting) touched = Ring(at, time)
     }
@@ -301,6 +317,8 @@ internal class InkWallMotion {
     /** Another painting comes up through the one before, or out of the paper. */
     fun come(time: Double, isFirst: Boolean) {
         fade = InkSpan(0.0, 1.0, time, if (isFirst) FIRST else FADE)
+        // Until now there was nothing for it to move over.
+        if (isFirst && goes(air, time)) blow(time)
     }
 
     fun light(isLit: Boolean, time: Double) {
@@ -314,6 +332,7 @@ internal class InkWallMotion {
         walk = InkSpan(1.0, 1.0)
         fade = LAND
         light = InkSpan(light.to, light.to)
+        air = NOTHING
         touched = null
     }
 
@@ -333,9 +352,15 @@ internal class InkWallMotion {
     /** How much whatever floats goes up and down. It comes to rest with everything else. */
     fun unrest(time: Double): Double = if (isStill) 0.0 else max(0.0, min(1.0, min(time - walk.began, walk.end - time) * 2))
 
+    /** How much of the air of the season is to be seen, from nothing at 0 to all of it at 1. */
+    fun air(time: Double): Double = if (goes(air, time)) clamp(min(air.at(time), (air.end - time) / 2)) else 0.0
+
     fun isRiding(time: Double): Boolean = !isStill && goes(ride, time)
 
-    fun isMoving(time: Double): Boolean =
+    fun isMoving(time: Double): Boolean = isBusy(time) || hasAir && goes(air, time)
+
+    /** Something other than the air is on its way. */
+    fun isBusy(time: Double): Boolean =
         !isStill && (goes(ride, time) || isLively && goes(walk, time) || goes(fade, time) || goes(light, time) || touched?.let { time < it.began + RING } == true)
 
     private fun goes(span: InkSpan, time: Double) = span.lasts > 0 && time < span.end
@@ -350,10 +375,14 @@ internal class InkWallMotion {
         const val FIRST = 0.4
         const val LIGHT = 0.8
 
+        /** A second to come in, and two to go. */
+        const val AIR = 8.0
+
         /** Four steps. */
         private const val PICTURES = 16
         private const val PATIENCE = 60.0
         private val SKY = InkSpan(0.0, 0.0)
         private val LAND = InkSpan(1.0, 1.0)
+        private val NOTHING = InkSpan(0.0, 0.0)
     }
 }

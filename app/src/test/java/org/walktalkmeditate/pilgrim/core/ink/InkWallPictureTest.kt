@@ -29,6 +29,7 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiPoint
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiRoll
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWishes
+import org.walktalkmeditate.pilgrim.wallpaper.InkWallAir
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -69,18 +70,19 @@ class InkWallPictureTest {
 
     private fun draw(
         page: InkWallPage, painting: InkWallPainting, figures: InkWallFigures, hour: Double, down: Double = 1.0, valley: Double = 0.5, since: Instant? = null, isLit: Boolean = false,
-        ring: Double? = null, lantern: Boolean = false,
+        ring: Double? = null, lantern: Boolean = false, air: Double = 0.0,
     ): Bitmap {
         val picture = InkWallPicture(page, painting)
         val day = painting.land.moment(at(hour), since, ZoneOffset.UTC)
         val moment = InkWallMoment(
             page.top(down), valley, 1.0, day.walker, lantern, feet = (day.walker as? InkHomeMoment.Walker.Walking)?.let { picture.places.feet(it.part) } ?: 0.0, picture = 0,
-            lit = if (isLit) 1.0 else 0.0, ring = ring?.let { part -> picture.water?.let { it.middle to checkNotNull(InkBreath.Ring.at(part)) } }, unrest = 0.0, time = 0.0,
+            lit = if (isLit) 1.0 else 0.0, ring = ring?.let { part -> picture.water?.let { it.middle to checkNotNull(InkBreath.Ring.at(part)) } }, unrest = 0.0, time = 4321.0, air = air,
         )
         val out = Bitmap.createBitmap(page.wide, page.high, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         picture.drawLand(canvas, moment, 1.0)
         picture.drawLife(canvas, moment, figures)
+        InkWallAir.of(painting.today, page.unit)?.draw(canvas, page, moment, air)
         return out
     }
 
@@ -120,6 +122,25 @@ class InkWallPictureTest {
             for ((view, down) in listOf("lock" to 0.0, "home" to 1.0)) keep(draw(shape, painting, figures, 13.0, down), "$name-$view")
         }
         keep(draw(page, painting(page, InkPaper.LIGHT, 13.0, InkWallLand.of(null, null, now, ZoneOffset.UTC)), figures, 13.0), "bare-home")
+    }
+
+    @Test
+    fun `the air of every season`() {
+        val page = InkWallPage(1440, 3168)
+        val days = listOf(Triple("snow", 5.0, null), Triple("petals", 100.0, null), Triple("summer", 200.0, null), Triple("leaves", 300.0, null), Triple("rain", 257.0, InkToday.Weather.RAIN))
+        for ((name, day, weather) in days) for ((light, hour) in listOf("day" to 13.0, "night" to 21.0)) {
+            val land = land.copy(dayOfYear = day, weather = weather, weatherUntil = Long.MAX_VALUE)
+            val painting = painting(page, InkPaper.LIGHT, hour, land)
+            val figures = figures(InkPaper.LIGHT, painting.today.night > 0.5)
+            for ((view, down) in listOf("lock" to 0.0, "home" to 1.0)) {
+                val still = draw(page, painting, figures, hour, down)
+                val moving = draw(page, painting, figures, hour, down, air = 1.0)
+                keep(moving, "air-$name-$light-$view")
+                val (before, after) = listOf(still, moving).map { image -> IntArray(page.wide * page.high).also { image.getPixels(it, 0, page.wide, 0, 0, page.wide, page.high) } }
+                val covered = before.indices.count { before[it] != after[it] } / before.size.toDouble()
+                assertTrue("$name $light $view $covered", covered in 0.0003..0.05)
+            }
+        }
     }
 
     /** Black below everything, so that whatever is not painted can be seen. */

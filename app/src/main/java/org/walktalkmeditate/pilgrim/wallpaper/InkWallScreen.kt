@@ -74,6 +74,10 @@ internal class InkWallScreen(
     private var paper = InkPaper.LIGHT
     private var shown: InkWallPicture? = null
     private var before: InkWallPicture? = null
+
+    /** What moves over each of the two. */
+    private var air: InkWallAir? = null
+    private var airBefore: InkWallAir? = null
     private var figures: InkWallFigures? = null
     private var figuresFor: Pair<InkPaper, Boolean>? = null
     private var day: InkHomeMoment? = null
@@ -117,8 +121,8 @@ internal class InkWallScreen(
         if (page == old) return
         // On another page the painting is another. On the same it only lies elsewhere on the screen.
         val painting = shown?.painting?.takeIf { old?.room == page.room }
-        before = null
-        shown = painting?.let { InkWallPicture(page, it) }
+        passBefore()
+        take(page, painting)
         pages.value = page
         redraw()
     }
@@ -146,7 +150,7 @@ internal class InkWallScreen(
         isAsked = false
         glass.rest()
         motion.hide()
-        before = null
+        passBefore()
     }
 
     fun unlock() = act { motion.unlock(it) }
@@ -194,7 +198,7 @@ internal class InkWallScreen(
         if (!isVisible) return
         val time = clock()
         val page = pages.value ?: return
-        if (motion.shown(time) >= 1) before = null
+        if (motion.shown(time) >= 1) passBefore()
         val picture = shown
         glass.draw { canvas ->
             canvas.drawColor(InkWallPicture.paper(paper))
@@ -203,9 +207,17 @@ internal class InkWallScreen(
                 before?.drawLand(canvas, moment, 1.0)
                 picture.drawLand(canvas, moment, moment.shown)
                 picture.drawLife(canvas, moment, figures)
+                if (moment.air > 0) drawAir(canvas, page, moment)
             }
         }
         if (motion.isMoving(time)) ask(if (motion.isRiding(time)) 0 else SLOW)
+    }
+
+    /** Above everything else. By another light another air comes with the painting it belongs to. */
+    private fun drawAir(canvas: Canvas, page: InkWallPage, moment: InkWallMoment) {
+        val isSame = air === airBefore
+        if (!isSame) airBefore?.draw(canvas, page, moment, moment.air * (1 - moment.shown))
+        air?.draw(canvas, page, moment, moment.air * (if (isSame) 1.0 else moment.shown))
     }
 
     private fun moment(page: InkWallPage, time: Double): InkWallMoment {
@@ -213,6 +225,7 @@ internal class InkWallScreen(
         return InkWallMoment(
             top = page.top(motion.down(time)), page = valley(), shown = motion.shown(time), walker = day?.walker ?: InkHomeMoment.Walker.Away, hasLantern = day?.lantern != null,
             feet = from + (feet - from) * motion.steps(time), picture = motion.picture(time), lit = motion.lit(time), ring = motion.ring(time), unrest = motion.unrest(time), time = time,
+            air = motion.air(time),
         )
     }
 
@@ -242,7 +255,7 @@ internal class InkWallScreen(
         val hasMoved = next != feet
         if (isFirst || motion.isWaiting || before?.walker !is InkHomeMoment.Walker.Walking) {
             from = next - picture.places.steps(next)
-        } else if (hasMoved && !motion.isMoving(time)) {
+        } else if (hasMoved && !motion.isBusy(time)) {
             // The hour has changed before somebody's eyes.
             from = feet
             motion.step(time)
@@ -306,14 +319,16 @@ internal class InkWallScreen(
     private suspend fun show(page: InkWallPage, painting: InkWallPainting) {
         val last = shown
         val isSame = last?.painting?.image === painting.image
-        val next = InkWallPicture(page, painting)
         val colors = if (isSame) colors else withContext(Dispatchers.Default) { WallpaperColors.fromBitmap(InkWallPicture.small(page, painting.image)) }
         if (pages.value != page) return
         if (!isSame) {
-            before = last?.takeUnless { motion.isStill }
+            if (!motion.isStill) {
+                before = last
+                airBefore = air
+            }
             motion.come(clock(), isFirst = last == null)
         }
-        shown = next
+        take(page, painting)
         paper = painting.today.paper
         // Whoever is choosing it has looked at bare paper until now.
         if (last == null && isPreview) motion.show(clock(), isLocked = false, hasSlept = true, InkWallMotion.Behind.BOTH, isPreview = true)
@@ -325,9 +340,22 @@ internal class InkWallScreen(
         }
     }
 
+    private fun take(page: InkWallPage, painting: InkWallPainting?) {
+        shown = painting?.let { InkWallPicture(page, it) }
+        air = painting?.let { InkWallAir.of(it.today, page.unit, air) }
+        motion.hasAir = air != null
+    }
+
+    private fun passBefore() {
+        before = null
+        airBefore = null
+    }
+
     private fun drop() {
         shown = null
-        before = null
+        air = null
+        motion.hasAir = false
+        passBefore()
         colors = null
         day = null
     }

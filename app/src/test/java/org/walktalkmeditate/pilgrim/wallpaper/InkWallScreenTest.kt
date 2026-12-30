@@ -18,7 +18,9 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -34,6 +36,7 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
 import org.walktalkmeditate.pilgrim.core.ink.InkToday
 import org.walktalkmeditate.pilgrim.core.ink.InkWallKeeper
+import org.walktalkmeditate.pilgrim.core.ink.InkWallLand
 import org.walktalkmeditate.pilgrim.core.ink.InkWallMotion.Behind
 import org.walktalkmeditate.pilgrim.core.ink.InkWallPage
 
@@ -143,8 +146,18 @@ class InkWallScreenTest {
     /** Painted, and everything has come to rest. */
     private suspend fun InkWallScreen.settled(change: InkWallScreen.() -> Unit = { show() }) {
         ready { change() }
-        pass(5.0)
+        pass(9.0)
     }
+
+    /** Between two seasons nothing is in the air. */
+    private val clear: Instant by lazy {
+        (300..400).map { EmakiWalks.hour(12.0, day = 5, moon = it) }.first {
+            val land = InkWallLand.of(null, null, it, ZoneOffset.UTC)
+            land.today(InkWallPage(90, 198).room, InkPaper.LIGHT, land.hour(it, ZoneOffset.UTC)).air == null
+        }
+    }
+
+    private fun pixels() = IntArray(90 * 198).also { glass.image.getPixels(it, 0, 90, 0, 0, 90, 198) }
 
     @Test
     fun `hidden it draws nothing, whatever happens`() = test { screen ->
@@ -172,7 +185,8 @@ class InkWallScreenTest {
     }
 
     @Test
-    fun `two seconds after waking all is still`() = test { screen ->
+    fun `between the seasons all is still two seconds after waking`() = test { screen ->
+        now = clear
         screen.settled()
         screen.hide()
         ready { screen.show(isLocked = false, hasSlept = true) }
@@ -183,7 +197,105 @@ class InkWallScreenTest {
     }
 
     @Test
+    fun `eight seconds of air after waking, thirty frames a second and then none`() = test { screen ->
+        screen.settled()
+        screen.hide()
+        ready { screen.show(isLocked = false, hasSlept = true) }
+        screen.pass(2.0)
+        val moving = screen.pass(1.0)
+        assertTrue("$moving", moving in 28..36)
+        val during = pixels()
+        assertTrue(screen.pass(4.9) > 130)
+        screen.pass(0.2)
+        assertNull("no frame is asked for", glass.asked)
+        assertEquals(0, screen.pass(3600.0))
+        val after = pixels()
+        assertFalse("it was seen", during.contentEquals(after))
+        screen.frame()
+        assertTrue("and nothing of it stays", after.contentEquals(pixels()))
+    }
+
+    @Test
+    fun `it snows on the lock screen and goes on through the way down`() = test { screen ->
+        screen.settled()
+        screen.hide()
+        ready { screen.show(isLocked = true, hasSlept = true) }
+        assertTrue(screen.pass(3.0) > 80)
+        screen.unlock()
+        assertTrue(screen.pass(4.9) > 130)
+        screen.pass(0.2)
+        assertNull(glass.asked)
+    }
+
+    @Test
+    fun `behind an app the air is gone at once and is not back within the minute`() = test { screen ->
+        screen.settled()
+        time += 100
+        ready {
+            screen.hide()
+            screen.show()
+        }
+        assertTrue(screen.pass(3.0) > 80)
+        screen.hide()
+        assertNull(glass.asked)
+        val before = glass.frames
+        ready { screen.show() }
+        screen.pass(9.0)
+        assertTrue("${glass.frames - before}", glass.frames - before <= 2)
+    }
+
+    @Test
+    fun `a touch on the water adds no frame at the end`() = test { screen ->
+        screen.settled()
+        screen.hide()
+        ready { screen.show(isLocked = false, hasSlept = true) }
+        screen.pass(3.0)
+        screen.touch(63f, 80f)
+        screen.pass(5.1)
+        assertNull(glass.asked)
+    }
+
+    @Test
+    fun `whoever is choosing it sees the air too`() = test { screen ->
+        ready { screen.show(isPreview = true) }
+        assertTrue(screen.pass(7.9) > 200)
+        screen.pass(0.2)
+        assertNull(glass.asked)
+    }
+
+    @Test
+    fun `without a painting no frame is spent on the air`() = test { screen ->
+        fakes.fails = true
+        ready { screen.show(isLocked = true, hasSlept = true) }
+        assertTrue(screen.pass(9.0) <= 1)
+    }
+
+    /** The phone was put down by day and wakes in the evening. */
+    @Test
+    fun `another light brings its own air, and the one before fades with its painting`() = test { screen ->
+        fun air(name: String) = ReflectionHelpers.getField<Any?>(screen, name)
+        screen.settled()
+        val day = air("air")
+        screen.hide()
+        now = EmakiWalks.hour(21.0, day = 5, moon = 334)
+        ready { screen.show(isLocked = false, hasSlept = true) }
+        assertSame(day, air("airBefore"))
+        assertNotSame(day, air("air"))
+        screen.pass(1.6)
+        assertNull(air("airBefore"))
+    }
+
+    @Test
+    fun `closed it lets go of its small pictures`() = test { screen ->
+        screen.settled()
+        assertNotNull(ReflectionHelpers.getField<Any?>(screen, "air"))
+        screen.close()
+        assertNull(ReflectionHelpers.getField<Any?>(screen, "air"))
+    }
+
+    @Test
     fun `locked it waits without a frame, and unlocked it comes down`() = test { screen ->
+        now = clear
         screen.settled { show(isLocked = true, hasSlept = true) }
         assertTrue(screen.isWaiting)
         assertEquals(0, screen.pass(600.0))
@@ -263,7 +375,7 @@ class InkWallScreenTest {
 
     @Test
     fun `sitting by the water after dark nobody has steps to take`() = test { screen ->
-        now = EmakiWalks.hour(21.0, day = 5, moon = 334)
+        now = clear.plusSeconds(9 * 3600)
         screen.settled()
         screen.hide()
         time += 3600

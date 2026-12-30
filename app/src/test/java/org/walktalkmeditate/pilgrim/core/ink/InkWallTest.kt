@@ -299,6 +299,96 @@ class InkWallTest {
     }
 
     @Test
+    fun `the air comes in, stays a while and fades before the frames end`() {
+        motion.hasAir = true
+        motion.show(100.0, isLocked = true, hasSlept = true, Behind.BOTH)
+        assertEquals(listOf(0.0, 0.5, 1.0, 1.0, 0.5, 0.0), listOf(100.0, 100.5, 101.0, 106.0, 107.0, 108.0).map(motion::air))
+        assertEquals(108.0, end(100.0), 0.02)
+        assertEquals(0.0, motion.air(5000.0), 0.0)
+    }
+
+    @Test
+    fun `the air goes on through the way down and does not begin again`() {
+        motion.hasAir = true
+        motion.show(0.0, isLocked = true, hasSlept = true, Behind.BOTH)
+        motion.unlock(3.0)
+        assertEquals(1.0, motion.air(3.0), 0.0)
+        assertEquals(8.0, end(3.0), 0.02)
+    }
+
+    @Test
+    fun `whoever looked at the lock screen for long comes in with new air`() {
+        motion.hasAir = true
+        motion.show(0.0, isLocked = true, hasSlept = true, Behind.BOTH)
+        motion.unlock(300.0)
+        assertEquals(1.0, motion.air(303.0), 0.0)
+        assertEquals(308.0, end(300.0), 0.02)
+    }
+
+    @Test
+    fun `coming back from an app the air moves only after a minute`() {
+        motion.hasAir = true
+        motion.show(0.0, isLocked = false, hasSlept = true, Behind.BOTH)
+        motion.hide()
+        assertEquals("behind an app there is none", 0.0, motion.air(3.0), 0.0)
+        motion.show(3.0, isLocked = false, hasSlept = false, Behind.BOTH)
+        assertEquals(0.0, motion.air(5.0), 0.0)
+        assertFalse(motion.isMoving(3.0))
+        motion.hide()
+        motion.show(90.0, isLocked = false, hasSlept = false, Behind.BOTH)
+        assertEquals(1.0, motion.air(92.0), 0.0)
+        motion.hide()
+        motion.show(95.0, isLocked = false, hasSlept = true, Behind.BOTH)
+        assertEquals("a phone that wakes does not wait for the minute", 1.0, motion.air(97.0), 0.0)
+    }
+
+    @Test
+    fun `without movement there is no air, and it does not come back in the middle`() {
+        motion.hasAir = true
+        motion.isStill = true
+        motion.show(0.0, isLocked = false, hasSlept = true, Behind.BOTH)
+        motion.isStill = false
+        assertEquals(0.0, motion.air(3.0), 0.0)
+        motion.show(200.0, isLocked = false, hasSlept = true, Behind.BOTH)
+        assertEquals(1.0, motion.air(203.0), 0.0)
+        motion.isStill = true
+        assertEquals(0.0, motion.air(203.0), 0.0)
+        assertFalse(motion.isMoving(203.0))
+        motion.isStill = false
+        assertEquals(0.0, motion.air(204.0), 0.0)
+    }
+
+    @Test
+    fun `a touch does not prolong the air`() {
+        motion.hasAir = true
+        motion.show(0.0, isLocked = false, hasSlept = true, Behind.BOTH)
+        motion.touch(EmakiPoint(1.0, 1.0), 7.0)
+        assertEquals(0.5, motion.air(7.0), 0.0)
+        assertEquals(0.0, motion.air(8.0), 0.0)
+        assertEquals("and the ring goes to its own end", 10.0, end(7.0), 0.02)
+    }
+
+    @Test
+    fun `clear air asks for no frame`() {
+        motion.show(0.0, isLocked = true, hasSlept = true, Behind.BOTH)
+        assertFalse(motion.isMoving(3.0))
+    }
+
+    /** A new process may have to paint first, and nobody has seen the air until then. */
+    @Test
+    fun `the air waits for the first painting`() {
+        motion.show(0.0, isLocked = true, hasSlept = true, Behind.BOTH)
+        motion.hasAir = true
+        motion.come(4.0, isFirst = true)
+        assertEquals(0.0, motion.air(4.0), 0.0)
+        assertEquals(12.0, end(4.0), 0.02)
+        motion.come(6.0, isFirst = false)
+        assertEquals("another light is no reason", 12.0, end(6.0), 0.02)
+        motion.come(20.0, isFirst = true)
+        assertEquals(0.0, motion.air(22.0), 0.0)
+    }
+
+    @Test
     fun `with nobody on their way there is nothing to draw`() {
         motion.isLively = false
         motion.show(0.0, isLocked = false, hasSlept = false, Behind.BOTH)
