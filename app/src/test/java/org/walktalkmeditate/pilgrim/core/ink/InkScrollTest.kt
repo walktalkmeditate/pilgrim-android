@@ -100,6 +100,18 @@ class InkScrollTest {
     }
 
     @Test
+    fun `whoever sits down close to the gate or a clearing is left in peace`() {
+        for ((kind, change) in listOf<Pair<Kind, Numbers.() -> Numbers>>(Kind.GATE to { copy(honor = honor(500)) }, Kind.CLEARING to { copy(seek = seek(500)) })) {
+            val scroll = InkScroll(seed = 7, isImperial = false)
+            assertEquals(kind, scroll.next(numbers(3500, change)).kind)
+            val seated = List(5) { scroll.next(numbers(3500) { change().copy(isMeditating = true) }) }
+            assertEquals("$kind", listOf(Kind.WATER), seated.map { it.kind }.distinct())
+            assertEquals("it does not roll while they sit", 1, seated.map { it.turn }.distinct().size)
+            assertEquals("and then it is there again", kind, scroll.next(numbers(3510, change)).kind)
+        }
+    }
+
+    @Test
     fun `where they spoke a light stays`() {
         val scroll = InkScroll(seed = 7, isImperial = false)
         scroll.walk(to = 1200)

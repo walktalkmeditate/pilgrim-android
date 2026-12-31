@@ -99,8 +99,12 @@ internal class InkScroll(seed: Int, isImperial: Boolean) {
         } else {
             numbers.seek != null && numbers.seek.distanceBucketMeters < 1000
         }
-        else -> special(numbers) == null && (numbers.meters / unit).toInt() == stretch
+        // The gate and the clearing wait until whoever sits by the water gets up.
+        Kind.WATER -> numbers.isMeditating || isSameStretch(numbers)
+        else -> isSameStretch(numbers)
     }
+
+    private fun isSameStretch(numbers: Numbers) = special(numbers) == null && (numbers.meters / unit).toInt() == stretch
 
     private fun special(numbers: Numbers): Kind? = when {
         numbers.honor != null && !numbers.honor.isArrived && numbers.honor.distanceRemainingBucketMeters < unit -> Kind.GATE
