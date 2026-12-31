@@ -265,6 +265,7 @@ internal fun InkWorldScreen(
         stroller.ground = land?.let { InkGround(it, way, ride, unitPx) }
         // Pictures stop with the screen, and a voice would go on without them.
         LifecycleResumeEffect(stroller) { onPauseOrDispose { stroller.stop() } }
+        val focus = LocalFocusManager.current
         val asker = remember(stroller) {
             InkAsker(scope, stroller, before = viewModel.asked).also { asker ->
                 asker.read = viewModel::said
@@ -363,6 +364,8 @@ internal fun InkWorldScreen(
         }
         Box(
             Modifier.fillMaxSize().touched(isTouched).held(stroller)
+                // On a small screen the keyboard covers the lantern, and whoever touches the land wants to see it.
+                .pointerInput(asker) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); if (asker.isDusk) focus.clearFocus() } }
                 .pinched {
                     // Whoever steps back far enough sees the whole year.
                     if (land != null && ride.position >= way.journal * 0.9) {
@@ -386,7 +389,6 @@ internal fun InkWorldScreen(
             val isDarkening by remember { derivedStateOf { dusk.value > 0 } }
             if (isDarkening) InkDusk(paper) { dusk.value }
             InkWalkerView(path, land, way, steps, beat, { ride.position }, unitPx, dusk = { dusk.value })
-            val focus = LocalFocusManager.current
             InkLamps(asker, stroller, unit, clock, bar) { uuid ->
                 focus.clearFocus()
                 touches.dispatch(HapticEvent.LightDot(0))
