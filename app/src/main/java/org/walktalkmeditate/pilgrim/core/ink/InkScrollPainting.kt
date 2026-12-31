@@ -61,7 +61,7 @@ internal fun InkPainter.paint(scene: InkScrollScene, isWanted: () -> Boolean = {
     canvas.fill(PAPER)
     stage.ground = EmakiGround.on(today.dayOfYear)
     canvas.paintSky(today)
-    stage.paintRange(scene, snow = if (hasSnow(today)) 0.75 else 0.0)
+    stage.paintRange(scene, snow = if (hasSnow(today)) 0.75 else 0.0, isLow = today.paper != InkPaper.LIGHT)
     canvas.darken(today)
     stage.paintThings(scene, land, light, isNight)
     stage.veiled(if (isNight) NIGHT_TRAIL else land) { stage.paintTrail(scene, today.night, tone = if (isNight) 0.5 else 0.8) }
@@ -75,12 +75,12 @@ internal fun InkPainter.paint(scene: InkScrollScene, isWanted: () -> Boolean = {
     return whole?.let { image -> Bitmap.createBitmap(image, 0, 0, EmakiCanvas.WIDTH, InkScrollScene.TALL).also { image.recycle() } }
 }
 
-/** Other mountains in every scene. */
-private fun EmakiStage.paintRange(scene: InkScrollScene, snow: Double) {
+/** Other mountains in every scene. On dark paper all that is within the moon stays as light as it is, so there they are low beneath it. */
+private fun EmakiStage.paintRange(scene: InkScrollScene, snow: Double, isLow: Boolean) {
     val far = InkScrollScene.HORIZON
     val n = scene.kind.ordinal.toDouble()
     paintRidge(120 + n * 47, 330.0, 105 + n * 7, far + 8, seed = 8.7 + n * 3.1, tone = 0.34, sharp = 1.3, mist = 1.2, snow = snow)
-    paintRidge(880 - n * 40, 360.0, 118 - n * 7, far + 10, seed = 2.1 + n * 2.3, tone = 0.38, sharp = 1.7, mist = 1.2, snow = snow)
+    paintRidge(880 - n * 40, 360.0, if (isLow) 34.0 else 118 - n * 7, far + 10, seed = 2.1 + n * 2.3, tone = 0.38, sharp = 1.7, mist = 1.2, snow = snow)
     paintRidge(500 + n * 20, 300.0, 54.0, far + 12, seed = 5.4 + n, tone = 0.36, sharp = 1.3, mist = 1.2, snow = snow)
     paintRidge(40 + n * 50, 330.0, 78.0, far + 44, seed = 21.3 + n * 4, tone = 0.62, snow = snow * 0.6)
     paintRidge(960 - n * 45, 330.0, 70.0, far + 50, seed = 33.7 + n * 5, tone = 0.62, snow = snow * 0.6)
