@@ -26,11 +26,11 @@ import org.walktalkmeditate.pilgrim.walk.seek.SeekStart
  * process travels through here as a service intent so it lands at the
  * `:tracker` process's [org.walktalkmeditate.pilgrim.walk.WalkControllerImpl].
  *
- * Without this indirection, UI's in-app buttons (Pause / Resume /
+ * Without this indirection, UI's in-app buttons (Meditate /
  * Finish / etc.) would mutate the UI process's WalkController singleton,
  * which under the manifest split is a different object than the
- * tracker's controller — the GPS pipeline would keep recording on a
- * paused walk, finish would not stop the tracker, etc.
+ * tracker's controller — the GPS pipeline would keep recording through
+ * a sitting, finish would not stop the tracker, etc.
  *
  * Notification-button taps already follow this exact path
  * ([android.app.PendingIntent.getService]); this class exposes the
@@ -203,10 +203,6 @@ class WalkActionPublisher internal constructor(
                 putExtra(WalkTrackingService.EXTRA_UI_AUDIO_GATE_TOKEN, bundle)
             }
         }
-
-    fun pause() = fireService(WalkTrackingService.ACTION_PAUSE)
-
-    fun resume() = fireService(WalkTrackingService.ACTION_RESUME)
 
     fun startMeditation() = fireService(WalkTrackingService.ACTION_START_MEDITATION)
 

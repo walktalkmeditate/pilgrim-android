@@ -501,10 +501,8 @@ class HonorSession internal constructor(
             step { engine.setGates(gates) }
         }
 
-        /** A sitting leaves the walk recording, so it is not "paused" (spec B §2.4). */
         private fun currentGates(external: HonorExternalGates = gatePort.gates.value): HonorMomentTracker.Gates {
             return HonorMomentTracker.Gates(
-                paused = latestState is WalkState.Paused,
                 meditating = latestState is WalkState.Meditating,
                 recording = external.recording,
                 externalAudio = external.externalAudio,
@@ -922,7 +920,6 @@ class HonorSession internal constructor(
 
         fun WalkState.inProgressWalk(): WalkAccumulator? = when (this) {
             is WalkState.Active -> walk
-            is WalkState.Paused -> walk
             is WalkState.Meditating -> walk
             WalkState.Idle, is WalkState.Finished -> null
         }

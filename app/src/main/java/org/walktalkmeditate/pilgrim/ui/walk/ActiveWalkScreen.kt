@@ -170,7 +170,7 @@ internal const val SHEET_HANDOFF_DELAY_MS = 300L
  *   - Already checked this surface → false (latch fires once).
  *   - Walk is in progress → false (pre-walk only; the surface is
  *     Idle on a fresh start or Finished on the post-summary
- *     "wander again" path — never Active/Paused/Meditating). This
+ *     "wander again" path — never Active/Meditating). This
  *     mirrors iOS firing on the pre-walk `.onAppear` and matches the
  *     batch-1 [canSetIntentionForState] `!isInProgress` convention.
  *   - Pref is off → false.
@@ -227,7 +227,7 @@ internal fun canSetIntentionForState(walkState: WalkState): Boolean =
  * force-dismiss the in-walk sheets (options / waypoint / whisper /
  * stone / turning card). True only when a walk WAS in progress
  * (`hasSeenInProgress`) and the state is now NOT an active-walk state —
- * i.e., the walk is leaving Active/Paused for Finished / Discard /
+ * i.e., the walk is leaving Active for Finished / Discard /
  * Meditate. On a steady pre-walk surface (Idle, or the post-summary
  * Finished the @Singleton stays in) the user can legitimately open the
  * options sheet, so this must return false there. Mirrors the
@@ -237,8 +237,7 @@ internal fun shouldForceDismissInWalkSheets(
     walkState: WalkState,
     hasSeenInProgress: Boolean,
 ): Boolean = hasSeenInProgress &&
-    walkState !is WalkState.Active &&
-    walkState !is WalkState.Paused
+    walkState !is WalkState.Active
 
 /**
  * What confirming Leave does (iOS `MainCoordinatorView.cancelWalk()`).
@@ -566,7 +565,7 @@ fun ActiveWalkScreen(
     var showTurningCard by rememberSaveable { mutableStateOf(false) }
     // The options sheet's 300 ms hand-off to the next sheet (D9), on a
     // composition-scoped scope so a back-pop drops one still waiting; a
-    // walk leaving Active or Paused drops it too (see [SheetHandoff]).
+    // walk leaving Active drops it too (see [SheetHandoff]).
     val handoffScope = rememberCoroutineScope()
     val sheetHandoff = remember(handoffScope) { SheetHandoff(handoffScope) }
     // iOS parity (`ActiveWalkView.swift:362-379@v1.6.0`): the
@@ -593,7 +592,7 @@ fun ActiveWalkScreen(
     //
     // Dismissal policy:
     //  - showOptions / showWaypointMarking: dismiss whenever the walk is
-    //    NOT in an active-walk state (Active|Paused). Meditating dismisses
+    //    NOT Active. Meditating dismisses
     //    them too — the nav goes to MeditationScreen and a re-emerging
     //    sheet on return would surprise the user.
     //  - showPreWalkIntention: dismiss whenever the walk is NOT Idle. The
@@ -614,13 +613,12 @@ fun ActiveWalkScreen(
     LaunchedEffect(navWalkState::class) {
         val state = navWalkState
         val isInProgress = state is WalkState.Active ||
-            state is WalkState.Paused ||
             state is WalkState.Meditating
         if (isInProgress) {
             // Bump peek-hint trigger ONLY on the first transition INTO
             // in-progress this composition cycle — `hasSeenInProgress`
             // being false means we just came from Idle/Finished (a real
-            // walk start, not a Pause↔Active flip or restoration).
+            // walk start, not a Meditating → Active flip or restoration).
             if (!hasSeenInProgress.value && state is WalkState.Active) {
                 peekHintTrigger.value++
             }
@@ -694,7 +692,7 @@ fun ActiveWalkScreen(
     // committed value).
     //
     // **Recovery guard**: if the first observed walk-state is already
-    // in-progress (Active / Paused / Meditating), the user is
+    // in-progress (Active / Meditating), the user is
     // returning to an already-running walk via process death + cold
     // launch (Stage 9.5-D recovery) OR notification-tap-while-walking.
     // Don't pop a pre-walk auto-prompt on the recovery surface — it's
@@ -814,7 +812,7 @@ fun ActiveWalkScreen(
     // per state-enter-Active transition; the overlay owns the timer
     // and per-walk one-shot token.
     //
-    // walkId must stay STABLE across Active ↔ Meditating ↔ Paused so
+    // walkId must stay STABLE across Active ↔ Meditating so
     // the overlay's `shownForWalk == walkId` per-walk guard survives
     // a mid-walk meditation. Earlier `as? WalkState.Active` flipped
     // walkId to null on meditation entry, which triggered the
@@ -822,7 +820,6 @@ fun ActiveWalkScreen(
     // meditation ended and Active returned.
     val greetingWalkId = when (val s = navWalkState) {
         is WalkState.Active -> s.walk.walkId
-        is WalkState.Paused -> s.walk.walkId
         is WalkState.Meditating -> s.walk.walkId
         else -> null
     }
@@ -1029,12 +1026,11 @@ fun ActiveWalkScreen(
             // (the user routes to MeditationScreen), so this branch is
             // unreachable when state is Meditating.
             val activeWalk = (navWalkState as? WalkState.Active)?.walk
-                ?: (navWalkState as? WalkState.Paused)?.walk
             WalkOptionsSheet(
                 // Per-state row visibility:
                 //  - Pre-walk (Idle OR Finished): only Set Intention.
                 //    Waypoints can't be dropped before a walk row exists.
-                //  - Active|Paused (with GPS fix): only Drop Waypoint.
+                //  - Active (with GPS fix): only Drop Waypoint.
                 //    Intention is committed at startWalk; not editable
                 //    once a walk is in progress.
                 // iOS parity `WalkOptionsSheet.swift:46` — see
@@ -1199,7 +1195,7 @@ fun ActiveWalkScreen(
         // the bottom sheet's drag affordance when expanded. Tap opens a
         // contemplative ritual card via ModalBottomSheet.
         val turningKanji = activeTurning?.kanji()
-        val turningInProgress = navWalkState is WalkState.Active || navWalkState is WalkState.Paused
+        val turningInProgress = navWalkState is WalkState.Active
         if (turningKanji != null && turningInProgress && sheetState == SheetState.Minimized) {
             TurningWatermark(
                 kanji = turningKanji,
@@ -1228,7 +1224,7 @@ fun ActiveWalkScreen(
         // stats above it).
         val isPreWalk = navWalkState is WalkState.Idle || navWalkState is WalkState.Finished
         val cards = honorCards
-        val walkInProgress = navWalkState is WalkState.Active || navWalkState is WalkState.Paused
+        val walkInProgress = navWalkState is WalkState.Active
         val showsHonorCard = honor?.session != null && walkInProgress && cards != null && cards.isShowingCard
         WalkStatsSheet(
             state = sheetState,

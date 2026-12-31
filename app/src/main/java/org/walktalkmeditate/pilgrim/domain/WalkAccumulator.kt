@@ -2,10 +2,11 @@
 package org.walktalkmeditate.pilgrim.domain
 
 /**
- * Mutable-by-copy walk accumulator shared across Active / Paused / Meditating
- * / Finished states. Totals count the active-walking time contributions and
+ * Mutable-by-copy walk accumulator shared across Active / Meditating /
+ * Finished states. Totals count the active-walking time contributions and
  * deductions (paused, meditating) that have *already completed* — the
- * currently-ongoing pause or meditation is not yet folded in.
+ * currently-ongoing meditation is not yet folded in. A walk can no
+ * longer be paused; [totalPausedMillis] is what an older version left.
  */
 data class WalkAccumulator(
     val walkId: Long,

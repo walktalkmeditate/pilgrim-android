@@ -53,47 +53,15 @@ class WalkReducerTest {
     }
 
     @Test
-    fun `pause transitions to paused and emits paused event`() {
-        val start = WalkState.Active(WalkAccumulator(walkId = 9L, startedAt = 0L))
-
-        val (next, effect) = WalkReducer.reduce(start, WalkAction.Pause(at = 500L))
-
-        assertTrue(next is WalkState.Paused)
-        assertEquals(500L, (next as WalkState.Paused).pausedAt)
-        assertTrue(effect is WalkEffect.PersistEvent)
-        assertEquals(WalkEventType.PAUSED, (effect as WalkEffect.PersistEvent).eventType)
-        assertEquals(500L, effect.timestamp)
-    }
-
-    @Test
-    fun `resume from paused accumulates the ongoing pause duration`() {
-        val paused = WalkState.Paused(
-            walk = WalkAccumulator(walkId = 1L, startedAt = 0L, totalPausedMillis = 200L),
-            pausedAt = 1_000L,
-        )
-
-        val (next, effect) = WalkReducer.reduce(paused, WalkAction.Resume(at = 1_500L))
-
-        val active = next as WalkState.Active
-        assertEquals(700L, active.walk.totalPausedMillis)
-        assertEquals(WalkEventType.RESUMED, (effect as WalkEffect.PersistEvent).eventType)
-    }
-
-    @Test
-    fun `ground covered while paused adds no distance`() {
+    fun `ground covered during a pause that has ended adds no distance`() {
         fun fix(at: Long, longitude: Double) =
             WalkAction.LocationSampled(LocationPoint(timestamp = at, latitude = 0.0, longitude = longitude))
-        val actions = listOf(
-            fix(100L, 0.0), fix(200L, 0.001),
-            WalkAction.Pause(at = 300L), fix(400L, 0.002), WalkAction.Resume(at = 900L),
-            fix(1_000L, 0.005), fix(1_100L, 0.006),
-        )
+        val restored = WalkAccumulator(walkId = 1L, startedAt = 0L, lastLocation = fix(200L, 0.001).point, resumedAt = 900L)
 
-        val end = actions.fold<WalkAction, WalkState>(WalkState.Active(WalkAccumulator(walkId = 1L, startedAt = 0L))) { state, action ->
-            WalkReducer.reduce(state, action).first
-        }
+        val end = listOf(fix(1_000L, 0.005), fix(1_100L, 0.006))
+            .fold<WalkAction, WalkState>(WalkState.Active(restored)) { state, action -> WalkReducer.reduce(state, action).first }
 
-        assertEquals("one leg before the pause and one after it", 222.4, (end as WalkState.Active).walk.distanceMeters, 1.0)
+        assertEquals("only the leg after the pause", 111.2, (end as WalkState.Active).walk.distanceMeters, 0.5)
     }
 
     @Test
@@ -135,19 +103,6 @@ class WalkReducerTest {
     }
 
     @Test
-    fun `finish while paused folds ongoing pause duration into totals`() {
-        val paused = WalkState.Paused(
-            walk = WalkAccumulator(walkId = 1L, startedAt = 0L, totalPausedMillis = 50L),
-            pausedAt = 1_000L,
-        )
-
-        val (next, _) = WalkReducer.reduce(paused, WalkAction.Finish(at = 1_300L))
-
-        val finished = next as WalkState.Finished
-        assertEquals(350L, finished.walk.totalPausedMillis)
-    }
-
-    @Test
     fun `finish while meditating folds ongoing meditation into totals`() {
         val meditating = WalkState.Meditating(
             walk = WalkAccumulator(walkId = 1L, startedAt = 0L, totalMeditatedMillis = 0L),
@@ -167,20 +122,6 @@ class WalkReducerTest {
         val (next, effect) = WalkReducer.reduce(start, WalkAction.Start(walkId = 99L, at = 100L))
 
         assertSame(start, next)
-        assertSame(WalkEffect.None, effect)
-    }
-
-    @Test
-    fun `location sample ignored when paused`() {
-        val paused = WalkState.Paused(
-            walk = WalkAccumulator(walkId = 1L, startedAt = 0L),
-            pausedAt = 100L,
-        )
-        val point = LocationPoint(timestamp = 150L, latitude = 0.0, longitude = 0.0)
-
-        val (next, effect) = WalkReducer.reduce(paused, WalkAction.LocationSampled(point))
-
-        assertSame(paused, next)
         assertSame(WalkEffect.None, effect)
     }
 
@@ -239,20 +180,6 @@ class WalkReducerTest {
         assertEquals(2_000L, active.walk.startedAt)
         // Distance from the previous walk must not leak into the new one.
         assertEquals(0.0, active.walk.distanceMeters, 0.0)
-    }
-
-    @Test
-    fun `resume with clock skew backwards is clamped to zero`() {
-        val paused = WalkState.Paused(
-            walk = WalkAccumulator(walkId = 1L, startedAt = 0L, totalPausedMillis = 100L),
-            pausedAt = 2_000L,
-        )
-
-        // Resume timestamp BEFORE paused timestamp (clock moved back).
-        val (next, _) = WalkReducer.reduce(paused, WalkAction.Resume(at = 1_500L))
-
-        val active = next as WalkState.Active
-        assertEquals(100L, active.walk.totalPausedMillis)
     }
 
     // ---- Walk-mode carriage + SEEK_MODE marker (U8) ----------------------
@@ -347,13 +274,7 @@ class WalkReducerTest {
             WalkAccumulator(walkId = 5L, startedAt = 0L, mode = WalkMode.Seek),
         )
 
-        val (paused, _) = WalkReducer.reduce(seekStart, WalkAction.Pause(at = 100L))
-        assertEquals(WalkMode.Seek, (paused as WalkState.Paused).walk.mode)
-
-        val (resumed, _) = WalkReducer.reduce(paused, WalkAction.Resume(at = 200L))
-        assertEquals(WalkMode.Seek, (resumed as WalkState.Active).walk.mode)
-
-        val (meditating, _) = WalkReducer.reduce(resumed, WalkAction.MeditateStart(at = 300L))
+        val (meditating, _) = WalkReducer.reduce(seekStart, WalkAction.MeditateStart(at = 300L))
         assertEquals(WalkMode.Seek, (meditating as WalkState.Meditating).walk.mode)
 
         val (backActive, _) = WalkReducer.reduce(meditating, WalkAction.MeditateEnd(at = 400L))

@@ -888,31 +888,6 @@ class SoundscapeOrchestratorTest {
         s.cancel()
     }
 
-    @Test fun `manual soundscape keeps playing across Active to Paused`() = runTest {
-        val a = asset("rain")
-        seedManifest(listOf(a))
-        writeAssetFile(a)
-        val walkState = MutableStateFlow<WalkState>(WalkState.Active(acc))
-        val selectedAssetId = MutableStateFlow<String?>("rain")
-        val s = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-        val orchestrator = SoundscapeOrchestrator(
-            walkState, selectedAssetId, manifestService, fileStore,
-            capturingPlayer, FakeSoundsPreferencesRepository(initialSoundsEnabled = true),
-            bellDurationResolver, s,
-        )
-        orchestrator.start()
-        orchestrator.setManualSoundscapeRequested(true)
-        runCurrent()
-        assertEquals(1, capturingPlayer.playCount)
-
-        walkState.value = WalkState.Paused(acc, pausedAt = 2_000L)
-        runCurrent()
-        // No re-spawn, no stop — the same session carries across the pause.
-        assertEquals(1, capturingPlayer.playCount)
-        assertEquals(0, capturingPlayer.stopCount)
-        s.cancel()
-    }
-
     @Test fun `walk end resets the manual request so the next Active starts silent`() = runTest {
         val a = asset("rain")
         seedManifest(listOf(a))

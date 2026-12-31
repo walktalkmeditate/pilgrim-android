@@ -367,20 +367,6 @@ class HonorWalkViewModelTest {
     }
 
     @Test
-    fun `the companion stands still for the whole of a pause`() = runTest(dispatcher) {
-        startLiveWalk()
-        val vm = viewModel()
-        val moves = recordCompanion(vm)
-        repeat(4) { stepOneSecond() }
-        val before = moves.size
-
-        controller.state.value = WalkState.Paused(accumulator(), pausedAt = clock.now())
-        repeat(10) { stepOneSecond() }
-
-        assertEquals(before, moves.size)
-    }
-
-    @Test
     fun `the companion isn't moved while meditating`() = runTest(dispatcher) {
         startLiveWalk()
         val vm = viewModel()
@@ -2249,8 +2235,6 @@ class HonorWalkViewModelTest {
         override val bellTriggers: SharedFlow<BellTrigger> = MutableSharedFlow()
         override val liveSteps: StateFlow<Int?> = MutableStateFlow(null)
         override suspend fun startWalk(intention: String?, mode: WalkMode): Walk = error("not used")
-        override suspend fun pauseWalk() = Unit
-        override suspend fun resumeWalk() = Unit
         override suspend fun startMeditation() = Unit
         override suspend fun endMeditation(endMillis: Long?) = Unit
         override suspend fun finishWalk() = Unit

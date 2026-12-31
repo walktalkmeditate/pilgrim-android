@@ -236,19 +236,19 @@ class WalkLifecycleObserverTest {
     }
 
     @Test
-    fun `Paused to Idle (discard from Paused) stops voice recorder and does NOT insert row`() = runBlocking {
+    fun `Meditating to Idle (discard while sitting) stops voice recorder and does NOT insert row`() = runBlocking {
         val walkId = repository.startWalk(startTimestamp = 0L, intention = null).id
         startLiveRecordingFor(walkId)
 
         testClock.current = 90_000L
-        // Walk progressed Active → Paused before the user discarded. The
+        // Walk progressed Active → Meditating before the user discarded. The
         // observer's "any in-progress → Idle" branch must fire on the
-        // Paused → Idle leg too — otherwise discarding from a paused walk
+        // Meditating → Idle leg too — otherwise discarding from a sitting
         // would leak the active recorder.
         stateFlow.value = WalkState.Active(WalkAccumulator(walkId = walkId, startedAt = 0L))
-        stateFlow.value = WalkState.Paused(
+        stateFlow.value = WalkState.Meditating(
             WalkAccumulator(walkId = walkId, startedAt = 0L),
-            pausedAt = 30_000L,
+            meditationStartedAt = 30_000L,
         )
         repository.deleteWalkById(walkId)
         stateFlow.value = WalkState.Idle
@@ -261,7 +261,7 @@ class WalkLifecycleObserverTest {
         assertEquals(0f, voiceRecorder.audioLevel.value, 0.0001f)
         val orphanedRows = repository.voiceRecordingsFor(walkId)
         assertTrue(
-            "Paused→Idle discard path must not insert a VoiceRecording row, found: $orphanedRows",
+            "Meditating→Idle discard path must not insert a VoiceRecording row, found: $orphanedRows",
             orphanedRows.isEmpty(),
         )
     }

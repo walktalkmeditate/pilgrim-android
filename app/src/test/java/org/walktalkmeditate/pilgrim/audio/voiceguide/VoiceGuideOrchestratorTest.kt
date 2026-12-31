@@ -349,30 +349,6 @@ class VoiceGuideOrchestratorTest {
         s.cancel()
     }
 
-    @Test fun `Paused cancels scheduler and stops player`() = runTest {
-        val pk = pack()
-        seedManifest(listOf(pk))
-        writePromptFiles(pk)
-        val walkState = MutableStateFlow<WalkState>(WalkState.Active(acc))
-        val selectedPackId = MutableStateFlow<String?>("p")
-        val s = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-        VoiceGuideOrchestrator(
-            walkState, selectedPackId, manifestService, fileStore,
-            capturingPlayer, FixedClock(),
-            FakeSoundsPreferencesRepository(initialSoundsEnabled = true),
-            FakeVoicePreferencesRepository(initialVoiceGuideEnabled = true),
-                VoiceGuideProgressRepository.NoOp,
-            s,
-        ).start()
-        runCurrent()
-
-        walkState.value = WalkState.Paused(acc, pausedAt = 5_000L)
-        runCurrent()
-
-        assertTrue(capturingPlayer.stopCount >= 1)
-        s.cancel()
-    }
-
     @Test fun `Meditating with pack having no meditation prompts — no meditation scheduler`() = runTest {
         val pk = pack(meditationPrompts = null)
         seedManifest(listOf(pk))

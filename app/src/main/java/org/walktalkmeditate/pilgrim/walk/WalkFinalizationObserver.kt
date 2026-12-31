@@ -122,7 +122,7 @@ class WalkFinalizationObserver @Inject constructor(
     private suspend fun runFinalize(walkId: Long, distanceMeters: Double, meditatedMillis: Long) {
         // Voice auto-stop on Finished now lives in WalkLifecycleObserver,
         // which subscribes to the SAME state flow on the SAME app-lifetime
-        // scope and fires on Active|Paused|Meditating → Idle|Finished. By
+        // scope and fires on Active|Meditating → Idle|Finished. By
         // the time we read voiceRecordingsFor() below, that observer's
         // stop()+INSERT may or may not have completed (no ordering
         // guarantee between two collectors on the same flow), but the

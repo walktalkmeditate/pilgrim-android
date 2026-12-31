@@ -194,7 +194,6 @@ internal suspend fun collectWalkFixes(
 
 internal fun WalkState.inProgressWalk(): WalkAccumulator? = when (this) {
     is WalkState.Active -> walk
-    is WalkState.Paused -> walk
     is WalkState.Meditating -> walk
     WalkState.Idle, is WalkState.Finished -> null
 }

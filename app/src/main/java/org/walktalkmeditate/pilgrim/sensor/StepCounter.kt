@@ -32,7 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * iOS-faithful pause semantics: `StepCounter.swift:51-55` stops the
  * pedometer when `status != .recording` and resumes from a fresh date,
  * carrying the prior total in `stepsBeforeLastPause`. Steps taken while
- * Paused / Meditating are therefore EXCLUDED from the walk total. This
+ * Meditating are therefore EXCLUDED from the walk total. This
  * port reproduces that — `Sensor.TYPE_STEP_COUNTER` keeps ticking when
  * we are unregistered, so [pause] folds the current segment's delta into
  * [accumulatedBeforePause] and unregisters; [resume] re-registers and
@@ -42,7 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
  *
  * Single-walk lifetime: [start] or [startPaused] → ([pause]/[resume])* → [stop]. The
  * caller (WalkController) drives [pause]/[resume] from the reducer's
- * Active↔Paused / Active↔Meditating transitions. Re-entrant [start] is
+ * Active↔Meditating transitions. Re-entrant [start] is
  * idempotent. [stop] returns null if [start] was never called or
  * already stopped, or no event ever arrived.
  */
@@ -71,7 +71,7 @@ class StepCounter @Inject constructor(
 
     /**
      * iOS `stepsBeforeLastPause` — sum of all completed segments' deltas
-     * before the current segment. Steps during Paused / Meditating are
+     * before the current segment. Steps during Meditating are
      * NOT folded in here (the listener is unregistered for those spans).
      */
     @Volatile
@@ -157,7 +157,7 @@ class StepCounter @Inject constructor(
     }
 
     /**
-     * Open the session of a walk restored while Paused or Meditating: the
+     * Open the session of a walk restored while Meditating: the
      * sensor stays off, and [resume] counts on from [countedBefore].
      */
     fun startPaused(countedBefore: Int?) {
@@ -174,10 +174,9 @@ class StepCounter @Inject constructor(
     }
 
     /**
-     * iOS `StepCounter.swift:51-55` — suspend counting for a Paused /
-     * Meditating span. Folds the current segment's delta into
-     * [accumulatedBeforePause] and unregisters, so OS-counted steps
-     * during the suspended span are never observed. No-op when not
+     * iOS `StepCounter.swift:51-55` — suspend counting for a sitting.
+     * Folds the current segment's delta into [accumulatedBeforePause] and
+     * unregisters, so OS-counted steps during it are never observed. No-op when not
      * actively counting (sensor unavailable, already paused, or no
      * session open).
      */

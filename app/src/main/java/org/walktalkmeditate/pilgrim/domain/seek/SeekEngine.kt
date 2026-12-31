@@ -24,7 +24,6 @@ import kotlinx.coroutines.launch
 import org.walktalkmeditate.pilgrim.domain.ArrivalDebounce
 import org.walktalkmeditate.pilgrim.domain.Clock
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
-import org.walktalkmeditate.pilgrim.domain.WalkState
 
 sealed class SeekEngineEvent {
     data class Pulse(val aligned: Boolean, val distanceMeters: Double) : SeekEngineEvent()
@@ -86,7 +85,9 @@ object SeekEngineTuning {
 
 /**
  * Session engine for a seek: consumes the ordered clearing chain, binds to
- * the injected walk streams, and publishes pulse/arrival/reveal events.
+ * the injected streams, and publishes pulse/arrival/reveal events. It reads
+ * no walk state: pulses and the stillness watch go on through a sitting, as
+ * on iOS (spec D4).
  * Service like ProximityDetectionService — it persists nothing and never
  * touches GPS power; the tier arrives as an input.
  *
@@ -110,7 +111,6 @@ class SeekEngine(
     private val scope: CoroutineScope,
     private val clock: Clock,
     private val locations: Flow<LocationPoint>,
-    private val walkStates: Flow<WalkState>,
     private val powerTiers: Flow<SeekPowerTier>,
     private val stillnessWindowOverrideMillis: Long? = null,
     private val windowRng: Random = Random.Default,
@@ -171,8 +171,6 @@ class SeekEngine(
     private var stillnessCheckJob: Job? = null
     private var stillnessDetector: SeekStillnessDetector? = null
     private var graceDeadlineMillis: Long? = null
-    private var suspendedGraceRemainingMillis: Long? = null
-    private var isSuspended = false
     private val arrivalDebounce = ArrivalDebounce(
         requiredFixes = SeekEngineTuning.ARRIVAL_FIX_COUNT,
         accuracyMeters = SeekEngineTuning.ARRIVAL_ACCURACY_METERS,
@@ -199,7 +197,6 @@ class SeekEngine(
         if (_phase.value == SeekEnginePhase.GUIDING && _distanceToActiveMeters.value != null) ensurePulseScheduled()
         collectorJobs = listOf(
             collectQuietly(locations) { processLocation(it) },
-            collectQuietly(walkStates) { handleWalkState(it) },
             collectQuietly(powerTiers) { handleTier(it) },
         )
     }
@@ -286,7 +283,7 @@ class SeekEngine(
     }
 
     internal fun emitPulse() {
-        if (_phase.value != SeekEnginePhase.GUIDING || isSuspended) return
+        if (_phase.value != SeekEnginePhase.GUIDING) return
         val distance = _distanceToActiveMeters.value ?: rerollPulseDistance ?: return
         _events.tryEmit(SeekEngineEvent.Pulse(aligned = isAligned(), distanceMeters = distance))
     }
@@ -302,7 +299,7 @@ class SeekEngine(
         pulseJob?.cancel()
         pulseJob = null
         nextPulseDueAtMillis = null
-        if (_phase.value != SeekEnginePhase.GUIDING || isSuspended) return
+        if (_phase.value != SeekEnginePhase.GUIDING) return
         val distance = _distanceToActiveMeters.value ?: rerollPulseDistance ?: return
         val intervalMillis = pulseIntervalMillis(distance, currentTier)
         val delayMillis = carriedPulseDueAtMillis
@@ -326,7 +323,6 @@ class SeekEngine(
     // Location intake
 
     internal fun processLocation(point: LocationPoint) {
-        if (isSuspended) return
         val phaseNow = _phase.value
         if (phaseNow != SeekEnginePhase.GUIDING && phaseNow != SeekEnginePhase.ARRIVED) return
         val coordinate = SeekPoint(latitude = point.latitude, longitude = point.longitude)
@@ -383,7 +379,7 @@ class SeekEngine(
     // Stillness and reveal
 
     internal fun evaluateStillness(atMillis: Long) {
-        if (_phase.value != SeekEnginePhase.ARRIVED || isSuspended) return
+        if (_phase.value != SeekEnginePhase.ARRIVED) return
         val detector = stillnessDetector ?: return
         when (detector.evaluate(atMillis)) {
             SeekStillnessDetector.Update.BEGAN ->
@@ -423,7 +419,6 @@ class SeekEngine(
         stillnessCheckJob?.cancel()
         stillnessCheckJob = null
         graceDeadlineMillis = null
-        suspendedGraceRemainingMillis = null
     }
 
     private fun startStillnessCheckTimer() {
@@ -439,47 +434,6 @@ class SeekEngine(
                     inputFaultCount += 1
                 }
             }
-        }
-    }
-
-    // Suspension. Meditation deliberately falls in the no-op bucket:
-    // iOS keeps the builder status at `.recording` through meditation,
-    // so the engine keeps pulsing and voting at normal cadence there —
-    // WalkState.Meditating must neither suspend nor resume (spec D4).
-
-    internal fun handleWalkState(state: WalkState) {
-        when (state) {
-            is WalkState.Paused -> suspendEngine()
-            is WalkState.Active -> resumeFromSuspension()
-            else -> Unit
-        }
-    }
-
-    private fun suspendEngine() {
-        if (isSuspended) return
-        isSuspended = true
-        invalidatePulseTimer()
-        stillnessCheckJob?.cancel()
-        stillnessCheckJob = null
-        graceDeadlineMillis?.let { deadline ->
-            suspendedGraceRemainingMillis = max(0L, deadline - clock.now())
-            graceDeadlineMillis = null
-        }
-        stillnessDetector?.suspend()
-    }
-
-    private fun resumeFromSuspension() {
-        if (!isSuspended) return
-        isSuspended = false
-        suspendedGraceRemainingMillis?.let { remaining ->
-            graceDeadlineMillis = clock.now() + remaining
-            suspendedGraceRemainingMillis = null
-        }
-        stillnessDetector?.resume()
-        when (_phase.value) {
-            SeekEnginePhase.ARRIVED -> startStillnessCheckTimer()
-            SeekEnginePhase.GUIDING -> ensurePulseScheduled()
-            else -> Unit
         }
     }
 

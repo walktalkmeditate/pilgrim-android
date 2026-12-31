@@ -24,13 +24,14 @@ import org.robolectric.shadows.ShadowSensorManager
 import org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags
 import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
 import org.walktalkmeditate.pilgrim.data.WalkRepository
+import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
 import org.walktalkmeditate.pilgrim.domain.Clock
+import org.walktalkmeditate.pilgrim.domain.WalkEventType
 import org.walktalkmeditate.pilgrim.sensor.StepCounter
 
 /**
  * Integration coverage for the WalkController ↔ StepCounter pause/resume
- * wiring (`syncStepCounter`). Verifies steps taken while Paused /
- * Meditating are excluded from `controller.liveSteps`, mirroring iOS
+ * wiring (`syncStepCounter`). Verifies steps taken while Meditating are excluded from `controller.liveSteps`, mirroring iOS
  * `StepCounter.swift:75-83` (pedometer records only while `.recording`).
  * Uses a Robolectric-shadowed `TYPE_STEP_COUNTER` sensor so the
  * controller's transitions drive a real StepCounter.
@@ -96,25 +97,6 @@ class WalkControllerStepCounterTest {
     }
 
     @Test
-    fun `pause excludes steps then resume keeps accumulating`() = runTest {
-        controller.startWalk()
-        emit(3000L)
-        emit(3025L)
-        assertEquals(25, controller.liveSteps.value)
-
-        controller.pauseWalk()
-        // OS counts steps during the pause; they must NOT be observed.
-        emit(3100L)
-        assertEquals(25, controller.liveSteps.value)
-
-        controller.resumeWalk()
-        emit(3100L)
-        assertEquals(25, controller.liveSteps.value)
-        emit(3110L)
-        assertEquals(35, controller.liveSteps.value)
-    }
-
-    @Test
     fun `meditation start and end gate the step counter`() = runTest {
         controller.startWalk()
         emit(7000L)
@@ -136,9 +118,9 @@ class WalkControllerStepCounterTest {
         val walk = controller.startWalk()
         emit(100L)
         emit(150L)
-        controller.pauseWalk()
-        // Excluded paused steps.
-        controller.resumeWalk()
+        controller.startMeditation()
+        // Steps in a sitting are left out.
+        controller.endMeditation()
         emit(900L)
         emit(912L)
         controller.finishWalk()
@@ -170,15 +152,12 @@ class WalkControllerStepCounterTest {
     }
 
     @Test
-    fun `a walk restored while paused counts on after it resumes`() = runTest {
+    fun `a walk an older version left paused counts on from its saved steps`() = runTest {
         val walk = controller.startWalk()
         repository.updateSteps(walk.id, 4_000)
-        controller.pauseWalk()
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 1_500L, eventType = WalkEventType.PAUSED))
 
         val revived = restoreInNewProcess()
-        emit(90_000L)
-        assertEquals("paused steps are not counted", 4_000, revived.liveSteps.value)
-        revived.resumeWalk()
         emit(90_300L)
         emit(90_310L)
         revived.finishWalk()

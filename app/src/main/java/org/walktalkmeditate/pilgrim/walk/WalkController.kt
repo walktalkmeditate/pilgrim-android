@@ -26,7 +26,7 @@ import org.walktalkmeditate.pilgrim.domain.WalkState
  *
  * Services and ViewModels observe [state] and call the suspend APIs to
  * transition. Implementations serialize dispatch internally so concurrent
- * callers (e.g. a user pressing pause at the same instant a location
+ * callers (e.g. a user pressing finish at the same instant a location
  * sample arrives) reduce one action at a time.
  */
 interface WalkController {
@@ -74,8 +74,6 @@ interface WalkController {
         return startWalk(request.intention, request.mode)
     }
 
-    suspend fun pauseWalk()
-    suspend fun resumeWalk()
     suspend fun startMeditation()
 
     /**

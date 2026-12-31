@@ -20,15 +20,6 @@ class WalkStatsTotalMeditatedMillisTest {
     }
 
     @Test
-    fun `paused returns accumulator value verbatim`() {
-        val state = WalkState.Paused(
-            walk = WalkAccumulator(walkId = 1L, startedAt = 0L, totalMeditatedMillis = 120_000L),
-            pausedAt = 200_000L,
-        )
-        assertEquals(120_000L, WalkStats.totalMeditatedMillis(state, now = 300_000L))
-    }
-
-    @Test
     fun `meditating adds running slice on top of accumulator`() {
         val state = WalkState.Meditating(
             walk = WalkAccumulator(walkId = 1L, startedAt = 0L, totalMeditatedMillis = 90_000L),

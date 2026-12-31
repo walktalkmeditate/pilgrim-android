@@ -93,13 +93,13 @@ class WalkTrackingServiceSeekGlanceTest {
     @Test
     fun `fingerprint tracks state class and units`() {
         val active = WalkTrackingService.notificationFingerprint(seekActive(), glance, 0L)
-        val paused = WalkTrackingService.notificationFingerprint(
-            WalkState.Paused(seekWalk(1_234.0), pausedAt = 0L),
+        val sitting = WalkTrackingService.notificationFingerprint(
+            WalkState.Meditating(seekWalk(1_234.0), meditationStartedAt = 0L),
             glance,
             0L,
         )
         val imperial = WalkTrackingService.notificationFingerprint(seekActive(), glance, 1L)
-        assertNotEquals(active, paused)
+        assertNotEquals(active, sitting)
         assertNotEquals(active, imperial)
     }
 

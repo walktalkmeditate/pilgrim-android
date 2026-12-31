@@ -32,7 +32,6 @@ class WalkRepositoryAboutSource @Inject constructor(
 
     override fun isWalkActive(): Boolean = when (walkController.state.value) {
         is WalkState.Active,
-        is WalkState.Paused,
         is WalkState.Meditating,
         -> true
         else -> false

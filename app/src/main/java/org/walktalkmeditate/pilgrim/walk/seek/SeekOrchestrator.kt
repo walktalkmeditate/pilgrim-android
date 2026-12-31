@@ -423,7 +423,6 @@ class SeekOrchestrator @Inject constructor(
     internal suspend fun handleSeekInputs(state: WalkState, pending: SeekPendingSession?) {
         val inProgressWalk = when (state) {
             is WalkState.Active -> state.walk
-            is WalkState.Paused -> state.walk
             is WalkState.Meditating -> state.walk
             else -> null
         }
@@ -531,7 +530,6 @@ class SeekOrchestrator @Inject constructor(
             scope = scope,
             clock = clock,
             locations = engineLocations(),
-            walkStates = walkState,
             powerTiers = powerTiers,
         )
 
@@ -979,7 +977,6 @@ class SeekOrchestrator @Inject constructor(
     /** ≙ iOS's `routeCoordinates.last` fallback for the reroll position. */
     private fun accumulatorLocation(): LocationPoint? = when (val state = walkState.value) {
         is WalkState.Active -> state.walk.lastLocation
-        is WalkState.Paused -> state.walk.lastLocation
         is WalkState.Meditating -> state.walk.lastLocation
         else -> null
     }

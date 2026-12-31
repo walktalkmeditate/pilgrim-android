@@ -84,21 +84,6 @@ class WalkControllerWaypointTest {
     }
 
     @Test
-    fun `recordWaypoint from Paused inserts a Waypoint`() = runTest {
-        val walk = controller.startWalk()
-        controller.recordLocation(
-            LocationPoint(timestamp = 2_000L, latitude = 40.0, longitude = -74.0),
-        )
-        controller.pauseWalk()
-        clock.advanceTo(4_000L)
-        controller.recordWaypoint()
-
-        val waypoints = repository.waypointsFor(walk.id)
-        assertEquals(1, waypoints.size)
-        assertEquals(4_000L, waypoints.single().timestamp)
-    }
-
-    @Test
     fun `recordWaypoint from Meditating inserts a Waypoint`() = runTest {
         val walk = controller.startWalk()
         controller.recordLocation(

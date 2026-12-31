@@ -68,7 +68,7 @@ import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
  *    be dropped before a walk row exists, so the row is hidden — not
  *    rendered at all (vs disabled-but-visible) so the sheet doesn't
  *    advertise an action that's unavailable.
- *  - **In-walk (Active|Paused)**: only "Drop Waypoint" is shown.
+ *  - **In-walk (Active)**: only "Drop Waypoint" is shown.
  *    Intention is committed at startWalk time and is no longer editable
  *    once a walk is in progress.
  *  - **A pilgrimage stage, either way**: "the day" too, between the two.
@@ -211,7 +211,7 @@ fun WalkOptionsSheet(
             // iOS parity `WalkOptionsSheet.swift:90-180@db4196e` —
             // "Traces" section: whisper + stone rows. Visible only when
             // the walk is in-progress (canDropWaypoint stands in as a
-            // proxy for Active|Paused state); rendered even when locked
+            // proxy for the Active state); rendered even when locked
             // so the user sees the unlock countdown. The connectivity
             // gate iOS uses (`!isConnected` → hide entire section) is
             // deferred to a follow-up PR — Android currently relies on

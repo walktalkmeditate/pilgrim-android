@@ -369,7 +369,6 @@ class SeekTrackerSession internal constructor(
             scope = scope,
             clock = clock,
             locations = engineLocations(),
-            walkStates = walkState,
             powerTiers = powerTiers,
             initialActiveIndex = prepared.row.activeIndex,
             initialPhase = prepared.row.phase,
@@ -681,7 +680,6 @@ class SeekTrackerSession internal constructor(
 
         fun WalkState.inProgressWalk(): WalkAccumulator? = when (this) {
             is WalkState.Active -> walk
-            is WalkState.Paused -> walk
             is WalkState.Meditating -> walk
             WalkState.Idle, is WalkState.Finished -> null
         }

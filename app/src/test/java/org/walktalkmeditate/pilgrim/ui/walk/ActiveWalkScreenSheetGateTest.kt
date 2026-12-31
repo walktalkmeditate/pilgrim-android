@@ -20,7 +20,6 @@ class ActiveWalkScreenSheetGateTest {
 
     private val accumulator = WalkAccumulator(walkId = 1L, startedAt = 1_000L)
     private val active: WalkState = WalkState.Active(accumulator)
-    private val paused: WalkState = WalkState.Paused(accumulator, pausedAt = 2_000L)
     private val meditating: WalkState =
         WalkState.Meditating(accumulator, meditationStartedAt = 2_000L)
     private val finished: WalkState = WalkState.Finished(accumulator, endedAt = 5_000L)
@@ -42,7 +41,6 @@ class ActiveWalkScreenSheetGateTest {
     @Test
     fun `Set Intention hidden once a walk is in progress`() {
         assertFalse(canSetIntentionForState(active))
-        assertFalse(canSetIntentionForState(paused))
         assertFalse(canSetIntentionForState(meditating))
     }
 
@@ -63,8 +61,7 @@ class ActiveWalkScreenSheetGateTest {
     }
 
     @Test
-    fun `never force-dismisses while the walk is still Active or Paused`() {
+    fun `never force-dismisses while the walk is still Active`() {
         assertFalse(shouldForceDismissInWalkSheets(active, hasSeenInProgress = true))
-        assertFalse(shouldForceDismissInWalkSheets(paused, hasSeenInProgress = true))
     }
 }

@@ -104,7 +104,7 @@ class SoundscapeOrchestrator @Inject constructor(
      * Manual "play soundscape during the active walk" request, driven by
      * the WalkOptionsSheet toggle (iOS parity `SoundManagement.toggleSoundscape`).
      * Independent of meditation: when on, the ambient loop plays through
-     * the Active/Paused walk; meditation still auto-plays regardless.
+     * the Active walk; meditation still auto-plays regardless.
      * Reset on walk end (Idle/Finished) — matches iOS, where
      * `onWalkEnd`/`onMeditationEnd` stop the player.
      *
@@ -144,7 +144,7 @@ class SoundscapeOrchestrator @Inject constructor(
      * turns playback on (iOS `onSelectSoundscape` plays immediately).
      *
      * `manualRequested` is flipped on ONLY when the user picks during a
-     * state where it actually gates playback (Active/Paused). Meditating
+     * state where it actually gates playback (Active). Meditating
      * auto-plays via the `enabled && effectiveId != null` predicate
      * regardless of `manualOn`, so setting `manualOn = true` here would
      * silently latch walk-long mode: the user picks a soundscape during
@@ -157,8 +157,7 @@ class SoundscapeOrchestrator @Inject constructor(
      */
     fun selectSoundscape(assetId: String) {
         selectionOverride.value = Selection(assetId = assetId, cleared = false)
-        val state = walkState.value
-        if (state is WalkState.Active || state is WalkState.Paused) {
+        if (walkState.value is WalkState.Active) {
             manualRequested.value = true
         }
     }
@@ -216,7 +215,7 @@ class SoundscapeOrchestrator @Inject constructor(
         var spawnedAssetId: String? = null
 
         // Combine five signals:
-        //  - walkState: Meditating auto-plays; Active/Paused plays only
+        //  - walkState: Meditating auto-plays; Active plays only
         //    when the manual toggle is on; Idle/Finished always stop.
         //  - soundsEnabled: master mute. Stage 10-B.
         //  - selectedAssetId: the DataStore-backed selection (read at
@@ -224,7 +223,7 @@ class SoundscapeOrchestrator @Inject constructor(
         //    mid-session must cancel + stop, otherwise ExoPlayer keeps
         //    looping a deleted file until it Errors.
         //  - manualRequested: the WalkOptionsSheet toggle (walk-long
-        //    soundscape, iOS parity). Off → no Active/Paused playback.
+        //    soundscape, iOS parity). Off → no Active playback.
         //  - selectionOverride: a mid-walk sheet selection that the
         //    single-process DataStore can't deliver to :tracker.
         //
@@ -253,15 +252,14 @@ class SoundscapeOrchestrator @Inject constructor(
                 // Decide whether soundscape should play in this state, and
                 // whether the meditation-start bell delay applies.
                 //  - Meditating: auto-play, bell-delayed on first spawn.
-                //  - Active/Paused: play only when the manual toggle is on;
+                //  - Active: play only when the manual toggle is on;
                 //    immediate (no bell delay — the bell is a meditation cue).
                 //  - Idle/Finished: never play; reset the manual request so
                 //    a fresh walk starts silent (iOS onWalkEnd stops + the
                 //    toggle resets).
                 val applyStartDelayIfSpawning: Boolean? = when (state) {
                     is WalkState.Meditating -> if (enabled && effectiveId != null) true else null
-                    is WalkState.Active,
-                    is WalkState.Paused -> if (enabled && manualOn && effectiveId != null) false else null
+                    is WalkState.Active -> if (enabled && manualOn && effectiveId != null) false else null
                     WalkState.Idle,
                     is WalkState.Finished -> {
                         resetManualRequest()

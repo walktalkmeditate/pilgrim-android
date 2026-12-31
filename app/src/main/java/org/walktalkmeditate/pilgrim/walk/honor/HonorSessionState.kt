@@ -93,19 +93,18 @@ internal fun nextVoiceRate(current: Float): Float {
 }
 
 /**
- * The engine clock: time since the walk's start less its pauses, with the
- * pause in progress frozen and sittings counted (parity spec B §7, D §3.5,
+ * The engine clock: time since the walk's start less its pauses, with
+ * sittings counted (parity spec B §7, D §3.5,
  * owner decision 1). Never `WalkStats.activeWalkingMillis`, which also
  * takes out meditation. Null outside a walk in progress.
  */
 internal fun honorEngineSeconds(state: WalkState, nowMillis: Long): Double? {
-    val (walk, until) = when (state) {
-        is WalkState.Active -> state.walk to nowMillis
-        is WalkState.Meditating -> state.walk to nowMillis
-        is WalkState.Paused -> state.walk to state.pausedAt
+    val walk = when (state) {
+        is WalkState.Active -> state.walk
+        is WalkState.Meditating -> state.walk
         WalkState.Idle, is WalkState.Finished -> return null
     }
-    return max(0L, until - walk.startedAt - walk.totalPausedMillis) / MILLIS_PER_SECOND
+    return max(0L, nowMillis - walk.startedAt - walk.totalPausedMillis) / MILLIS_PER_SECOND
 }
 
 internal fun HonorEngine.glance(): HonorGlanceState = HonorGlanceState(

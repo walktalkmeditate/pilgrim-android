@@ -18,8 +18,8 @@ import org.walktalkmeditate.pilgrim.domain.isInProgress
  *
  *  1. **walk start** (iOS `startWalk()`) — a transition INTO [WalkState.Active]
  *     from a NOT-in-progress state (Idle or Finished). Guarding on the
- *     previous state, not just "now Active", excludes `resumeWalk()`'s
- *     Paused → Active, which is not a fresh start. Defense-in-depth,
+ *     previous state, not just "now Active", excludes `endMeditation()`'s
+ *     Meditating → Active, which is not a fresh start. Defense-in-depth,
  *     matching iOS's own reasoning: a stale flag from a walk whose
  *     summary the user never visited (site 4, [WalkSummaryViewModel]'s
  *     `onCleared`) would otherwise leak into the NEXT walk's summary in

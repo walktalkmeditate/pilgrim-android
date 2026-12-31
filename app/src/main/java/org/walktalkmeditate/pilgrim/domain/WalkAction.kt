@@ -7,8 +7,6 @@ sealed class WalkAction {
         val at: Long,
         val mode: WalkMode = WalkMode.Wander,
     ) : WalkAction()
-    data class Pause(val at: Long) : WalkAction()
-    data class Resume(val at: Long) : WalkAction()
     data class MeditateStart(val at: Long) : WalkAction()
     data class MeditateEnd(val at: Long) : WalkAction()
     data class Finish(val at: Long) : WalkAction()

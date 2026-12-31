@@ -249,25 +249,7 @@ class HonorSessionTest {
     // Gates
 
     @Test
-    fun `pausing the walk pauses the voice in place, and resuming resumes it`() = runBlocking {
-        val walk = h.startHonorWalk(way)
-        val ports = FakePorts()
-        val session = h.newSession(ports)
-        session.begin(walk, trailhead())
-        ports.clear()
-
-        h.controller.pauseWalk()
-        session.awaitIdle()
-        assertEquals(listOf("pause"), ports.voiceCalls())
-        assertTrue(dao.getSession(walk.id)!!.voicePaused)
-
-        h.controller.resumeWalk()
-        session.awaitIdle()
-        assertEquals(listOf("pause", "resume"), ports.voiceCalls())
-    }
-
-    @Test
-    fun `a sitting holds the voice as a pause does`() = runBlocking {
+    fun `a sitting pauses the voice in place, and its end resumes it`() = runBlocking {
         val walk = h.startHonorWalk(way)
         val ports = FakePorts()
         val session = h.newSession(ports)
@@ -276,9 +258,11 @@ class HonorSessionTest {
 
         h.controller.startMeditation()
         session.awaitIdle()
+        assertEquals(listOf("pause"), ports.voiceCalls())
+        assertTrue(dao.getSession(walk.id)!!.voicePaused)
+
         h.controller.endMeditation()
         session.awaitIdle()
-
         assertEquals(listOf("pause", "resume"), ports.voiceCalls())
     }
 

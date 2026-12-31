@@ -107,18 +107,6 @@ class ActiveWalkScreenAutoIntentionTest {
     }
 
     @Test
-    fun `does not prompt while Paused (in progress — not a pre-walk surface)`() {
-        assertFalse(
-            shouldAutoPromptIntention(
-                walkState = WalkState.Paused(accumulator, pausedAt = 2_000L),
-                beginWithIntention = true,
-                intention = null,
-                hasCheckedAutoIntention = false,
-            ),
-        )
-    }
-
-    @Test
     fun `does not prompt while Meditating (in progress — not a pre-walk surface)`() {
         assertFalse(
             shouldAutoPromptIntention(

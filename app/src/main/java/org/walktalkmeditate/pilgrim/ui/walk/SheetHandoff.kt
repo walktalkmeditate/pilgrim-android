@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
  * the next one opens [SHEET_HANDOFF_DELAY_MS] later, so the two
  * animations don't fight. One at a time, a second row tapped in the
  * window replacing the first. [cancel] drops one still waiting, which a
- * walk leaving Active or Paused does as it closes the in-walk sheets (an
+ * walk leaving Active does as it closes the in-walk sheets (an
  * Android step; iOS's `asyncAfter` can't be cancelled): a sheet opened
  * after that would show over the outgoing screen, and stay saved open for
  * the return from meditation.

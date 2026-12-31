@@ -36,7 +36,7 @@ class SheetHandoffTest {
     }
 
     @Test
-    fun `a walk that leaves Active or Paused inside the window opens nothing`() = runTest {
+    fun `a walk that leaves Active inside the window opens nothing`() = runTest {
         val handoff = SheetHandoff(this)
         var opened = false
 
