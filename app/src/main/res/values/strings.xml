@@ -310,6 +310,27 @@
     <string name="ink_sitting">sitting</string>
     <string name="ink_still_being_painted">Still being painted</string>
     <string name="ink_released_walk">%1$s, %2$s, released</string>
+    <string name="ink_picture">Picture</string>
+    <string name="ink_film">Film</string>
+    <string name="ink_film_play">Play the film</string>
+    <string name="ink_film_pause">Pause the film</string>
+    <string name="ink_film_writing">Writing the film, %1$d percent. Touch to stop</string>
+    <string name="ink_lantern">Lantern</string>
+    <string name="ink_lantern_lit">Lantern, lit</string>
+    <string name="ink_lantern_ask">ask the land for a word from your walks</string>
+    <string name="ink_lantern_day">make it day again</string>
+    <string name="ink_ask">Ask the land</string>
+    <string name="ink_next_light">Next light</string>
+    <string name="ink_stays_dark">The land stays dark.</string>
+    <plurals name="ink_lights">
+        <item quantity="one">One walk</item>
+        <item quantity="other">%1$d walks</item>
+    </plurals>
+    <string name="ink_walker">The walker</string>
+    <string name="ink_walker_action">walk along the trail into the past, or stop</string>
+    <string name="ink_hold_walker">Hold the walker</string>
+    <string name="ink_only_walk">The only walk from here</string>
+    <string name="ink_next_walk">Next walk from here</string>
     <string name="ink_where_it_began">Where it began</string>
     <string name="ink_open_years">Show your years as pictures</string>
     <string name="ink_someone_out">Somebody else walked in the last hour</string>

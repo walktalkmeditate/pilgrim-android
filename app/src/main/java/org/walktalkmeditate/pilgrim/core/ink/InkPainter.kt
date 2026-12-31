@@ -70,6 +70,7 @@ internal object InkPainter {
         } else {
             stage.paintTrail(page, tone = 0.8)
         }
+        for (sun in page.suns) canvas.paintSun(sun, page)
         val dot = if (isNight) EmakiPigment(0.95, 0.91, 0.82) else EmakiPigment(0.16, 0.15, 0.15)
         for (up in page.dots) canvas.paintDot(page.trail(up), page.top - up, radius = 6.5, amount = 0.95, color = dot)
         for (mark in page.marks) {

@@ -4,6 +4,7 @@ package org.walktalkmeditate.pilgrim.core.ink
 import android.app.Application
 import android.graphics.Bitmap
 import java.io.File
+import java.time.Instant
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -12,6 +13,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.walktalkmeditate.pilgrim.core.celestial.SeasonalMarker
+import org.walktalkmeditate.pilgrim.core.celestial.isTurning
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiBook
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiLedger
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiRandom
@@ -77,6 +80,44 @@ class InkPainterTest {
         assertMeets(
             checkNotNull(InkPainter.paint(land.page(number + 1, InkPaper.DARK))), checkNotNull(InkPainter.paint(land.page(number, InkPaper.DARK))), "moonlight",
         )
+    }
+
+    /** The light of a solstice falls far, and over the edge of a page. */
+    @Test
+    fun `the light of a solstice has no edge either`() {
+        for (paper in InkPaper.entries) for (turning in SeasonalMarker.entries.filter { it.isTurning() }) {
+            fun page(number: Int, hasSun: Boolean = true) = checkNotNull(
+                InkPainter.paint(
+                    InkPage(
+                        number, paper, emptyList(), emptyList(), emptyList(), emptyList(), 0.0, 0.0, emptyList(),
+                        suns = if (hasSun) listOf(InkPage.Sun(turning, x = 1000.0, up = InkPage.HEIGHT + 30, reach = InkPage.HEIGHT - 40)) else emptyList(),
+                    ),
+                ),
+            )
+            val upper = page(1).also { keep(it, "sun-$paper-$turning") }
+            val lower = page(0)
+            assertTrue("$turning shines on $paper", difference(upper, 1470, page(1, hasSun = false), 1470) > 2)
+            // Every page has its own stars.
+            if (paper == InkPaper.CONSTELLATION) continue
+            val inside = (1380 until 1499).map { difference(upper, it, upper, it + 1) } + (0 until 40).map { difference(lower, it, lower, it + 1) }
+            assertTrue("$turning on $paper", difference(upper, 1499, lower, 0) <= inside.max() * 1.1 + 0.1)
+        }
+    }
+
+    /** Only to be looked at. */
+    @Test
+    fun `a year with its four turnings`() {
+        if (System.getenv("EMAKI_KEEP") == null) return
+        val days = listOf("2026-03-12", "2026-03-20", "2026-03-28", "2026-06-14", "2026-06-21", "2026-06-28", "2026-09-14", "2026-09-22", "2026-10-01", "2026-12-14", "2026-12-21", "2026-12-27")
+        val walks = days.mapIndexed { index, day ->
+            EmakiWalks.walk(Instant.parse(day + "T12:00:00Z")) {
+                copy(line = EmakiWalks.loop, km = 4.0 + index, honorArrival = index % 2 == 0, isHonor = index % 2 == 0, seekArrivals = if (index % 2 == 1) 1 else 0)
+            }
+        }
+        val land = InkLand.of(EmakiBook(walks, EmakiLedger(), EmakiWishes(), Instant.parse("2026-12-30T00:00:00Z")))
+        for (sun in land.suns) for (paper in InkPaper.entries) {
+            keep(checkNotNull(InkPainter.paint(land.page((sun.up / InkPage.HEIGHT).toInt(), paper))), "turning-$paper-${sun.turning}")
+        }
     }
 
     /** Everything a walk can leave, set down on an edge. */

@@ -10,6 +10,7 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.time.Instant
+import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -149,6 +150,26 @@ class EmakiShelf internal constructor(
         return file.takeIf { write(png, it, edition) }
     }
 
+    /** Where a film is written. One that was left half finished goes now, and all of them when a walk is forgotten. */
+    internal fun placeForFilm(): File {
+        val films = File(folder, FILMS)
+        synchronized(lock) { remove(films) }
+        films.mkdirs()
+        return File(films, "${UUID.randomUUID()}.mp4")
+    }
+
+    /** Takes a film that was written elsewhere in the meantime. Null when a walk has gone since then, and the film with it. */
+    internal fun shareFilm(film: File, name: String, edition: Int): File? = synchronized(lock) {
+        val file = File(folder, "$SHARED/$name.mp4")
+        if (edition != forgettings) {
+            film.delete()
+            return null
+        }
+        file.parentFile?.mkdirs()
+        file.delete()
+        file.takeIf { film.renameTo(it) }
+    }
+
     // The home screen
 
     /** Does [work] unless something was forgotten since [edition]. What it leaves there could still show it. */
@@ -186,6 +207,7 @@ class EmakiShelf internal constructor(
                 attempt { colorsFile.writeWhole(Json.encodeToString(colorsFormat, left).toByteArray()) }
             }
             remove(File(folder, SHARED))
+            remove(File(folder, FILMS))
             // One page can show walks of several moons, and without a walk the land above it lies elsewhere.
             remove(pagesFolder)
             home?.forget()
@@ -224,6 +246,7 @@ class EmakiShelf internal constructor(
         /** Also in `res/xml/file_paths.xml`. */
         const val FOLDER = "emaki"
         const val SHARED = "shared"
+        const val FILMS = "films"
         const val PAGES = "ink"
         private const val PAGE_QUALITY = 88
 

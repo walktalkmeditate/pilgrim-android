@@ -284,6 +284,10 @@ class RecordingsListScreenTest {
             }
         }
 
+        // The recordings are read first, and the button comes with them.
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithText("Delete All Recording Files").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithText("Delete All Recording Files").performClick()
         // Dialog title visible.
         composeRule.onNodeWithText(

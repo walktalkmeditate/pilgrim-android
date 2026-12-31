@@ -50,6 +50,9 @@ internal class EmakiBook(unordered: List<EmakiWalk>, ledger: EmakiLedger, val wi
     /** How high the sun stood halfway through. */
     fun sun(index: Int): Double = suns[index]
 
+    /** A number for the place of a walk, the same for all that went the same way. Null without a route. */
+    fun place(index: Int): Int? = places[index]
+
     /** For each walk, how often its place had been walked by then, itself included. */
     val visitsSoFar: List<Int> by lazy {
         val counts = mutableMapOf<Int, Int>()

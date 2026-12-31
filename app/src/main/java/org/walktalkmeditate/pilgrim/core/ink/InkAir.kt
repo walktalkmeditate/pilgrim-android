@@ -171,9 +171,24 @@ internal class InkRest {
         private set
     private var waited = 0.0
 
+    /** Before they sit down for the first time in a visit, they look back once. It says that they can be spoken to. */
+    private var hasLookedBack = false
+    var isLookingBack = false
+        private set
+
+    /** Somebody opens the Journal. */
+    fun visit() {
+        hasLookedBack = false
+    }
+
     /** On Path they are about to set out, and do not sit. */
     fun pass(seconds: Double, isMoving: Boolean, isOnPath: Boolean) {
         waited = if (!isMoving && !isOnPath) waited + seconds else 0.0
+        if (waited >= 1.6 && !hasLookedBack) {
+            hasLookedBack = true
+            isLookingBack = true
+        }
+        if (waited == 0.0 || waited > 3) isLookingBack = false
         depth = clamp(depth + seconds * (if (waited > PATIENCE) 1.6 else -5.0))
     }
 

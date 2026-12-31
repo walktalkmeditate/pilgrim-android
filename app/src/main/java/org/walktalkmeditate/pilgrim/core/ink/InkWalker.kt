@@ -30,6 +30,7 @@ internal object InkWalker {
     val FEET = EmakiPoint(134.0, 298.0)
     const val STEPS = 8
     const val SEATS = 3
+    const val GREETINGS = 5
     private const val ACROSS = 3
 
     /** Standing first, then the steps, each a little further than the one before, and then the pictures of sitting down. */
@@ -46,7 +47,7 @@ internal object InkWalker {
         return (0..STEPS + SEATS).map { Bitmap.createBitmap(sheet, it % ACROSS * WIDE, it / ACROSS * TALL, WIDE, TALL) }
     }
 
-    private fun light(paper: InkPaper, isNight: Boolean) = when (paper) {
+    fun light(paper: InkPaper, isNight: Boolean) = when (paper) {
         InkPaper.LIGHT -> if (isNight) EmakiPigment(0.86, 0.9, 0.96) else EmakiPigment(1.0, 1.0, 1.0)
         InkPaper.DARK -> EmakiPigment(0.66, 0.68, 0.72)
         InkPaper.CONSTELLATION -> EmakiPigment(0.6, 0.61, 0.78)

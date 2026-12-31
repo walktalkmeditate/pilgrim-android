@@ -44,6 +44,10 @@ internal object InkBranch {
     val KNOT = EmakiPoint(885.0, 1100.0)
     val TAG = EmakiPoint(886.0, 1330.0)
     const val TAG_RADIUS = 76.0
+
+    /** Farther out hangs the paper lantern, on a shorter thread. */
+    val LANTERN_KNOT = EmakiPoint(776.0, 1126.0)
+    const val LANTERN_THREAD = 34.0
     val TAG_FRAME = EmakiCanvas.Box(TAG.x - 96, TAG.y - 96, TAG.x + 96, TAG.y + 96)
 
     /** How high above the lower edge the leaves are, and how far in they reach. */

@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.core.ink.InkFloatingLantern
+import org.walktalkmeditate.pilgrim.core.ink.InkHangingLantern
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeScene
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPainter
@@ -25,6 +26,7 @@ import org.walktalkmeditate.pilgrim.core.ink.InkSitting
 import org.walktalkmeditate.pilgrim.core.ink.InkToday
 import org.walktalkmeditate.pilgrim.core.ink.InkWalker
 import org.walktalkmeditate.pilgrim.core.ink.paint
+import org.walktalkmeditate.pilgrim.core.ink.paintGreeting
 import org.walktalkmeditate.pilgrim.core.ink.reflection
 import org.walktalkmeditate.pilgrim.core.ink.wholeMoon
 
@@ -227,6 +229,14 @@ internal class EmakiStudio(
         }
     }
 
+    suspend fun greeting(paper: InkPaper, isNight: Boolean): List<Bitmap>? = atWork {
+        try {
+            InkWalker.paintGreeting(paper, isNight)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
     /** Null when there is no memory for it. Path does without it then. */
     suspend fun lantern(isDark: Boolean): Bitmap? = atWork {
         try {
@@ -290,6 +300,15 @@ internal class EmakiStudio(
     suspend fun branch(season: InkBranch.Season, isNight: Boolean): InkBranch.Picture? = atWork {
         try {
             sources.paintBranch(season, isNight)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    /** The paper lantern on the branch, by day and lit. */
+    suspend fun hangingLantern(): Pair<Bitmap, Bitmap>? = atWork {
+        try {
+            InkHangingLantern.paint(isLit = false) to InkHangingLantern.paint(isLit = true)
         } catch (_: OutOfMemoryError) {
             null
         }

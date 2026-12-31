@@ -35,6 +35,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.time.LocalDate
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -45,6 +46,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiPoint
 import org.walktalkmeditate.pilgrim.core.ink.InkAir
+import org.walktalkmeditate.pilgrim.core.ink.InkFilm
 import org.walktalkmeditate.pilgrim.core.ink.InkGlint
 import org.walktalkmeditate.pilgrim.core.ink.InkLand
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
@@ -138,7 +140,9 @@ internal class InkShining(val waters: List<Water>, val lanterns: List<Lantern>) 
                     val y = down(water.up)
                     Water(InkGlint.spots(water.walk, water.x, y, water.width, water.tilt), y, water.width, water.up.toInt())
                 },
-                land.lanterns().map { Lantern(it.x, down(it.up), it.radius) },
+                land.lanterns().map { Lantern(it.x, down(it.up), it.radius) } +
+                    // At the turn of the year somebody has lit the window. Behind the door are the years, and their films.
+                    listOfNotNull(land.door?.takeIf { InkFilm.isSeason(LocalDate.now()) }?.let { Lantern(it.x + 47, down(it.up + 39), 30.0) }),
             )
         }
 

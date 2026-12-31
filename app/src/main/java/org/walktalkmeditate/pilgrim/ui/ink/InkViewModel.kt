@@ -2,12 +2,15 @@
 package org.walktalkmeditate.pilgrim.ui.ink
 
 import android.content.Context
+import android.media.AudioManager
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import java.time.Instant
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -20,17 +23,26 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.audio.VoicePlaybackController
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
+import org.walktalkmeditate.pilgrim.core.ink.InkPassing
+import org.walktalkmeditate.pilgrim.core.ink.InkSounds
+import org.walktalkmeditate.pilgrim.core.threads.ThreadIntentionSuggestions
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.appearance.AppearancePreferencesRepository
+import org.walktalkmeditate.pilgrim.data.audio.AudioManifestService
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
+import org.walktalkmeditate.pilgrim.data.dao.VoiceRecordingDao
 import org.walktalkmeditate.pilgrim.data.dao.WalkDao
+import org.walktalkmeditate.pilgrim.data.entity.VoiceRecording
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.share.CachedShareStore
+import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesRepository
+import org.walktalkmeditate.pilgrim.data.soundscape.SoundscapeFileStore
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.data.units.UnitsPreferencesRepository
 import org.walktalkmeditate.pilgrim.data.voice.VoiceRecordingFileSystem
@@ -49,6 +61,13 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
     private val player: VoicePlaybackController,
     private val files: VoiceRecordingFileSystem,
     private val walkDao: WalkDao,
+    private val preferences: InkPreferences,
+    val audio: AudioManager,
+    private val sounds: SoundsPreferencesRepository,
+    private val manifest: AudioManifestService,
+    private val soundscapes: SoundscapeFileStore,
+    private val recordings: VoiceRecordingDao,
+    private val threads: ThreadIntentionSuggestions,
     @param:ApplicationContext private val context: Context,
     unitsPreferences: UnitsPreferencesRepository,
     shares: CachedShareStore,
@@ -111,10 +130,15 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
     /** Kept while the Journal is, so that coming back to it does not paint the branch again. */
     suspend fun branch(season: InkBranch.Season, isNight: Boolean): InkBranchPicture? {
         painted?.let { (forSeason, forNight, picture) -> if (forSeason == season && forNight == isNight) return picture }
-        val picture = studio.branch(season, isNight)?.let { InkBranchPicture(it.leaves.asImageBitmap(), it.wood.asImageBitmap()) } ?: return null
+        val picture = studio.branch(season, isNight)?.let { InkBranchPicture(it.leaves.asImageBitmap(), it.wood.asImageBitmap(), lantern()) } ?: return null
         painted = Triple(season, isNight, picture)
         return picture
     }
+
+    private var lantern: Pair<ImageBitmap, ImageBitmap>? = null
+
+    private suspend fun lantern(): Pair<ImageBitmap, ImageBitmap>? =
+        lantern ?: studio.hangingLantern()?.let { (day, night) -> day.asImageBitmap() to night.asImageBitmap() }?.also { lantern = it }
 
     fun years() = InkYears(journal, studio)
 
@@ -127,6 +151,40 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
             seal = sealOf(walk, units),
             voices = InkVoices(repository.voiceRecordingsFor(walk.id).sortedBy { it.startTimestamp }, player, viewModelScope, files::fileExists),
         )
+    }
+
+    /** What is heard and read when the walker comes by. */
+    suspend fun passing(uuid: String, isHeard: Boolean): InkPassing? = withContext(Dispatchers.IO) {
+        val walk = walkDao.getByUuid(uuid) ?: return@withContext null
+        val said = repository.voiceRecordingsFor(walk.id).sortedBy { it.startTimestamp }.map { recording ->
+            InkPassing.Recording(
+                recording.fileRelativePath, recording.durationMillis / 1000.0,
+                recording.transcription?.takeIf { it != VoiceRecording.NO_SPEECH_PLACEHOLDER },
+            )
+        }
+        InkPassing.of(said, isHeard, InkVoices::beginning, files::fileExists)
+    }
+
+    /** Null while the phone does not have it. Nothing is fetched for this. */
+    fun sound(sound: InkSounds): File? = manifest.asset(sound.id)?.takeIf(soundscapes::isAvailable)?.let(soundscapes::fileFor)
+
+    val soundscapeVolume: Float get() = sounds.soundscapeVolume.value
+
+    /** The word at dusk, while somebody is on another screen. Kept nowhere else. */
+    var asked: String? = null
+
+    /** For asking the land: what was written down on each walk, and the words that come back. */
+    suspend fun said(): Pair<Map<String, List<String>>, List<String>> {
+        val said = recordings.saidOnWalks().filter { it.words != VoiceRecording.NO_SPEECH_PLACEHOLDER }.groupBy({ it.walk }, { it.words })
+        return said to threads.everything()
+    }
+
+    fun recording(path: String): File = files.absolutePath(path)
+
+    suspend fun mayHint(): Boolean = preferences.mayHint()
+
+    fun strolled() {
+        viewModelScope.launch { preferences.strolled() }
     }
 
     private companion object { const val MODE = "ink_mode" }

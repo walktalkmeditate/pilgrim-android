@@ -14,8 +14,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -114,7 +115,36 @@ internal class InkSteps(private val isStill: Boolean) {
     /** [seconds] went by. */
     fun pass(seconds: Double, isMoving: Boolean, isOnPath: Boolean) {
         resting.pass(seconds, isMoving, isOnPath)
-        if (!isMoving) picture = resting.picture.let { if (it == 0) 0 else InkWalker.STEPS + it }
+        if (isMoving || isHeld) return
+        picture = resting.picture.let { if (it == 0) 0 else InkWalker.STEPS + it }
+        if (resting.isLookingBack != isLookingBack) {
+            isLookingBack = !isLookingBack
+            isTurned = isLookingBack
+            if (isLookingBack) onLookBack()
+        }
+    }
+
+    private var isLookingBack = false
+
+    /** Once in each visit, before they sit down. */
+    var onLookBack: () -> Unit = {}
+
+    fun visit() = resting.visit()
+
+    /** A finger has them, and nothing else moves them. */
+    var isHeld = false
+
+    /** Gets them up from the ground. True once they stand. */
+    fun rise(seconds: Double): Boolean {
+        resting.pass(seconds, isMoving = true, isOnPath = false)
+        picture = if (resting.picture == 0) 0 else InkWalker.STEPS + resting.picture
+        return resting.picture == 0
+    }
+
+    /** The pictures of the greeting come after all others, and only for the Journal. */
+    fun greet(number: Int) {
+        if (number > 0) isTurned = false
+        picture = if (number == 0) 0 else InkWalker.STEPS + InkWalker.SEATS + number
     }
 }
 
@@ -164,7 +194,7 @@ internal fun InkPathPainting(state: InkPath.State, position: () -> Double, unit:
 
 /** The one who walks, from Path through the whole Journal. */
 @Composable
-internal fun InkWalkerView(state: InkPath.State, land: InkLand?, way: InkWay, steps: InkSteps, beat: InkBeat, position: () -> Double, unit: Float) {
+internal fun InkWalkerView(state: InkPath.State, land: InkLand?, way: InkWay, steps: InkSteps, beat: InkBeat, position: () -> Double, unit: Float, dusk: () -> Float = { 0f }) {
     val today = state.shown ?: state.today ?: return
     if (state.here.isEmpty()) return
     val here = remember(state.here) { state.here.map { it.asImageBitmap() } }
@@ -175,7 +205,7 @@ internal fun InkWalkerView(state: InkPath.State, land: InkLand?, way: InkWay, st
         val x = (inkTrail(feet, today, land) * unit).toFloat()
         val y = ((feet - at) * unit).toFloat()
         val height = (way.walkerHeight(at) * unit).toFloat()
-        val lantern = if (today.sunElevation < 0) (1 - at / way.journal * 1.4).coerceIn(0.0, 1.0).toFloat() else 0f
+        val lantern = max(dusk(), if (today.sunElevation < 0) (1 - at / way.journal * 1.4).coerceIn(0.0, 1.0).toFloat() else 0f)
         if (lantern > 0) drawLantern(Offset(x + height * 0.28f * (if (steps.isTurned) -1 else 1), y - height * 0.39f), height * 0.55f, lantern)
         // Beside a walk that followed somebody there are two of them. The other one turns off after it.
         val company = if (land == null) 0.0 else 1 - smoothstep(130.0, 260.0, land.honored.minOfOrNull { abs(it - today.up(feet)) } ?: 1000.0)
@@ -187,7 +217,8 @@ internal fun InkWalkerView(state: InkPath.State, land: InkLand?, way: InkWay, st
         }
         val isWalking = steps.picture in 1..InkWalker.STEPS
         val breath = if (isWalking || beat.strength == 0.0) 1f else 1 + 0.007f * sin(beat.time * 1.1).toFloat()
-        drawFigure((if (at < way.journal / 2) here else below)[steps.picture], Offset(x, y), height, steps.isTurned, breath, 1f)
+        val figures = if (at < way.journal / 2) here else below
+        drawFigure(figures.getOrElse(steps.picture) { figures[0] }, Offset(x, y), height, steps.isTurned, breath, 1f)
     }
 }
 

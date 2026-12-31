@@ -52,6 +52,9 @@ data class RecordingTimestampRow(val uuid: String, val startTimestamp: Long)
 /** U7: one row of [VoiceRecordingDao.recordingPaceIndex]. */
 data class RecordingPaceRow(val uuid: String, val wordsPerMinute: Double?)
 
+/** See [VoiceRecordingDao.saidOnWalks]. */
+data class SaidOnWalk(val walk: String, val words: String)
+
 @Dao
 interface VoiceRecordingDao {
     @Insert
@@ -121,6 +124,13 @@ interface VoiceRecordingDao {
      */
     @Query("SELECT uuid, transcription FROM voice_recordings WHERE transcription IS NOT NULL")
     suspend fun transcribedSnapshot(): List<TranscribedRecordingSnapshot>
+
+    /** What was written down of every recording, by its walk and in the order it was said. */
+    @Query(
+        "SELECT w.uuid AS walk, vr.transcription AS words FROM voice_recordings vr JOIN walks w ON vr.walk_id = w.id " +
+            "WHERE vr.transcription IS NOT NULL ORDER BY vr.start_timestamp",
+    )
+    suspend fun saidOnWalks(): List<SaidOnWalk>
 
     /**
      * U7: recording uuid → its owning walk's [org.walktalkmeditate.pilgrim.core.threads.WalkLite] —

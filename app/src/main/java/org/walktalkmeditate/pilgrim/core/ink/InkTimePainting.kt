@@ -5,6 +5,9 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiAlmanac
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiCanvas
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiGround
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiNoise
@@ -141,6 +144,38 @@ internal fun EmakiCanvas.retint(rare: InkPage.Rare, page: InkPage) {
 }
 
 private const val RARE_EDGE = 150.0
+
+/** Half a disc at the edge, and light that widens on its way across the trail. */
+internal fun EmakiCanvas.paintSun(sun: InkPage.Sun, page: InkPage) {
+    val color = EmakiAlmanac.turningColor(sun.turning) ?: return
+    val y0 = page.top - sun.up
+    val isLight = page.paper == InkPaper.LIGHT
+    // Exactly the app's color on white paper. A cleaner pigment would be too loud here.
+    val pigment = color.map { -ln(it / 255) }.let { (red, green, blue) -> EmakiPigment(red, green, blue) }
+    val glow = EmakiPigment(color[0], color[1], color[2]) * (0.72 / 255) + EmakiPigment(0.28, 0.28, 0.25)
+    val inward = if (sun.x > 500) -1.0 else 1.0
+    val fall = (sun.up - sun.reach) / 750
+    rows(span(y0 - InkPage.Sun.LIGHT, y0 + InkPage.Sun.LIGHT, EmakiCanvas.HEIGHT)) { row ->
+        val y = row.toDouble()
+        val down = y - y0
+        for (column in 0 until EmakiCanvas.WIDTH) {
+            val x = column.toDouble()
+            val index = row * EmakiCanvas.WIDTH + column
+            val away = (x - sun.x) * inward
+            val distance = sqrt(away * away + down * down)
+            val disc = 1 - smoothstep(SUN - 1.6, SUN + 1.6, distance)
+            val halo = exp(-max(0.0, distance - SUN) / 46) * 0.5
+            // One broad light, broken into rays by the mist.
+            val across = (down - away * fall) / (44 + away * 0.17)
+            val rays = 0.25 + 1.5 * smoothstep(0.3, 0.72, EmakiNoise.fractal(across * 1.9 + 7, away * 0.0011, 3))
+            val beam = exp(-across * across * 0.9) * rays * (1 - smoothstep(380.0, 980.0, away)) * 0.4
+            val light = min(1.0, max(halo, beam) * (1 - disc))
+            if (isLight) ink(index, light * 0.7 + disc, pigment) else lift(index, light * 0.55 + disc * 0.88, glow)
+        }
+    }
+}
+
+private const val SUN = 56.0
 
 /** Paper grows warmer and paler with the years. */
 internal fun EmakiCanvas.grow(page: InkPage) {

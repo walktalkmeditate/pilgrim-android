@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.core.ink
 
+import java.time.Duration
+import java.time.ZoneOffset
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import org.walktalkmeditate.pilgrim.core.celestial.SeasonalMarker
+import org.walktalkmeditate.pilgrim.core.celestial.forSouthernHemisphere
+import org.walktalkmeditate.pilgrim.core.celestial.isTurning
+import org.walktalkmeditate.pilgrim.core.celestial.turningMarkerForEpochMillis
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiAlmanac
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiBook
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiMonth
@@ -49,11 +55,22 @@ internal class InkLand private constructor(
         val intention: String?,
         val trace: InkTrace?,
         val visits: Int,
+        /** Set out on a solstice or an equinox, as it is called where they walked. */
+        val turning: SeasonalMarker? = null,
+        /** The same number for all walks that went the same way. */
+        val home: Int? = null,
     ) {
         /** How much of the page's height the water takes, up and down from its middle. */
         val half: Double get() = if (hasWater) width * 0.39 else 0.0
         val isLeft: Boolean get() = x < 500
     }
+
+    /**
+     * The sun of a solstice or an equinox.
+     *
+     * @property sign where its sign stands: below the sun, on the free side of the trail.
+     */
+    data class Sun(val turning: SeasonalMarker, val x: Double, val up: Double, val reach: Double, val sign: Words)
 
     /** @property hasSky the newest moon is still being walked, and lies under the sky of Path. */
     data class Moon(
@@ -81,6 +98,17 @@ internal class InkLand private constructor(
 
     /** The one the trail above the land may still feel. */
     val lastPasses: List<InkPage.Pass> get() = passes.filter { it.up > height - InkPage.PASS_REACH - 200 }
+
+    /** Oldest first. The sun stands still for three days, and only the first walk of them has it. */
+    val suns: List<Sun> = places.mapIndexedNotNull { index, place ->
+        val turning = place.turning ?: return@mapIndexedNotNull null
+        val before = places.getOrNull(index - 1)
+        // The walk before may have been on the same day of another year.
+        if (before?.turning == turning && Duration.between(before.walk.start, place.walk.start).toDays() < 10) return@mapIndexedNotNull null
+        val middle = if (place.isLeft) 954.0 else 46.0
+        val up = place.up + 52
+        Sun(turning, x = if (place.isLeft) 1000.0 else 0.0, up = up, reach = place.up - 30, sign = Words(middle - 28, middle + 28, top = up - 62, bottom = up - 172))
+    }
 
     /** Where it all began. Null without a walk. */
     val door: InkPage.Door? = moons.firstOrNull()?.takeIf { places.isNotEmpty() }?.let { first ->
@@ -219,6 +247,7 @@ internal class InkLand private constructor(
             rares = near.mapNotNull { moon -> moon.rule?.takeIf { it != EmakiRule.NO_WALKS }?.let { InkPage.Rare(it, moon.foot, moon.top) } },
             years = turns.count { it >= top + 2 * InkPage.TURN_REACH },
             turns = turns.filter { it < top + 2 * InkPage.TURN_REACH && it > bottom - 2 * InkPage.TURN_REACH },
+            suns = suns.filter { shows(it.up, above = InkPage.Sun.LIGHT, below = InkPage.Sun.LIGHT) }.map { InkPage.Sun(it.turning, it.x, it.up, it.reach) },
         )
     }
 
@@ -276,6 +305,14 @@ internal class InkLand private constructor(
         private fun room(walk: EmakiWalk, stretch: Double) =
             (if (hasWater(walk)) WATER else DOT) * stretch + lines(intention(walk, stretch)) * LINE
 
+        /** Looking it up takes a while, and it can only be near the end of four months. */
+        private fun turning(walk: EmakiWalk, isSouthern: Boolean): SeasonalMarker? {
+            val day = walk.start.atOffset(ZoneOffset.UTC)
+            if (day.monthValue % 3 != 0 || day.dayOfMonth !in 17..26) return null
+            val marker = turningMarkerForEpochMillis(walk.start.toEpochMilli())?.takeIf { it.isTurning() } ?: return null
+            return if (isSouthern) marker.forSouthernHemisphere() else marker
+        }
+
         fun seed(walk: EmakiWalk): Int = walk.id.filter { it != '-' }.take(4).toIntOrNull(16) ?: 0
 
         private fun hasWater(walk: EmakiWalk) = !walk.isReleased && walk.line != null
@@ -324,7 +361,7 @@ internal class InkLand private constructor(
                     places += Place(
                         walk = walk, moon = leaf.moon, x = if (isLeft) 218.0 else 782.0, up = up + room - usual * 0.45,
                         hasWater = hasWater, width = 185 + 85 * clamp(walk.km / 12), intention = intention(walk, stretch), trace = traces[walk.id],
-                        visits = visits[index],
+                        visits = visits[index], turning = turning(walk, leaf.decided.isSouthern), home = book.place(index),
                     )
                     if (hasWater) painted[walk.id] = book.painted(walk, 0, 12.0) { null }
                     if (hasWater) waters++ else dots++

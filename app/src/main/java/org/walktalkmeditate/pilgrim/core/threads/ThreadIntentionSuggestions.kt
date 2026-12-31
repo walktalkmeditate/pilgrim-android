@@ -85,6 +85,19 @@ class ThreadIntentionSuggestions @Inject constructor(
         }
     }
 
+    /** Every word that came back on another walk, however long ago, the most frequent first. */
+    suspend fun everything(now: Instant = Instant.now()): List<String> {
+        if (!preferences.threadsAfterWalks.value) return emptyList()
+        val index = voiceRecordingDao.recordingWalkLiteIndex().associate { it.uuid to it.toWalkLite() }
+        if (index.isEmpty()) return emptyList()
+        return withContext(Dispatchers.Default) {
+            ThreadStore.build(contexts = store.loadAll(), recordingToWalk = index, anchor = now, backfillComplete = false).active
+                .map { thread -> thread.displayTerm to thread.appearances.map { it.walkId }.distinct().size }
+                .filter { it.second >= MINIMUM_DISTINCT_WALKS }
+                .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first }).map { it.first }.take(12)
+        }
+    }
+
     /**
      * Sort (distinct-walk count desc, tie -> displayTerm asc) -> template
      * -> dedup by rendered phrase -> cap, IN THAT ORDER (BEH-50/EDG-80):
