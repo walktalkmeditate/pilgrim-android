@@ -185,7 +185,7 @@ class PilgrimApp : Application(), Configuration.Provider {
 
     /**
      * Stage 9.5-C: voice-recorder auto-stop on every in-progress →
-     * terminal transition (Active|Paused|Meditating → Idle|Finished).
+     * terminal transition (Active|Meditating → Idle|Finished).
      * Lives separately from [walkFinalizationObserver] because that
      * observer only fires on Finished — leaving the discardWalk path
      * (Active → Idle, parent walk row already cascade-deleted) with a

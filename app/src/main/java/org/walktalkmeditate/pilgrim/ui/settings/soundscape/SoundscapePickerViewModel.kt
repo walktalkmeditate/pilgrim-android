@@ -68,7 +68,7 @@ class SoundscapePickerViewModel @Inject constructor(
                 //
                 // Deselect uses `clearSoundscapeSelection()`, NOT
                 // `setSoundscapeEnabled(false)`. The manual toggle only
-                // gates Active/Paused; Meditating's auto-play predicate
+                // gates Active; Meditating's auto-play predicate
                 // is `enabled && effectiveId != null`, which stays true
                 // (DataStore-mirrored `selectedAssetId` still holds the
                 // old id cross-process). Only the orchestrator's

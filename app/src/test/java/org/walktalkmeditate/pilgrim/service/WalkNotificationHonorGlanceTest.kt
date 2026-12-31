@@ -115,11 +115,7 @@ class WalkNotificationHonorGlanceTest {
     }
 
     @Test
-    fun `paused and sitting still show the line, as iOS's row has no state gate`() {
-        assertEquals(
-            "Walk paused · ~400 m to go",
-            walkNotificationText(context, WalkState.Paused(honorWalk, pausedAt = 5L), UnitSystem.Metric, honorGlance = onTheWay),
-        )
+    fun `sitting still shows the line, as iOS's row has no state gate`() {
         assertEquals(
             "Meditating · ~400 m to go",
             walkNotificationText(
@@ -151,8 +147,8 @@ class WalkNotificationHonorGlanceTest {
             walkNotificationText(context, WalkState.Active(honorWalk), UnitSystem.Metric, honorGlance = null),
         )
         assertEquals(
-            context.getString(org.walktalkmeditate.pilgrim.R.string.walk_notification_paused),
-            walkNotificationText(context, WalkState.Paused(honorWalk, pausedAt = 5L), UnitSystem.Metric),
+            context.getString(org.walktalkmeditate.pilgrim.R.string.walk_notification_meditating),
+            walkNotificationText(context, WalkState.Meditating(honorWalk, meditationStartedAt = 5L), UnitSystem.Metric),
         )
     }
 
@@ -225,15 +221,15 @@ class WalkNotificationHonorGlanceTest {
     }
 
     @Test
-    fun `paused and sitting fingerprints follow the line too`() {
-        val paused = WalkState.Paused(honorWalk, pausedAt = 5L)
+    fun `a sitting has a fingerprint that follows the line too`() {
+        val sitting = WalkState.Meditating(honorWalk, meditationStartedAt = 5L)
 
         assertEquals(
-            fingerprint(paused, onTheWay),
-            fingerprint(WalkState.Paused(honorWalk.copy(distanceMeters = 9_999.0), pausedAt = 5L), onTheWay),
+            fingerprint(sitting, onTheWay),
+            fingerprint(WalkState.Meditating(honorWalk.copy(distanceMeters = 9_999.0), meditationStartedAt = 5L), onTheWay),
         )
-        assertNotEquals(fingerprint(paused, onTheWay), fingerprint(paused, glance(300)))
-        assertNotEquals(fingerprint(paused, onTheWay), fingerprint(WalkState.Active(honorWalk), onTheWay))
+        assertNotEquals(fingerprint(sitting, onTheWay), fingerprint(sitting, glance(300)))
+        assertNotEquals(fingerprint(sitting, onTheWay), fingerprint(WalkState.Active(honorWalk), onTheWay))
     }
 
     @Test
@@ -259,10 +255,10 @@ class WalkNotificationHonorGlanceTest {
     }
 
     @Test
-    fun `no floor without a glance, off honor, or while paused`() {
+    fun `no floor without a glance, off honor, or while sitting`() {
         assertFalse(WalkTrackingService.notifyFloorApplies(WalkState.Active(honorWalk), null))
         assertFalse(WalkTrackingService.notifyFloorApplies(WalkState.Active(honorWalk.copy(mode = WalkMode.Wander)), onTheWay))
-        assertFalse(WalkTrackingService.notifyFloorApplies(WalkState.Paused(honorWalk, pausedAt = 5L), onTheWay))
+        assertFalse(WalkTrackingService.notifyFloorApplies(WalkState.Meditating(honorWalk, meditationStartedAt = 5L), onTheWay))
     }
 
     @Test

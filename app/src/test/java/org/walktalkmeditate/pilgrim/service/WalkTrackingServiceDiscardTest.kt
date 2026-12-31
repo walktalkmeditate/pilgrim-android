@@ -22,10 +22,6 @@ class WalkTrackingServiceDiscardTest {
     private val activeState = WalkState.Active(
         WalkAccumulator(walkId = 1L, startedAt = 0L),
     )
-    private val pausedState = WalkState.Paused(
-        WalkAccumulator(walkId = 1L, startedAt = 0L),
-        pausedAt = 1_000L,
-    )
     private val meditatingState = WalkState.Meditating(
         WalkAccumulator(walkId = 1L, startedAt = 0L),
         meditationStartedAt = 1_000L,
@@ -53,15 +49,6 @@ class WalkTrackingServiceDiscardTest {
         )
         assertEquals(true, latch)
         assertEquals(WalkTrackingService.StateAction.UpdateNotification, action)
-    }
-
-    @Test
-    fun `Paused state flips latch and updates notification`() {
-        val (latch, _) = WalkTrackingService.decideStateAction(
-            state = pausedState,
-            hasBeenActive = false,
-        )
-        assertEquals(true, latch)
     }
 
     @Test

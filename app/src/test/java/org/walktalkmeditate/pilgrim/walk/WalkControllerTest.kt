@@ -29,6 +29,7 @@ import org.walktalkmeditate.pilgrim.domain.WalkEventType
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.domain.WalkState
+import org.walktalkmeditate.pilgrim.domain.replayWalkEventTotals
 import org.walktalkmeditate.pilgrim.sensor.fakeStepCounter
 
 @RunWith(RobolectricTestRunner::class)
@@ -91,26 +92,6 @@ class WalkControllerTest {
 
         val active = controller.state.value as WalkState.Active
         assertEquals(111.32, active.walk.distanceMeters, 0.5)
-    }
-
-    @Test
-    fun `pause and resume persist events and resume updates cumulative paused time`() = runTest {
-        controller.startWalk()
-        clock.advanceTo(2_000L)
-
-        controller.pauseWalk()
-        clock.advanceTo(2_500L)
-        controller.resumeWalk()
-
-        val walk = repository.getActiveWalk()
-        assertNotNull(walk)
-        val events = repository.eventsFor(walk!!.id)
-        assertEquals(2, events.size)
-        assertEquals(WalkEventType.PAUSED, events[0].eventType)
-        assertEquals(WalkEventType.RESUMED, events[1].eventType)
-
-        val active = controller.state.value as WalkState.Active
-        assertEquals(500L, active.walk.totalPausedMillis)
     }
 
     @Test
@@ -273,18 +254,65 @@ class WalkControllerTest {
         assertEquals(1_200L, state.walk.lastLocation?.timestamp)
     }
 
-    @Test
-    fun `restoreActiveWalk rebuilds Paused state when last event is PAUSED without RESUMED`() = runTest {
+    /** Room as an older version, which could pause, leaves it when the app updates during a pause. */
+    private suspend fun walkLeftPausedAt(pausedAt: Long): WalkControllerImpl {
         val walk = repository.startWalk(startTimestamp = 1_000L)
-        repository.recordEvent(
-            WalkEvent(walkId = walk.id, timestamp = 1_200L, eventType = WalkEventType.PAUSED),
+        repository.recordLocation(RouteDataSample(walkId = walk.id, timestamp = 1_100L, latitude = 0.0, longitude = 0.0))
+        repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = pausedAt, eventType = WalkEventType.PAUSED))
+        return WalkControllerImpl(repository, clock, fakeStepCounter(), FixedReleaseFlags(honor = true))
+    }
+
+    @Test
+    fun `a walk left paused comes back Active, with the time until now as its pause`() = runTest {
+        val revived = walkLeftPausedAt(1_200L)
+        clock.advanceTo(5_000L)
+
+        val restored = revived.restoreActiveWalk()
+
+        val state = revived.state.value as WalkState.Active
+        assertEquals(3_800L, state.walk.totalPausedMillis)
+        assertEquals(
+            listOf(WalkEventType.PAUSED to 1_200L, WalkEventType.RESUMED to 5_000L),
+            repository.eventsFor(restored!!.id).map { it.eventType to it.timestamp },
         )
-        val fresh = WalkControllerImpl(repository, clock, fakeStepCounter(), FixedReleaseFlags(honor = true))
+    }
 
-        fresh.restoreActiveWalk()
+    @Test
+    fun `a walk left paused leaves out the ground covered until it came back`() = runTest {
+        val revived = walkLeftPausedAt(1_200L)
+        clock.advanceTo(5_000L)
+        revived.restoreActiveWalk()
 
-        val state = fresh.state.value as WalkState.Paused
-        assertEquals(1_200L, state.pausedAt)
+        revived.recordLocation(LocationPoint(timestamp = 5_100L, latitude = 0.0, longitude = 0.005))
+        revived.recordLocation(LocationPoint(timestamp = 5_200L, latitude = 0.0, longitude = 0.006))
+
+        assertEquals(111.2, (revived.state.value as WalkState.Active).walk.distanceMeters, 0.5)
+    }
+
+    @Test
+    fun `a walk left paused and finished at once counts its pause up to the end`() = runTest {
+        val revived = walkLeftPausedAt(1_200L)
+        clock.advanceTo(5_000L)
+        val walk = revived.restoreActiveWalk()!!
+
+        revived.finishWalk()
+
+        val ended = repository.getWalk(walk.id)!!.endTimestamp
+        assertEquals(5_000L, ended)
+        assertEquals(3_800L, replayWalkEventTotals(repository.eventsFor(walk.id), closeAt = ended).totalPausedMillis)
+    }
+
+    @Test
+    fun `a clock set back during a pause never ends it before it began`() = runTest {
+        val revived = walkLeftPausedAt(9_000L)
+
+        val restored = revived.restoreActiveWalk()
+
+        assertEquals(0L, (revived.state.value as WalkState.Active).walk.totalPausedMillis)
+        assertEquals(
+            listOf(WalkEventType.PAUSED to 9_000L, WalkEventType.RESUMED to 9_000L),
+            repository.eventsFor(restored!!.id).map { it.eventType to it.timestamp },
+        )
     }
 
     @Test

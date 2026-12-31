@@ -33,11 +33,7 @@ class HonorSessionStateTest {
     }
 
     @Test
-    fun `the engine clock is frozen through the pause in progress`() {
-        val paused = WalkState.Paused(walk, pausedAt = 6_000L)
-
-        assertEquals(3.0, honorEngineSeconds(paused, nowMillis = 6_000L)!!, 0.0)
-        assertEquals(3.0, honorEngineSeconds(paused, nowMillis = 60_000L)!!, 0.0)
+    fun `there is no engine clock outside a walk in progress`() {
         assertNull(honorEngineSeconds(WalkState.Idle, nowMillis = 60_000L))
         assertNull(honorEngineSeconds(WalkState.Finished(walk, endedAt = 60_000L), nowMillis = 60_000L))
     }

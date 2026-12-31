@@ -72,7 +72,6 @@ class WalkTrackingServiceHonorDecisionTest {
         val walk = WalkAccumulator(walkId = 3L, startedAt = 0L, mode = WalkMode.Honor)
         listOf(
             WalkState.Active(walk),
-            WalkState.Paused(walk, pausedAt = 10L),
             WalkState.Meditating(walk, meditationStartedAt = 10L),
         ).forEach { state ->
             assertEquals(HonorSessionAction.Start(3L), WalkTrackingService.decideHonorSessionAction(state))

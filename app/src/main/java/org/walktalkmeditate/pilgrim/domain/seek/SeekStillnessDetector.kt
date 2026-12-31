@@ -28,7 +28,6 @@ class SeekStillnessDetector(baseWindowMillis: Long) {
         (baseWindowMillis * DISPLACEMENT_WINDOW_MULTIPLIER).toLong()
 
     private var isMonitoring = false
-    private var isSuspended = false
     private var hasCompleted = false
     private var stillSinceMillis: Long? = null
 
@@ -44,22 +43,6 @@ class SeekStillnessDetector(baseWindowMillis: Long) {
     fun stop() {
         isMonitoring = false
         stillSinceMillis = null
-    }
-
-    /**
-     * Suspension freezes detection entirely; the window restarts from zero
-     * on resume — a paused walk banks no partial stillness credit.
-     */
-    fun suspend() {
-        if (isSuspended) return
-        isSuspended = true
-        stillSinceMillis = null
-    }
-
-    fun resume() {
-        if (!isSuspended) return
-        isSuspended = false
-        resetSignals()
     }
 
     fun recordLocation(point: LocationPoint) {
@@ -78,7 +61,7 @@ class SeekStillnessDetector(baseWindowMillis: Long) {
     }
 
     fun evaluate(atMillis: Long): Update {
-        if (!isMonitoring || isSuspended || hasCompleted) return Update.NONE
+        if (!isMonitoring || hasCompleted) return Update.NONE
 
         if (!assessStillness()) {
             stillSinceMillis = null
@@ -107,13 +90,6 @@ class SeekStillnessDetector(baseWindowMillis: Long) {
             return false to true
         }
         return (goodFixCount >= 2) to false
-    }
-
-    private fun resetSignals() {
-        anchorFix = null
-        lastGoodFix = null
-        goodFixCount = 0
-        maxDisplacementMeters = 0.0
     }
 
     companion object {

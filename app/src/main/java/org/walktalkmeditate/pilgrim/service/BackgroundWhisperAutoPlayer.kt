@@ -52,10 +52,8 @@ import org.walktalkmeditate.pilgrim.domain.isInProgress
  * proximity banner + map markers; the UI's auto-play was removed so the
  * whisper isn't played twice when both processes are alive.
  *
- * The location feed includes BOTH `Active` and `Paused` walks — this
- * matches `WalkViewModel.bindToLocation` (and iOS), which keeps the
- * proximity set warm across a pause so resuming next to a whisper still
- * fires.
+ * The location feed is the `Active` walk's, as `WalkViewModel.bindToLocation`
+ * (and iOS) has it.
  *
  * ## Accepted cross-process limitations
  *
@@ -178,7 +176,7 @@ class BackgroundWhisperAutoPlayer internal constructor(
         sessionScope.launch {
             proximityService.bindToLocation(
                 walkState
-                    .map { it.activeOrPausedLocation() }
+                    .map { it.activeLocation() }
                     .map { loc ->
                         loc?.let {
                             android.location.Location("walk").apply {
@@ -195,7 +193,7 @@ class BackgroundWhisperAutoPlayer internal constructor(
         sessionScope.launch {
             var lastFetchAt = 0L
             walkState
-                .map { it.activeOrPausedLocation() }
+                .map { it.activeLocation() }
                 .filterNotNull()
                 .collect { (lat, lon) ->
                     val now = currentTimeMillis()
@@ -272,11 +270,8 @@ class BackgroundWhisperAutoPlayer internal constructor(
         playWhisper(definition)
     }
 
-    private fun WalkState.activeOrPausedLocation(): Pair<Double, Double>? = when (this) {
-        is WalkState.Active -> walk.lastLocation?.let { it.latitude to it.longitude }
-        is WalkState.Paused -> walk.lastLocation?.let { it.latitude to it.longitude }
-        else -> null
-    }
+    private fun WalkState.activeLocation(): Pair<Double, Double>? =
+        (this as? WalkState.Active)?.walk?.lastLocation?.let { it.latitude to it.longitude }
 
     internal companion object {
         private const val TAG = "BgWhisperAutoPlayer"

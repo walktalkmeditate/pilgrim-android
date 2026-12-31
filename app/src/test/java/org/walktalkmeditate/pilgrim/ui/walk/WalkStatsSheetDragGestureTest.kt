@@ -83,10 +83,10 @@ class WalkStatsSheetDragGestureTest {
     }
 
     @Test
-    fun `drag does not transition when canDrag is false (Paused)`() {
+    fun `drag does not transition when canDrag is false (Meditating)`() {
         val getState = renderHost(
             initialState = SheetState.Minimized,
-            walkState = WalkState.Paused(WalkAccumulator(1L, 0L), pausedAt = 0L),
+            walkState = WalkState.Meditating(WalkAccumulator(1L, 0L), meditationStartedAt = 0L),
         )
         composeRule.onNodeWithTag("walk-sheet-root").performTouchInput {
             swipeUp(durationMillis = 150)

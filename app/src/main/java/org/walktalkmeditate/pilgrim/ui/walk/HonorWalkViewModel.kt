@@ -364,11 +364,10 @@ class HonorWalkViewModel internal constructor(
     /**
      * The companion (parity spec E §3): where the Way's walker stood at this
      * walk's engine time, from Start until the walk ends, never on a stage.
-     * It moves in jumps at most every 2 s; in a pause it stands still, as
-     * the engine clock does (owner decision 1); while meditating it isn't
-     * moved at all, and on the way back it jumps to where the clock, which
-     * counts the sitting, puts it. A backgrounded screen stops collecting,
-     * so it isn't moved then either.
+     * It moves in jumps at most every 2 s; while meditating it isn't moved
+     * at all, and on the way back it jumps to where the clock, which counts
+     * the sitting, puts it. A backgrounded screen stops collecting, so it
+     * isn't moved then either.
      */
     val companion: StateFlow<WayCoordinate?> = if (!enabled) {
         MutableStateFlow(null)
@@ -1290,7 +1289,6 @@ private fun Flow<WayCoordinate?>.companionJumps(nowMillis: () -> Long, intervalM
 private fun WalkState.lastFix(): WayCoordinate? {
     val walk = when (this) {
         is WalkState.Active -> walk
-        is WalkState.Paused -> walk
         is WalkState.Meditating -> walk
         WalkState.Idle, is WalkState.Finished -> null
     }
@@ -1300,7 +1298,6 @@ private fun WalkState.lastFix(): WayCoordinate? {
 /** The walk state with only what the engine clock reads, so a fix that moves the walker isn't a clock change. */
 private fun WalkState.engineClockOnly(): WalkState = when (this) {
     is WalkState.Active -> WalkState.Active(walk.clockOnly())
-    is WalkState.Paused -> copy(walk = walk.clockOnly())
     is WalkState.Meditating -> copy(walk = walk.clockOnly())
     WalkState.Idle, is WalkState.Finished -> WalkState.Idle
 }

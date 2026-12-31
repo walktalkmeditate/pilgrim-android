@@ -29,11 +29,8 @@ class WalkStatsTest {
     }
 
     @Test
-    fun `activeMillis leaves out pauses and stands still during one`() {
+    fun `activeMillis leaves out pauses`() {
         val walk = WalkAccumulator(walkId = 1L, startedAt = 0L, totalPausedMillis = 1_000L)
-        val paused = WalkState.Paused(walk, pausedAt = 5_000L)
-        assertEquals(4_000L, WalkStats.activeMillis(paused, now = 6_000L))
-        assertEquals(4_000L, WalkStats.activeMillis(paused, now = 60_000L))
         assertEquals(9_000L, WalkStats.activeMillis(WalkState.Active(walk), now = 10_000L))
         assertEquals(9_000L, WalkStats.activeMillis(WalkState.Finished(walk, endedAt = 10_000L), now = 60_000L))
     }
@@ -51,19 +48,6 @@ class WalkStatsTest {
             WalkAccumulator(walkId = 1L, startedAt = 0L, totalPausedMillis = 2_000L),
         )
         assertEquals(8_000L, WalkStats.activeWalkingMillis(state, now = 10_000L))
-    }
-
-    @Test
-    fun `activeWalkingMillis includes ongoing pause deduction`() {
-        val state = WalkState.Paused(
-            walk = WalkAccumulator(walkId = 1L, startedAt = 0L, totalPausedMillis = 1_000L),
-            pausedAt = 5_000L,
-        )
-        // Wall elapsed = now(8_000) - startedAt(0) = 8_000
-        // Completed pauses = 1_000
-        // Ongoing pause = now(8_000) - pausedAt(5_000) = 3_000
-        // Active = 8_000 - 1_000 - 3_000 = 4_000
-        assertEquals(4_000L, WalkStats.activeWalkingMillis(state, now = 8_000L))
     }
 
     @Test

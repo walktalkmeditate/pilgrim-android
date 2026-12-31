@@ -57,7 +57,7 @@ private const val MEDITATION_GUIDE_ALWAYS_ENABLED = true
  *    guide doesn't resume mid-breath.
  *  - `Meditating`: cancel walk job, spawn meditation-context
  *    scheduler coroutine (if pack has meditation prompts).
- *  - `Paused` / `Idle` / `Finished`: cancel both, stop player.
+ *  - `Idle` / `Finished`: cancel both, stop player.
  *
  * Each scheduler coroutine runs a 30-second tick loop that feeds
  * decisions to the player. The player's `onFinished` callback
@@ -140,7 +140,7 @@ class VoiceGuideOrchestrator @Inject constructor(
      * pack whose scheduler is currently running, or null when no
      * guide is active. The ActiveWalk control is only shown when this
      * is non-null. Set when a walk scheduler spawns; cleared when the
-     * walk/meditation jobs are cancelled (Paused / Idle / Finished /
+     * walk/meditation jobs are cancelled (Idle / Finished /
      * master-toggle-off).
      */
     override val activePackName: StateFlow<String?> = _activePackName.asStateFlow()
@@ -238,7 +238,7 @@ class VoiceGuideOrchestrator @Inject constructor(
                                 if (exitingMeditation) randomPostMeditationSilenceSec() else 0
                             exitingMeditation = false
                             // Do NOT reset `_isPaused` here. The walk-end
-                            // branch (Idle/Finished/Paused, below) already
+                            // branch (Idle/Finished, below) already
                             // clears it so a fresh walk starts un-paused
                             // (iOS `stopGuiding` parity). Resetting on every
                             // Active spawn ALSO fired on a Meditating → Active
@@ -311,7 +311,6 @@ class VoiceGuideOrchestrator @Inject constructor(
                         }
                     }
                 }
-                is WalkState.Paused,
                 WalkState.Idle,
                 is WalkState.Finished -> {
                     walkJob?.cancel(); walkJob = null

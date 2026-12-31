@@ -104,7 +104,7 @@ private const val START_SHADOW_ALPHA = 0.2f
  * (crash-recovery via [WalkViewModel.restoreActiveWalk]), the screen
  * redirects to ACTIVE_WALK exactly once via a `didCheck`
  * rememberSaveable latch + one-shot LaunchedEffect(Unit). Sub-state
- * transitions (Active → Paused → Meditating) do NOT re-fire the
+ * transitions (Active → Meditating) do NOT re-fire the
  * redirect — the second LaunchedEffect (state-change observer) is
  * gated on `didCheck` to handle the post-tap startWalk case without
  * double-firing.

@@ -191,8 +191,6 @@ class WalkViewModelSeekStartTest {
             attempts += 1
             throw failure
         }
-        override suspend fun pauseWalk() = Unit
-        override suspend fun resumeWalk() = Unit
         override suspend fun startMeditation() = Unit
         override suspend fun endMeditation(endMillis: Long?) = Unit
         override suspend fun finishWalk() = Unit

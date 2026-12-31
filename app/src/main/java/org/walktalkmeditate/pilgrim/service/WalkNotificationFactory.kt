@@ -18,13 +18,11 @@ import org.walktalkmeditate.pilgrim.ui.walk.WalkFormat
 import org.walktalkmeditate.pilgrim.walk.honor.HonorGlanceState
 
 /**
- * Cached PendingIntents for the five notification actions. Built once
+ * Cached PendingIntents for the notification actions. Built once
  * in `WalkTrackingService.onCreate` so the per-tick notification rebuild
  * isn't re-allocating PendingIntents 60 times a minute.
  */
 internal data class WalkNotificationActions(
-    val pause: PendingIntent,
-    val resume: PendingIntent,
     val endMeditation: PendingIntent,
     val markWaypoint: PendingIntent,
     val finish: PendingIntent,
@@ -36,8 +34,7 @@ internal data class WalkNotificationActions(
  * without the full service + Hilt lifecycle.
  *
  * Per-state action sets:
- *  - Active     → Pause | Waypoint | Finish
- *  - Paused     → Resume | Waypoint | Finish
+ *  - Active     → Waypoint | Finish
  *  - Meditating → End Meditation | Finish
  *  - Idle/Finished → no actions (transient promote-window /
  *    stop-self trigger respectively)
@@ -50,28 +47,6 @@ internal fun addWalkActionsForState(
 ) {
     when (state) {
         is WalkState.Active -> {
-            builder.addAction(
-                R.drawable.ic_notification_pause,
-                context.getString(R.string.walk_notification_action_pause),
-                actions.pause,
-            )
-            builder.addAction(
-                R.drawable.ic_notification_waypoint,
-                context.getString(R.string.walk_notification_action_mark_waypoint),
-                actions.markWaypoint,
-            )
-            builder.addAction(
-                R.drawable.ic_notification_stop,
-                context.getString(R.string.walk_notification_action_finish),
-                actions.finish,
-            )
-        }
-        is WalkState.Paused -> {
-            builder.addAction(
-                R.drawable.ic_notification_resume,
-                context.getString(R.string.walk_notification_action_resume),
-                actions.resume,
-            )
             builder.addAction(
                 R.drawable.ic_notification_waypoint,
                 context.getString(R.string.walk_notification_action_mark_waypoint),
@@ -138,11 +113,6 @@ internal fun walkNotificationText(
                 honorLine != null -> context.getString(R.string.walk_notification_honor_active, distance, honorLine)
                 else -> context.getString(R.string.walk_notification_active, distance)
             }
-        }
-        is WalkState.Paused -> if (honorLine != null) {
-            context.getString(R.string.walk_notification_honor_paused, honorLine)
-        } else {
-            context.getString(R.string.walk_notification_paused)
         }
         is WalkState.Meditating -> if (honorLine != null) {
             context.getString(R.string.walk_notification_honor_meditating, honorLine)

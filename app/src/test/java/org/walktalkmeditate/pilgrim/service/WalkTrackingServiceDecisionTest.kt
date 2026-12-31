@@ -87,20 +87,6 @@ class WalkTrackingServiceDecisionTest {
     }
 
     @Test
-    fun `Paused sets latch and returns UpdateNotification`() {
-        val state = WalkState.Paused(
-            walk = WalkAccumulator(walkId = 1L, startedAt = 0L),
-            pausedAt = 100L,
-        )
-        val (latch, action) = WalkTrackingService.decideStateAction(
-            state = state,
-            hasBeenActive = false,
-        )
-        assertEquals(StateAction.UpdateNotification, action)
-        assertEquals(true, latch)
-    }
-
-    @Test
     fun `Meditating sets latch and returns UpdateNotification`() {
         val state = WalkState.Meditating(
             walk = WalkAccumulator(walkId = 1L, startedAt = 0L),
@@ -200,7 +186,7 @@ class WalkTrackingServiceDecisionTest {
 
     @Test
     fun `in-progress states are IgnoreInProgress regardless of freshStart`() {
-        listOf(activeState, WalkState.Paused(activeState.walk, pausedAt = 100L)).forEach { state ->
+        listOf(activeState, WalkState.Meditating(activeState.walk, meditationStartedAt = 100L)).forEach { state ->
             listOf(true, false).forEach { freshStart ->
                 assertEquals(
                     "expected IgnoreInProgress for $state freshStart=$freshStart",
@@ -283,7 +269,6 @@ class WalkTrackingServiceDecisionTest {
     fun `in-progress seek states ignore a redundant start regardless of freshStart`() {
         listOf(
             WalkState.Active(seekWalk(2L)),
-            WalkState.Paused(seekWalk(2L), pausedAt = 100L),
             WalkState.Meditating(seekWalk(2L), meditationStartedAt = 100L),
         ).forEach { state ->
             listOf(true, false).forEach { freshStart ->

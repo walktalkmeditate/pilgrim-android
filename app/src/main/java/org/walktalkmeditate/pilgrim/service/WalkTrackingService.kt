@@ -133,7 +133,7 @@ class WalkTrackingService : Service() {
 
     /**
      * Latch: true once the controller has emitted any in-progress state
-     * (Active|Paused|Meditating) since the service started observing.
+     * (Active|Meditating) since the service started observing.
      * Required to distinguish the cold-start initial Idle (do NOT
      * self-stop — service is freshly promoted to FGS, controller hasn't
      * dispatched anything yet) from the Stage 9.5-C discardWalk
@@ -151,8 +151,6 @@ class WalkTrackingService : Service() {
         mockLocationReplay.get().onTrackerStart()
         createNotificationChannel()
         notificationActions = WalkNotificationActions(
-            pause = actionPendingIntent(ACTION_PAUSE, REQUEST_CODE_PAUSE),
-            resume = actionPendingIntent(ACTION_RESUME, REQUEST_CODE_RESUME),
             endMeditation = actionPendingIntent(ACTION_END_MEDITATION, REQUEST_CODE_END_MEDITATION),
             markWaypoint = actionPendingIntent(ACTION_MARK_WAYPOINT, REQUEST_CODE_MARK_WAYPOINT),
             finish = actionPendingIntent(ACTION_FINISH, REQUEST_CODE_FINISH),
@@ -163,8 +161,6 @@ class WalkTrackingService : Service() {
         lastStartId = startId
         when (val action = intent?.action) {
             ACTION_START -> startTracking(intent, redelivered = flags and START_FLAG_REDELIVERY != 0)
-            ACTION_PAUSE,
-            ACTION_RESUME,
             ACTION_START_MEDITATION,
             ACTION_END_MEDITATION,
             ACTION_MARK_WAYPOINT,
@@ -192,6 +188,13 @@ class WalkTrackingService : Service() {
                 // and would crash on the API 31+
                 // ForegroundServiceDidNotStartInTimeException timer. Bail.
                 stopSelf()
+            }
+            else -> {
+                // The Pause or Resume of a notification an older version
+                // posted. Without a walk to track, it must not leave a
+                // started-but-unpromoted service lingering.
+                Log.w(TAG, "ignoring unknown action $action")
+                if (!isPipelineActive()) stopSelf(startId)
             }
         }
         // START_REDELIVER_INTENT: if the OS kills the service mid-walk
@@ -689,8 +692,6 @@ class WalkTrackingService : Service() {
             }
             try {
                 when (action) {
-                    ACTION_PAUSE -> controller.pauseWalk()
-                    ACTION_RESUME -> controller.resumeWalk()
                     ACTION_START_MEDITATION -> controller.startMeditation()
                     ACTION_END_MEDITATION -> {
                         // EXTRA_END_MILLIS carries the captured Done-tap
@@ -720,7 +721,7 @@ class WalkTrackingService : Service() {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                // State-machine rejection (e.g. Pause from a transient Idle
+                // State-machine rejection (e.g. Finish from a transient Idle
                 // window after a stale tap) or a repository write failure
                 // must not crash the service scope. Sibling jobs (location
                 // collector + notification observer) survive.
@@ -986,7 +987,7 @@ class WalkTrackingService : Service() {
 
     internal enum class UiAudioGateAction { StopNoPipeline, Ignore, Apply }
 
-    /** What a walk command (pause, finish, discard, …) does on arrival. */
+    /** What a walk command (finish, discard, …) does on arrival. */
     internal enum class WalkCommandAction { Stop, Ignore, Apply }
 
     companion object {
@@ -1085,8 +1086,6 @@ class WalkTrackingService : Service() {
         const val START_MODE: Int = Service.START_REDELIVER_INTENT
 
         const val ACTION_START = "org.walktalkmeditate.pilgrim.service.WalkTrackingService.START"
-        const val ACTION_PAUSE = "org.walktalkmeditate.pilgrim.service.WalkTrackingService.PAUSE"
-        const val ACTION_RESUME = "org.walktalkmeditate.pilgrim.service.WalkTrackingService.RESUME"
         const val ACTION_START_MEDITATION =
             "org.walktalkmeditate.pilgrim.service.WalkTrackingService.START_MEDITATION"
         const val ACTION_END_MEDITATION =
@@ -1275,8 +1274,6 @@ class WalkTrackingService : Service() {
         private const val CHANNEL_ID = "walk_tracking"
         private const val NOTIFICATION_ID = 1
         private const val REQUEST_CODE_CONTENT = 0
-        private const val REQUEST_CODE_PAUSE = 1
-        private const val REQUEST_CODE_RESUME = 2
         private const val REQUEST_CODE_END_MEDITATION = 3
         private const val REQUEST_CODE_MARK_WAYPOINT = 4
         private const val REQUEST_CODE_FINISH = 5
@@ -1320,7 +1317,7 @@ class WalkTrackingService : Service() {
          * return the new latch value and what the collector should do.
          *
          * Behavior:
-         *  - Active|Paused|Meditating → UpdateNotification + flip latch true.
+         *  - Active|Meditating → UpdateNotification + flip latch true.
          *  - Idle / Finished when latch=true → SelfStop (we entered an
          *    in-progress state and now left it — the walk is over).
          *  - Idle / Finished when latch=false → UpdateNotification
@@ -1346,11 +1343,9 @@ class WalkTrackingService : Service() {
         ): Pair<Boolean, StateAction> {
             val nextLatch = hasBeenActive ||
                 state is WalkState.Active ||
-                state is WalkState.Paused ||
                 state is WalkState.Meditating
             val action = when {
                 state is WalkState.Active ||
-                    state is WalkState.Paused ||
                     state is WalkState.Meditating -> StateAction.UpdateNotification
                 hasBeenActive -> StateAction.SelfStop
                 else -> StateAction.UpdateNotification
@@ -1650,7 +1645,6 @@ class WalkTrackingService : Service() {
             val classOrdinal = when (state) {
                 WalkState.Idle -> 0L
                 is WalkState.Active -> 1L
-                is WalkState.Paused -> 2L
                 is WalkState.Meditating -> 3L
                 is WalkState.Finished -> 4L
             }
@@ -1661,7 +1655,6 @@ class WalkTrackingService : Service() {
                 isActiveSeek -> seekGlancePayload(seekGlance)
                 shownHonor != null -> HONOR_GLANCE_PAYLOAD_BASE + honorGlanceDisplayCode(shownHonor, honorUnits)
                 state is WalkState.Active -> (state.walk.distanceMeters / 5.0).toLong()
-                state is WalkState.Paused -> (state.walk.distanceMeters / 5.0).toLong()
                 state is WalkState.Meditating -> (state.walk.distanceMeters / 5.0).toLong()
                 else -> 0L
             }
@@ -1710,8 +1703,8 @@ class WalkTrackingService : Service() {
         /**
          * The walks whose fingerprint leaves out the walked distance: an
          * Active seek walk, and an Active honor walk showing its glance
-         * (iOS keeps the 15 s arm for Honor, spec D §10.3). Paused and
-         * sitting lines show no walked distance, so they need no floor.
+         * (iOS keeps the 15 s arm for Honor, spec D §10.3). A
+         * sitting's line shows no walked distance, so it needs no floor.
          */
         internal fun notifyFloorApplies(state: WalkState, honorGlance: HonorGlanceState?): Boolean =
             state is WalkState.Active &&

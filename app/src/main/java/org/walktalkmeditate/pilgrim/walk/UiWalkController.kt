@@ -369,12 +369,10 @@ class UiWalkController @Inject constructor(
             // later at the earliest).
             mode = walkModeFromEvents(events, honorEnabled = releaseFlags.honor),
         )
-        return when {
-            totals.pendingPauseAt != null ->
-                WalkState.Paused(accumulator, pausedAt = totals.pendingPauseAt!!)
-            totals.pendingMeditationAt != null ->
-                WalkState.Meditating(accumulator, meditationStartedAt = totals.pendingMeditationAt!!)
-            else -> WalkState.Active(accumulator)
+        // A pause an older version left open reads as Active: the tracker ends it as it restores the walk.
+        return when (val meditatingSince = totals.pendingMeditationAt) {
+            null -> WalkState.Active(accumulator)
+            else -> WalkState.Meditating(accumulator, meditationStartedAt = meditatingSince)
         }
     }
 
@@ -431,14 +429,6 @@ class UiWalkController @Inject constructor(
         }
         return walk
             ?: throw WalkStartTimeoutException("tracker did not start walk within $startAwaitTimeoutMillis ms")
-    }
-
-    override suspend fun pauseWalk() {
-        actionPublisher.pause()
-    }
-
-    override suspend fun resumeWalk() {
-        actionPublisher.resume()
     }
 
     override suspend fun startMeditation() {

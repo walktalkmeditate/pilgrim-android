@@ -129,46 +129,6 @@ class SeekStillnessDetectorTest {
     }
 
     @Test
-    fun `suspend freezes evaluation and resume restarts window`() {
-        val detector = makeDetector()
-        detector.recordLocation(fix())
-        detector.recordLocation(fix(metersNorth = 3.0))
-        assertEquals(SeekStillnessDetector.Update.BEGAN, detector.evaluate(t0))
-
-        detector.suspend()
-        assertEquals(
-            "suspended detector stays silent",
-            SeekStillnessDetector.Update.NONE,
-            detector.evaluate(t0 + 120_000),
-        )
-
-        detector.resume()
-        detector.recordLocation(fix())
-        detector.recordLocation(fix(metersNorth = 2.0))
-        val resumeTime = t0 + 120_000
-        assertEquals(SeekStillnessDetector.Update.BEGAN, detector.evaluate(resumeTime))
-        assertEquals(
-            SeekStillnessDetector.Update.COMPLETED,
-            detector.evaluate(resumeTime + 90_000),
-        )
-    }
-
-    @Test
-    fun `resume discards the pre-suspension anchor`() {
-        val detector = makeDetector()
-        detector.recordLocation(fix())
-        detector.suspend()
-        detector.resume()
-        detector.recordLocation(fix(metersNorth = 30.0))
-        detector.recordLocation(fix(metersNorth = 32.0))
-        assertEquals(
-            "displacement is measured from the post-resume anchor, not the stale one",
-            SeekStillnessDetector.Update.BEGAN,
-            detector.evaluate(t0),
-        )
-    }
-
-    @Test
     fun `stop silences evaluation`() {
         val detector = makeDetector()
         detector.recordLocation(fix())

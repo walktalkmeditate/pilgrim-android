@@ -56,7 +56,7 @@ import org.walktalkmeditate.pilgrim.walk.WalkControllerImpl
  * Covers D13 whisper + stone placement state transitions: cap
  * increment on success, cap reset on Finished, no-GPS-fix failure
  * event, walk-id guard preventing cap pollution when a walk ends
- * mid-HTTP, Paused-state placement.
+ * mid-HTTP.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -224,26 +224,6 @@ class WalkViewModelPlacementTest {
         }
         assertEquals(0, viewModel.whispersPlacedThisWalk.value)
         assertEquals(0, fakeWhisperService.placeCalls)
-    }
-
-    @Test
-    fun `placeWhisper succeeds during Paused state`() = runTest(dispatcher) {
-        controller.startWalk(intention = null)
-        controller.recordLocation(
-            LocationPoint(timestamp = 1_100L, latitude = 47.6, longitude = -122.3),
-        )
-        controller.pauseWalk()
-
-        viewModel.placementEvents.test(timeout = 5.seconds) {
-            viewModel.placeWhisper(WhisperCategory.Wonder, ExpiryDuration.SevenDays)
-            val event = awaitItem()
-            assertTrue(
-                "expected WhisperPlaced during Paused, got $event",
-                event is PlacementEvent.WhisperPlaced,
-            )
-            cancelAndIgnoreRemainingEvents()
-        }
-        assertEquals(1, viewModel.whispersPlacedThisWalk.value)
     }
 
     @Test

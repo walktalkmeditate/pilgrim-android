@@ -53,14 +53,14 @@ class WalkTrackingServiceStepSaveTest {
     }
 
     @Test
-    fun `nothing is saved while the walk is paused or before a step arrives`() = runTest {
+    fun `nothing is saved while the walker is sitting or before a step arrives`() = runTest {
         liveSteps = null
         val state = MutableStateFlow<WalkState>(WalkState.Active(walk(fixes = 1)))
         backgroundScope.launchStepSaving(state)
         advanceTimeBy(40_000L)
 
         liveSteps = 12
-        state.value = WalkState.Paused(walk(fixes = 1), pausedAt = 40_000L)
+        state.value = WalkState.Meditating(walk(fixes = 1), meditationStartedAt = 40_000L)
         advanceTimeBy(90_000L)
 
         assertEquals(emptyList<Pair<Long, Int>>(), saved)

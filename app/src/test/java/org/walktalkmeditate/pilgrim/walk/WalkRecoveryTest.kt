@@ -32,9 +32,12 @@ import org.walktalkmeditate.pilgrim.data.PilgrimDatabase
 import org.walktalkmeditate.pilgrim.data.WalkRepository
 import org.walktalkmeditate.pilgrim.data.entity.RouteDataSample
 import org.walktalkmeditate.pilgrim.data.entity.Walk
+import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
 import org.walktalkmeditate.pilgrim.data.recovery.WalkRecoveryRepository
 import org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
+import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsMath
+import org.walktalkmeditate.pilgrim.domain.WalkEventType
 import org.walktalkmeditate.pilgrim.domain.isInProgress
 import org.walktalkmeditate.pilgrim.service.WalkTrackingService
 
@@ -90,6 +93,16 @@ class WalkRecoveryTest {
         assertEquals(61_000L, repository.getWalk(id)?.endTimestamp)
         assertEquals(id, banner.recoveredWalkId.value)
         assertFalse("the first screen does not find it going", controller.state.value.isInProgress)
+    }
+
+    @Test
+    fun `a walk an older version left paused ends where it was last seen, with nothing walked after that`() = runBlocking {
+        val id = walk()
+        repository.recordEvent(WalkEvent(walkId = id, timestamp = 62_000, eventType = WalkEventType.PAUSED))
+        recovery.recover()
+        val ended = repository.getWalk(id)!!
+        val spans = WalkMetricsMath.pauseSpans(ended, repository.eventsFor(id))
+        assertEquals(61_000L to 60_000L, ended.endTimestamp to WalkMetricsMath.activeDurationMillis(ended, spans))
     }
 
     @Test

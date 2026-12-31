@@ -45,8 +45,6 @@ class WalkNotificationFactoryTest {
         context = ApplicationProvider.getApplicationContext()
         ensureChannel()
         actions = WalkNotificationActions(
-            pause = stubPendingIntent(1),
-            resume = stubPendingIntent(2),
             endMeditation = stubPendingIntent(3),
             markWaypoint = stubPendingIntent(4),
             finish = stubPendingIntent(5),
@@ -54,25 +52,13 @@ class WalkNotificationFactoryTest {
     }
 
     @Test
-    fun `Active state notification has 3 actions — Pause, Mark Waypoint, Finish`() {
+    fun `Active state notification has 2 actions — Mark Waypoint, Finish and no Pause`() {
         val notification = buildAndCollect(activeState())
-        assertEquals(3, notification.actions.size)
-        assertEquals(getString(R.string.walk_notification_action_pause), notification.actions[0].title)
-        assertEquals(getString(R.string.walk_notification_action_mark_waypoint), notification.actions[1].title)
-        assertEquals(getString(R.string.walk_notification_action_finish), notification.actions[2].title)
-        assertSame(actions.pause, notification.actions[0].actionIntent)
-        assertSame(actions.markWaypoint, notification.actions[1].actionIntent)
-        assertSame(actions.finish, notification.actions[2].actionIntent)
-    }
-
-    @Test
-    fun `Paused state notification has 3 actions — Resume, Mark Waypoint, Finish`() {
-        val notification = buildAndCollect(pausedState())
-        assertEquals(3, notification.actions.size)
-        assertEquals(getString(R.string.walk_notification_action_resume), notification.actions[0].title)
-        assertEquals(getString(R.string.walk_notification_action_mark_waypoint), notification.actions[1].title)
-        assertEquals(getString(R.string.walk_notification_action_finish), notification.actions[2].title)
-        assertSame(actions.resume, notification.actions[0].actionIntent)
+        assertEquals(2, notification.actions.size)
+        assertEquals(getString(R.string.walk_notification_action_mark_waypoint), notification.actions[0].title)
+        assertEquals(getString(R.string.walk_notification_action_finish), notification.actions[1].title)
+        assertSame(actions.markWaypoint, notification.actions[0].actionIntent)
+        assertSame(actions.finish, notification.actions[1].actionIntent)
     }
 
     @Test
@@ -145,7 +131,6 @@ class WalkNotificationFactoryTest {
         listOf(
             WalkState.Idle,
             activeState(),
-            pausedState(),
             meditatingState(),
             finishedState(),
         ).forEach { state ->
@@ -276,8 +261,8 @@ class WalkNotificationFactoryTest {
             .setOnlyAlertOnce(true)
         addWalkActionsForState(builder, context, state, actions)
         val notification = builder.build()
-        assertEquals(3, notification.actions.size)
-        assertEquals(getString(R.string.walk_notification_action_pause), notification.actions[0].title)
+        assertEquals(2, notification.actions.size)
+        assertEquals(getString(R.string.walk_notification_action_mark_waypoint), notification.actions[0].title)
         assertEquals(
             "Walking — 1.23 km · ~400 m ahead",
             notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString(),
@@ -323,11 +308,6 @@ class WalkNotificationFactoryTest {
 
     private fun activeState(): WalkState.Active =
         WalkState.Active(WalkAccumulator(walkId = 1L, startedAt = 0L, distanceMeters = 0.0))
-
-    private fun pausedState(): WalkState.Paused = WalkState.Paused(
-        WalkAccumulator(walkId = 1L, startedAt = 0L, distanceMeters = 0.0),
-        pausedAt = 0L,
-    )
 
     private fun meditatingState(): WalkState.Meditating = WalkState.Meditating(
         WalkAccumulator(walkId = 1L, startedAt = 0L, distanceMeters = 0.0),

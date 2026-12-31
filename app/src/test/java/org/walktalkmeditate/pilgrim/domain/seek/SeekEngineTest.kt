@@ -17,13 +17,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.walktalkmeditate.pilgrim.domain.Clock
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
-import org.walktalkmeditate.pilgrim.domain.WalkAccumulator
-import org.walktalkmeditate.pilgrim.domain.WalkState
 
 /**
  * Parity: iOS `SeekEngineTests.swift@c1745e8` plus the plan's Android-only
- * scenarios (exact interval thresholds, meditation non-suspension, banked
- * grace, two-clearing contract). Port spec:
+ * scenarios (exact interval thresholds, two-clearing contract). Port spec:
  * docs/parity/2026-07-14-port-seek-engine-u3.md.
  *
  * Time seams: the pulse clock runs on the TestScope's virtual scheduler
@@ -40,7 +37,6 @@ class SeekEngineTest {
     private val clock = Clock { nowMillis }
     private val events = mutableListOf<SeekEngineEvent>()
     private val locations = MutableSharedFlow<LocationPoint>(extraBufferCapacity = 16)
-    private val walkStates = MutableSharedFlow<WalkState>(extraBufferCapacity = 16)
     private val tiers = MutableSharedFlow<SeekPowerTier>(extraBufferCapacity = 16)
 
     // Helpers
@@ -68,7 +64,6 @@ class SeekEngineTest {
             scope = backgroundScope,
             clock = clock,
             locations = locations,
-            walkStates = walkStates,
             powerTiers = tiers,
             stillnessWindowOverrideMillis = windowMillis,
         )
@@ -116,14 +111,6 @@ class SeekEngineTest {
     private fun revealedNextCount(index: Int): Int =
         events.count { it == SeekEngineEvent.RevealedNext(activeIndex = index) }
 
-    private fun accumulator() = WalkAccumulator(walkId = 1L, startedAt = 0L)
-
-    private fun paused() = WalkState.Paused(accumulator(), pausedAt = nowMillis)
-
-    private fun active() = WalkState.Active(accumulator())
-
-    private fun meditating() = WalkState.Meditating(accumulator(), meditationStartedAt = nowMillis)
-
     // Closeness + cadence curves
 
     @Test
@@ -163,10 +150,10 @@ class SeekEngineTest {
     // Collector resilience
 
     @Test
-    fun `a throwing locations flow dies quietly and sibling collectors keep working`() = runTest {
+    fun `a throwing locations flow dies quietly and the tier collector keeps working`() = runTest {
         // A broken feed must never escape into the session scope (it
         // would crash the process); the engine degrades — no more fixes
-        // — while the walk-state and tier collectors stay alive.
+        // — while the tier collector stays alive.
         val engine = SeekEngine(
             chain = makeChain(1),
             scope = backgroundScope,
@@ -175,7 +162,6 @@ class SeekEngineTest {
                 emit(fix(at = home))
                 throw IllegalStateException("gps feed exploded")
             },
-            walkStates = walkStates,
             powerTiers = tiers,
             stillnessWindowOverrideMillis = 60_000L,
         )
@@ -190,12 +176,6 @@ class SeekEngineTest {
         tiers.emit(SeekPowerTier.LOW)
         runCurrent()
         assertEquals("the tier collector survives the dead feed", SeekPowerTier.LOW, engine.currentTier)
-
-        walkStates.emit(paused())
-        runCurrent()
-        walkStates.emit(active())
-        runCurrent()
-        assertEquals("the walk-state collector survives too", SeekEnginePhase.GUIDING, engine.phase.value)
     }
 
     // AE2: misalignment is positive-only
@@ -456,100 +436,6 @@ class SeekEngineTest {
         assertEquals("grace reveal is quiet — no stillness ever began", 0, stillnessBeganCount())
         assertEquals(SeekEnginePhase.GUIDING, engine.phase.value)
         assertEquals(1, engine.activeIndex.value)
-    }
-
-    // Pause suspension
-
-    @Test
-    fun `pause during stillness freezes and resume keeps active clearing`() = runTest {
-        val engine = makeEngine(clearingCount = 2)
-        engine.start()
-        runCurrent()
-
-        arriveAt(engine, point(1000.0))
-        engine.processLocation(fix(at = point(1000.0)))
-        nowMillis += 1_000
-        engine.processLocation(fix(at = point(1000.0)))
-        runCurrent()
-        assertEquals(1, stillnessBeganCount())
-
-        walkStates.emit(paused())
-        runCurrent()
-        nowMillis += 600_000
-        engine.evaluateStillness(nowMillis)
-        runCurrent()
-        assertEquals("suspension freezes the ritual", SeekEnginePhase.ARRIVED, engine.phase.value)
-        assertEquals(0, revealedNextCount(1))
-
-        walkStates.emit(active())
-        runCurrent()
-        assertEquals("resume keeps the same active clearing", 0, engine.activeIndex.value)
-        assertEquals(SeekEnginePhase.ARRIVED, engine.phase.value)
-
-        engine.processLocation(fix(at = point(1000.0)))
-        nowMillis += 1_000
-        val beganAt = nowMillis
-        engine.processLocation(fix(at = point(1002.0)))
-        runCurrent()
-        assertEquals("stillness window restarted after resume", 2, stillnessBeganCount())
-        engine.evaluateStillness(beganAt + 90_000)
-        runCurrent()
-        assertEquals(1, revealedNextCount(1))
-    }
-
-    @Test
-    fun `pause banks grace remainder and re-arms on resume`() = runTest {
-        val engine = makeEngine(clearingCount = 2)
-        val arrivalTime = arriveAt(engine, point(1000.0))
-
-        nowMillis = arrivalTime + 100_000
-        engine.handleWalkState(paused())
-        nowMillis = arrivalTime + 600_000
-        engine.handleWalkState(active())
-
-        val reArmedDeadline = arrivalTime + 600_000 + 140_000
-        engine.evaluateStillness(reArmedDeadline - 1)
-        runCurrent()
-        assertEquals("banked remainder not yet spent", 0, revealedNextCount(1))
-        engine.evaluateStillness(reArmedDeadline)
-        runCurrent()
-        assertEquals(1, revealedNextCount(1))
-    }
-
-    // Meditation must NOT suspend (iOS keeps the builder status recording)
-
-    @Test
-    fun `meditation does not suspend the pulse clock but pause does`() = runTest {
-        val engine = makeEngine()
-        engine.processLocation(fix(at = point(-50.0)))
-
-        engine.handleWalkState(meditating())
-        advanceTimeBy(35_000)
-        runCurrent()
-        assertEquals("meditation pulses at normal cadence", 1, pulses().size)
-
-        engine.handleWalkState(paused())
-        advanceTimeBy(600_000)
-        runCurrent()
-        assertEquals("pause silences the heartbeat", 1, pulses().size)
-    }
-
-    @Test
-    fun `meditation does not suspend stillness voting`() = runTest {
-        val engine = makeEngine(clearingCount = 2)
-        arriveAt(engine, point(1000.0))
-        engine.handleWalkState(meditating())
-
-        engine.processLocation(fix(at = point(1000.0)))
-        nowMillis += 1_000
-        val beganAt = nowMillis
-        engine.processLocation(fix(at = point(1002.0)))
-        runCurrent()
-        assertEquals("voting continues through meditation", 1, stillnessBeganCount())
-
-        engine.evaluateStillness(beganAt + 90_000)
-        runCurrent()
-        assertEquals(1, revealedNextCount(1))
     }
 
     // Completion

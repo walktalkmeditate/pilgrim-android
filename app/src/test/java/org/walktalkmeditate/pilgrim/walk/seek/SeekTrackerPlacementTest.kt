@@ -738,7 +738,6 @@ class SeekTrackerPlacementTest {
         val seek = WalkAccumulator(walkId = 4L, startedAt = 0L, mode = WalkMode.Seek)
         listOf(
             WalkState.Active(seek),
-            WalkState.Paused(seek, pausedAt = 1L),
             WalkState.Meditating(seek, meditationStartedAt = 1L),
         ).forEach { assertEquals(SeekSessionAction.Start(4L), WalkTrackingService.decideSeekSessionAction(it)) }
         listOf(

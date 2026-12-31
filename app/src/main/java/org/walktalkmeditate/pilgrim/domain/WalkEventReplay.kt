@@ -4,12 +4,13 @@ package org.walktalkmeditate.pilgrim.domain
 /**
  * Cumulative paused and meditation durations computed by replaying a
  * walk's event log. Handles *dangling* open intervals — when a user
- * taps Finish from Paused or Meditating, the reducer folds the ongoing
- * interval into the in-memory accumulator but does not persist a
- * synthetic close event. Pass `closeAt = walk.endTimestamp` for a
- * finished walk (or any known close point) to correctly account for
- * those dangling intervals; pass null while the walk is still open and
- * the caller will fold ongoing intervals from in-memory state.
+ * taps Finish from Meditating (or did during a pause, which versions
+ * before 2.3.0 had), the reducer folds the ongoing interval into the
+ * in-memory accumulator but does not persist a synthetic close event.
+ * Pass `closeAt = walk.endTimestamp` for a finished walk (or any known
+ * close point) to correctly account for those dangling intervals; pass
+ * null while the walk is still open and the caller will fold ongoing
+ * intervals from in-memory state.
  */
 data class WalkEventTotals(
     val totalPausedMillis: Long,

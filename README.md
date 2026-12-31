@@ -48,7 +48,7 @@ That's the whole thing. No more, no less.
 
 **The walk itself**
 
-GPS tracking with live pace sparkline, step counting, altitude gain, and waypoint marking. Three-way time breakdown shows how each walk split between walking, talking, and meditating — because those are genuinely different states of attention. A foreground service keeps tracking alive with the screen off for the length of a long walk, flushing data to disk on every significant sample so nothing is lost if the app is interrupted. Its notification shows the walk as it goes, and you can pause, resume, or finish from there. Live weather via Open-Meteo is logged with each walk.
+GPS tracking with live pace sparkline, step counting, altitude gain, and waypoint marking. Three-way time breakdown shows how each walk split between walking, talking, and meditating — because those are genuinely different states of attention. A foreground service keeps tracking alive with the screen off for the length of a long walk, flushing data to disk on every significant sample so nothing is lost if the app is interrupted. Its notification shows the walk as it goes, and you can mark a waypoint or finish from there. Live weather via Open-Meteo is logged with each walk.
 
 **Three ways to walk**
 

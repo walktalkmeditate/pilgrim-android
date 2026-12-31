@@ -10,12 +10,11 @@ object WalkStats {
 
     /**
      * The walk's clock, iOS's `activeDuration`: the time since the start
-     * without the pauses, so it stands still during one. Sittings count.
+     * without the pauses. Sittings count.
      */
     fun activeMillis(state: WalkState, now: Long): Long {
         val accum = accumulatorOrNull(state) ?: return 0L
         val until = when (state) {
-            is WalkState.Paused -> state.pausedAt
             is WalkState.Finished -> state.endedAt
             else -> now
         }
@@ -24,13 +23,12 @@ object WalkStats {
 
     /**
      * Time spent actively walking — total wall-clock time minus cumulative
-     * pauses and meditations, including the ongoing one.
+     * pauses and meditations, including the ongoing sitting.
      */
     fun activeWalkingMillis(state: WalkState, now: Long): Long {
         val accum = accumulatorOrNull(state) ?: return 0L
         val deductionsSoFar = accum.totalPausedMillis + accum.totalMeditatedMillis
         val ongoingDeduction = when (state) {
-            is WalkState.Paused -> (now - state.pausedAt).coerceAtLeast(0)
             is WalkState.Meditating -> (now - state.meditationStartedAt).coerceAtLeast(0)
             else -> 0L
         }
@@ -57,7 +55,7 @@ object WalkStats {
 
     /**
      * Total meditation time including the in-progress meditation if any.
-     * For Active/Paused/Finished, returns the accumulator's
+     * For Active/Finished, returns the accumulator's
      * totalMeditatedMillis (the reducer adds the just-completed slice on
      * MeditateEnd / Finish). For Meditating, adds (now - startedAt) on
      * top, clamped at zero so clock-skew can't produce a negative running
@@ -67,7 +65,6 @@ object WalkStats {
         is WalkState.Meditating -> state.walk.totalMeditatedMillis +
             (now - state.meditationStartedAt).coerceAtLeast(0L)
         is WalkState.Active -> state.walk.totalMeditatedMillis
-        is WalkState.Paused -> state.walk.totalMeditatedMillis
         is WalkState.Finished -> state.walk.totalMeditatedMillis
         WalkState.Idle -> 0L
     }
@@ -75,7 +72,6 @@ object WalkStats {
     private fun accumulatorOrNull(state: WalkState): WalkAccumulator? = when (state) {
         WalkState.Idle -> null
         is WalkState.Active -> state.walk
-        is WalkState.Paused -> state.walk
         is WalkState.Meditating -> state.walk
         is WalkState.Finished -> state.walk
     }

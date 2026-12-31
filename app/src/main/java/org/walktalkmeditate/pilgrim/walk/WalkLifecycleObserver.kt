@@ -19,7 +19,7 @@ import org.walktalkmeditate.pilgrim.walk.seek.SeekSessionStore
 
 /**
  * App-scoped observer that owns voice-recorder auto-stop on every
- * in-progress → terminal transition (Active|Paused|Meditating →
+ * in-progress → terminal transition (Active|Meditating →
  * Idle|Finished).
  *
  * Stage 9.5-C factored this out of [WalkFinalizationObserver], which only
@@ -85,7 +85,7 @@ class WalkLifecycleObserver @Inject constructor(
                 // emission(s) when finishWalk dispatches faster than
                 // the collector resumes, leaving the observer to see
                 // only `Finished` without ever observing
-                // `Active|Paused|Meditating`. A transition latch would
+                // `Active|Meditating`. A transition latch would
                 // wrongly skip the stop+commit in that race window.
                 // Similarly, under high CPU contention, discardWalk's
                 // Active → Idle transition can arrive with `prevWasInProgress`

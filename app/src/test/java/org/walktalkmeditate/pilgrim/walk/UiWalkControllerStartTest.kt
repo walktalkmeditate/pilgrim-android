@@ -13,7 +13,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -27,7 +29,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags
+import org.walktalkmeditate.pilgrim.data.entity.WalkEvent
 import org.walktalkmeditate.pilgrim.data.units.FakeUnitsPreferencesRepository
+import org.walktalkmeditate.pilgrim.domain.WalkEventType
+import org.walktalkmeditate.pilgrim.domain.WalkState
+import org.walktalkmeditate.pilgrim.domain.isInProgress
 import org.walktalkmeditate.pilgrim.walk.honor.HonorHarness
 
 /** A start whose walk `:tracker` is slow to save: it may still land, so it is neither cancelled nor failed. */
@@ -104,5 +110,15 @@ class UiWalkControllerStartTest {
 
         assertEquals(walk.id, started.await().id)
         assertEquals(ComponentName(app, WatchdogReceiver::class.java), armedWatchdog())
+    }
+
+    @Test
+    fun `a walk an older version left paused is Active on screen`() = runBlocking {
+        val walk = h.repository.startWalk(startTimestamp = 1_000L)
+        h.repository.recordEvent(WalkEvent(walkId = walk.id, timestamp = 2_000L, eventType = WalkEventType.PAUSED))
+
+        val shown = withTimeout(10_000L) { controller(awaitMillis = 50L).state.first { it.isInProgress } }
+
+        assertTrue("was $shown", shown is WalkState.Active)
     }
 }

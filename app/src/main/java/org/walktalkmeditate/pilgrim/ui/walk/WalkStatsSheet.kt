@@ -748,10 +748,8 @@ private fun ActionButtonRow(
     //   navigated to ActiveWalk from the Path tab but hasn't tapped
     //   Start to begin recording. iOS's `.ready` state. Pre-walk intention
     //   is set via the ellipsis menu's Set Intention row, NOT here.
-    // - Active/Paused/Meditating: 3-button row Meditate / Mic / End.
-    //   Manual Pause is intentionally absent — user feedback (2026-05-14)
-    //   removed it after the brief iOS-parity port; motion-based auto-pause
-    //   is the long-term plan.
+    // - Active/Meditating: 3-button row Meditate / Mic / End.
+    //   There is no Pause: a walk can't be paused, as on iOS.
     // Treat `Finished` the same as `Idle` for the pre-walk surface.
     // The @Singleton WalkController stays in `Finished` after the
     // user's previous walk wraps up (it transitions to Active again

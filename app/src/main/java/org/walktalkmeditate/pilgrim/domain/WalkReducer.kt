@@ -13,7 +13,6 @@ object WalkReducer {
         when (state) {
             WalkState.Idle -> reduceIdle(action)
             is WalkState.Active -> reduceActive(state, action)
-            is WalkState.Paused -> reducePaused(state, action)
             is WalkState.Meditating -> reduceMeditating(state, action)
             is WalkState.Finished -> reduceFinished(state, action)
         }
@@ -27,7 +26,7 @@ object WalkReducer {
     /**
      * Finished is a resettable terminal: a fresh Start action transitions
      * directly to a new Active walk. Everything else is a no-op so stale
-     * location samples or pause events from the previous walk cannot bleed
+     * location samples or events from the previous walk cannot bleed
      * into the new one.
      */
     private fun reduceFinished(
@@ -92,12 +91,6 @@ object WalkReducer {
                     point = action.point,
                 )
             }
-            is WalkAction.Pause ->
-                WalkState.Paused(state.walk, pausedAt = action.at) to WalkEffect.PersistEvent(
-                    walkId = state.walk.walkId,
-                    eventType = WalkEventType.PAUSED,
-                    timestamp = action.at,
-                )
             is WalkAction.MeditateStart ->
                 WalkState.Meditating(state.walk, meditationStartedAt = action.at) to WalkEffect.PersistEvent(
                     walkId = state.walk.walkId,
@@ -109,38 +102,6 @@ object WalkReducer {
                     walkId = state.walk.walkId,
                     endTimestamp = action.at,
                 )
-            is WalkAction.Discard ->
-                WalkState.Idle to WalkEffect.PurgeWalk(walkId = state.walk.walkId)
-            else -> state to WalkEffect.None
-        }
-
-    private fun reducePaused(
-        state: WalkState.Paused,
-        action: WalkAction,
-    ): Pair<WalkState, WalkEffect> =
-        when (action) {
-            is WalkAction.Resume -> {
-                val pausedForMillis = (action.at - state.pausedAt).coerceAtLeast(0)
-                val next = state.walk.copy(
-                    totalPausedMillis = state.walk.totalPausedMillis + pausedForMillis,
-                    resumedAt = action.at,
-                )
-                WalkState.Active(next) to WalkEffect.PersistEvent(
-                    walkId = state.walk.walkId,
-                    eventType = WalkEventType.RESUMED,
-                    timestamp = action.at,
-                )
-            }
-            is WalkAction.Finish -> {
-                val pausedForMillis = (action.at - state.pausedAt).coerceAtLeast(0)
-                val finalized = state.walk.copy(
-                    totalPausedMillis = state.walk.totalPausedMillis + pausedForMillis,
-                )
-                WalkState.Finished(finalized, endedAt = action.at) to WalkEffect.FinalizeWalk(
-                    walkId = state.walk.walkId,
-                    endTimestamp = action.at,
-                )
-            }
             is WalkAction.Discard ->
                 WalkState.Idle to WalkEffect.PurgeWalk(walkId = state.walk.walkId)
             else -> state to WalkEffect.None

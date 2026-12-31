@@ -319,7 +319,7 @@ class WalkViewModel @Inject constructor(
         StateFlow<List<org.walktalkmeditate.pilgrim.ui.walk.ProximityPinFilter.Pin>> =
         combine(controller.state, geoCacheService.whispers, geoCacheService.cairns) {
                 state, whispers, cairns ->
-            val location = state.activeOrPausedWalk()?.lastLocation
+            val location = state.activeWalk()?.lastLocation
                 ?: return@combine emptyList()
             org.walktalkmeditate.pilgrim.ui.walk.ProximityPinFilter.build(
                 whispers = whispers,
@@ -348,7 +348,7 @@ class WalkViewModel @Inject constructor(
      */
     val nearbyCairn: StateFlow<org.walktalkmeditate.pilgrim.data.cairn.CachedCairn?> =
         combine(controller.state, geoCacheService.cairns) { state, cairns ->
-            val location = state.activeOrPausedWalk()?.lastLocation ?: return@combine null
+            val location = state.activeWalk()?.lastLocation ?: return@combine null
             cairns
                 .mapNotNull { c ->
                     val out = FloatArray(1)
@@ -1325,7 +1325,6 @@ class WalkViewModel @Inject constructor(
     private fun walkIdOrNull(state: WalkState): Long? = when (state) {
         WalkState.Idle -> null
         is WalkState.Active -> state.walk.walkId
-        is WalkState.Paused -> state.walk.walkId
         is WalkState.Meditating -> state.walk.walkId
         is WalkState.Finished -> state.walk.walkId.takeUnless { it == walkOverBeforeOpening }
     }
@@ -1392,18 +1391,12 @@ class WalkViewModel @Inject constructor(
             }
         }
         // iOS parity `ActiveWalkViewModel.swift:bindProximity@db4196e`.
-        // Pipe the active/paused walk's last-location through to the
+        // Pipe the active walk's last-location through to the
         // proximity service. Sampled internally at 5s by the service.
         viewModelScope.launch {
             proximityService.bindToLocation(
                 controller.state
-                    .map { state ->
-                        when (state) {
-                            is WalkState.Active -> state.walk.lastLocation
-                            is WalkState.Paused -> state.walk.lastLocation
-                            else -> null
-                        }
-                    }
+                    .map { state -> state.activeWalk()?.lastLocation }
                     .map { loc ->
                         loc?.let {
                             android.location.Location("walk").apply {
@@ -1428,13 +1421,7 @@ class WalkViewModel @Inject constructor(
         viewModelScope.launch {
             var lastFetchAt = 0L
             controller.state
-                .map { state ->
-                    when (state) {
-                        is WalkState.Active -> state.walk.lastLocation
-                        is WalkState.Paused -> state.walk.lastLocation
-                        else -> null
-                    }
-                }
+                .map { state -> state.activeWalk()?.lastLocation }
                 .filterNotNull()
                 .collect { loc ->
                     val now = clock.now()
@@ -1706,15 +1693,6 @@ class WalkViewModel @Inject constructor(
         return true
     }
 
-
-    fun pauseWalk() {
-        viewModelScope.launch { controller.pauseWalk() }
-    }
-
-    fun resumeWalk() {
-        viewModelScope.launch { controller.resumeWalk() }
-    }
-
     /**
      * A recording never runs into a sitting: an in-flight take is stopped
      * and saved first, as iOS's `startMeditation()` does
@@ -1748,9 +1726,7 @@ class WalkViewModel @Inject constructor(
      * A place card's "Sit?" (iOS `startMeditation(minutes:)`,
      * `ActiveWalkViewModel+Honor.swift:379-382@7c200bf`): the sitting starts
      * as the sheet's Meditate starts one, a recording stopped first, and the
-     * sitting goes only to the meditation screen's caption. Nothing happens
-     * while the walk is paused, which the reducer would refuse anyway
-     * (owner decision 1); iOS has no reachable pause.
+     * sitting goes only to the meditation screen's caption.
      */
     fun startSitting(sitting: SuggestedSitting) {
         val walk = (controller.state.value as? WalkState.Active)?.walk ?: return
@@ -1851,7 +1827,7 @@ class WalkViewModel @Inject constructor(
 
     /**
      * Stage 9.5-C: leave the walk without saving. The controller's
-     * `discardWalk` reduces Active|Paused|Meditating → Idle and
+     * `discardWalk` reduces Active|Meditating → Idle and
      * cascade-deletes the walk row + samples + events via the
      * `PurgeWalk` effect. Voice auto-stop runs in
      * [org.walktalkmeditate.pilgrim.walk.WalkLifecycleObserver] on the
@@ -1990,11 +1966,7 @@ class WalkViewModel @Inject constructor(
             _placementEvents.emit(PlacementEvent.Failed(PlacementKind.Whisper, "No whispers available for this category"))
             return
         }
-        // iOS allows placement during Paused state — the Walk accumulator
-        // still carries `lastLocation`. Casting to Active-only here
-        // would emit a spurious "No GPS fix yet" any time the user
-        // taps Place while paused. Unwrap both Active + Paused.
-        val activeWalk = controller.state.value.activeOrPausedWalk()
+        val activeWalk = controller.state.value.activeWalk()
         if (activeWalk == null) {
             _placementEvents.emit(PlacementEvent.Failed(PlacementKind.Whisper, "No active walk"))
             return
@@ -2025,7 +1997,7 @@ class WalkViewModel @Inject constructor(
             // surface a context-less snackbar mid-summary. Same
             // pattern protects placeStoneImpl below. Server-side the
             // whisper IS placed; we just don't pester the user.
-            if (controller.state.value.activeOrPausedWalk()?.walkId == capturedWalkId) {
+            if (controller.state.value.activeWalk()?.walkId == capturedWalkId) {
                 _whispersPlacedThisWalk.update { it + 1 }
                 _placementEvents.emit(PlacementEvent.WhisperPlaced(whisper.id))
                 // iOS parity `ActiveWalkView.swift:823` — suppress
@@ -2133,7 +2105,7 @@ class WalkViewModel @Inject constructor(
 
     private suspend fun placeStoneImpl() {
         if (_stonePlacedThisWalk.value) return
-        val activeWalk = controller.state.value.activeOrPausedWalk()
+        val activeWalk = controller.state.value.activeWalk()
         if (activeWalk == null) {
             _placementEvents.emit(PlacementEvent.Failed(PlacementKind.Stone, "No active walk"))
             return
@@ -2155,7 +2127,7 @@ class WalkViewModel @Inject constructor(
             // skip setting it to true (next walk starts with stone
             // unused) AND skip the success snackbar (don't pop a
             // "stone for your cairn" toast on the summary screen).
-            if (controller.state.value.activeOrPausedWalk()?.walkId == capturedWalkId) {
+            if (controller.state.value.activeWalk()?.walkId == capturedWalkId) {
                 _stonePlacedThisWalk.value = true
                 _placementEvents.emit(PlacementEvent.StonePlaced(result.id, result.stoneCount))
                 proximityService.suppressTarget(
@@ -2366,15 +2338,6 @@ data class MapCameraSeed(val center: LocationPoint, val zoom: Double) {
     }
 }
 
-/**
- * Convenience for placement code paths: a [WalkAccumulator] exists
- * during both [WalkState.Active] AND [WalkState.Paused], and iOS
- * allows placement during either. Returns null on Idle / Meditating
- * / Finished.
- */
-private fun WalkState.activeOrPausedWalk():
-    org.walktalkmeditate.pilgrim.domain.WalkAccumulator? = when (this) {
-    is WalkState.Active -> walk
-    is WalkState.Paused -> walk
-    else -> null
-}
+/** The walk placement code works on; null on Idle / Meditating / Finished. */
+private fun WalkState.activeWalk(): org.walktalkmeditate.pilgrim.domain.WalkAccumulator? =
+    (this as? WalkState.Active)?.walk

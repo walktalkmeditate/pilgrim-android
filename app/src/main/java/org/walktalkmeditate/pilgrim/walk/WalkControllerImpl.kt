@@ -28,6 +28,7 @@ import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.WalkAccumulator
 import org.walktalkmeditate.pilgrim.domain.WalkAction
 import org.walktalkmeditate.pilgrim.domain.WalkEffect
+import org.walktalkmeditate.pilgrim.domain.WalkEventType
 import org.walktalkmeditate.pilgrim.domain.WalkMode
 import org.walktalkmeditate.pilgrim.domain.WalkReducer
 import org.walktalkmeditate.pilgrim.domain.WalkState
@@ -48,7 +49,7 @@ import org.walktalkmeditate.pilgrim.walk.seek.SeekStart
  * Hilt provider returns this in every process).
  *
  * Dispatch is serialized with a mutex so that concurrent callers (e.g. a
- * user pressing pause at the same instant a location sample arrives)
+ * user pressing finish at the same instant a location sample arrives)
  * reduce one action at a time.
  */
 @Singleton
@@ -188,16 +189,6 @@ class WalkControllerImpl @Inject constructor(
             walk
         }
 
-    override suspend fun pauseWalk() {
-        Log.i(TAG, "pauseWalk invoked from state=${_state.value::class.simpleName}")
-        dispatch(WalkAction.Pause(at = clock.now()))
-    }
-
-    override suspend fun resumeWalk() {
-        Log.i(TAG, "resumeWalk invoked from state=${_state.value::class.simpleName}")
-        dispatch(WalkAction.Resume(at = clock.now()))
-    }
-
     override suspend fun startMeditation() {
         Log.i(TAG, "startMeditation invoked from state=${_state.value::class.simpleName}")
         dispatch(WalkAction.MeditateStart(at = clock.now()))
@@ -226,7 +217,7 @@ class WalkControllerImpl @Inject constructor(
     }
 
     /**
-     * Stage 9.5-C: leaves the walk without saving. Active|Paused|Meditating
+     * Stage 9.5-C: leaves the walk without saving. Active|Meditating
      * transitions to Idle and the walk row + all child rows are removed
      * via the `PurgeWalk` effect. Idle and Finished are no-ops; once a
      * walk reaches Finished the row has been committed to history and
@@ -274,14 +265,13 @@ class WalkControllerImpl @Inject constructor(
 
     private fun activeWalkIdOrNull(state: WalkState): Long? = when (state) {
         is WalkState.Active -> state.walk.walkId
-        is WalkState.Paused -> state.walk.walkId
         is WalkState.Meditating -> state.walk.walkId
         else -> null
     }
 
     /**
      * Stage 9-B: insert a Waypoint at the current location for the
-     * in-progress walk. Allowed from Active / Paused / Meditating.
+     * in-progress walk. Allowed from Active / Meditating.
      *
      * No-op (silent) when:
      *  - State is Idle / Finished — no walk in progress.
@@ -298,7 +288,6 @@ class WalkControllerImpl @Inject constructor(
         dispatchMutex.withLock {
             val accumulator = when (val s = _state.value) {
                 is WalkState.Active -> s.walk
-                is WalkState.Paused -> s.walk
                 is WalkState.Meditating -> s.walk
                 else -> return@withLock
             }
@@ -420,7 +409,6 @@ class WalkControllerImpl @Inject constructor(
 
     private fun activeAccumulatorOrNull(state: WalkState): WalkAccumulator? = when (state) {
         is WalkState.Active -> state.walk
-        is WalkState.Paused -> state.walk
         is WalkState.Meditating -> state.walk
         else -> null
     }
@@ -473,7 +461,7 @@ class WalkControllerImpl @Inject constructor(
         }
         // Warm-launch case: process survived swipe-from-recents (FGS
         // didn't fully tear down despite stopWithTask="true"). Controller
-        // still holds the walk in memory as Active|Paused|Meditating.
+        // still holds the walk in memory as Active|Meditating.
         // We need to flip the in-memory state OUT of "in-progress" so
         // WalkStartScreen's `isInProgress` redirect doesn't navigate
         // back to ActiveWalkScreen on the next composition.
@@ -486,13 +474,9 @@ class WalkControllerImpl @Inject constructor(
         // also fires on Finished, which gets us transcription scheduling +
         // collective POST + widget refresh for free.
         val current = _state.value
-        if (current is WalkState.Active ||
-            current is WalkState.Paused ||
-            current is WalkState.Meditating
-        ) {
+        if (current is WalkState.Active || current is WalkState.Meditating) {
             val accumulator = when (current) {
                 is WalkState.Active -> current.walk
-                is WalkState.Paused -> current.walk
                 is WalkState.Meditating -> current.walk
                 else -> null
             }
@@ -510,10 +494,9 @@ class WalkControllerImpl @Inject constructor(
 
     override suspend fun restoreActiveWalk(): Walk? = dispatchMutex.withLock {
         // Skip restore only when the controller is already in an
-        // in-progress state — re-running restore over Active/Paused/
-        // Meditating would clobber live in-memory totals (totalPausedMillis,
-        // pendingMeditationAt) with a re-derivation from samples/events
-        // and yank step counting through a redundant start().
+        // in-progress state — re-running restore over Active/
+        // Meditating would clobber live in-memory totals with a
+        // re-derivation from samples/events and yank step counting through a redundant start().
         //
         // Finished and Idle are BOTH terminal-or-unknown states that may
         // diverge from Room. Specifically: a fresh `:tracker` service
@@ -527,10 +510,7 @@ class WalkControllerImpl @Inject constructor(
         // `reduceFinished(Finish) → effect=None` and the row's
         // endTimestamp is never set.
         val current = _state.value
-        if (current is WalkState.Active ||
-            current is WalkState.Paused ||
-            current is WalkState.Meditating
-        ) {
+        if (current is WalkState.Active || current is WalkState.Meditating) {
             Log.i(TAG, "restoreActiveWalk skipped: state=${current::class.simpleName}")
             return@withLock null
         }
@@ -541,7 +521,7 @@ class WalkControllerImpl @Inject constructor(
         }
 
         val samples = repository.locationSamplesFor(walk.id)
-        val events = repository.eventsFor(walk.id)
+        val events = endPauseLeftOpen(walk.id, repository.eventsFor(walk.id))
 
         val points = samples.map { sample ->
             LocationPoint(
@@ -572,13 +552,9 @@ class WalkControllerImpl @Inject constructor(
             // orchestrator gates, U10 glance) across a process kill.
             mode = walkModeFromEvents(events, honorEnabled = releaseFlags.honor),
         )
-        val pendingPause = totals.pendingPauseAt
-        val pendingMeditation = totals.pendingMeditationAt
-        val restored = when {
-            pendingPause != null -> WalkState.Paused(accumulator, pausedAt = pendingPause)
-            pendingMeditation != null ->
-                WalkState.Meditating(accumulator, meditationStartedAt = pendingMeditation)
-            else -> WalkState.Active(accumulator)
+        val restored = when (val meditatingSince = totals.pendingMeditationAt) {
+            null -> WalkState.Active(accumulator)
+            else -> WalkState.Meditating(accumulator, meditationStartedAt = meditatingSince)
         }
         _state.value = restored
         // Re-register the step sensor on the restored walk's behalf.
@@ -587,9 +563,9 @@ class WalkControllerImpl @Inject constructor(
         // unregistered — every step the user walks after revival is
         // silently dropped. The counter goes on from the saved count,
         // or the next flush would replace it with the steps since the
-        // revival. For Paused/Meditating the sensor stays off (iOS
-        // parity StepCounter.swift:75-83) until the next resume /
-        // end-meditation transition's syncStepCounter().
+        // revival. For Meditating the sensor stays off (iOS parity
+        // StepCounter.swift:75-83) until the end-meditation
+        // transition's syncStepCounter().
         if (restored is WalkState.Active) {
             stepCounter.start(countedBefore = walk.steps)
         } else {
@@ -601,6 +577,23 @@ class WalkControllerImpl @Inject constructor(
                 "distanceM=${distance.toInt()} state=${restored::class.simpleName}",
         )
         walk
+    }
+
+    /**
+     * Versions before 2.3.0 could pause a walk, and nothing resumes one now.
+     * One updated during a pause goes on here, with the time since as its
+     * pause, as a tap on their Resume would have written it.
+     */
+    private suspend fun endPauseLeftOpen(walkId: Long, events: List<WalkEvent>): List<WalkEvent> {
+        val pausedAt = replayWalkEventTotals(events).pendingPauseAt ?: return events
+        val resumed = WalkEvent(
+            walkId = walkId,
+            timestamp = maxOf(pausedAt, clock.now()),
+            eventType = WalkEventType.RESUMED,
+        )
+        repository.recordEvent(resumed)
+        Log.i(TAG, "ended the pause walk=$walkId was left in")
+        return events + resumed
     }
 
     private suspend fun dispatch(action: WalkAction) {
@@ -628,19 +621,15 @@ class WalkControllerImpl @Inject constructor(
 
     /**
      * iOS parity `StepCounter.swift:75-83` — the pedometer records only
-     * while `status == .recording` (Active). Pausing or entering
-     * meditation suspends the counter; returning to Active resumes it
-     * with a fresh segment so OS-counted steps during the suspended span
-     * are excluded from the walk total.
+     * while `status == .recording` (Active). Entering meditation suspends
+     * the counter; returning to Active resumes it with a fresh segment so
+     * OS-counted steps during the sitting are excluded from the walk total.
      */
     private fun syncStepCounter(from: WalkState, to: WalkState) {
         if (from::class == to::class) return
         when (to) {
-            is WalkState.Active -> if (from is WalkState.Paused || from is WalkState.Meditating) {
-                stepCounter.resume()
-            }
-            is WalkState.Paused, is WalkState.Meditating ->
-                if (from is WalkState.Active) stepCounter.pause()
+            is WalkState.Active -> if (from is WalkState.Meditating) stepCounter.resume()
+            is WalkState.Meditating -> if (from is WalkState.Active) stepCounter.pause()
             else -> Unit
         }
     }

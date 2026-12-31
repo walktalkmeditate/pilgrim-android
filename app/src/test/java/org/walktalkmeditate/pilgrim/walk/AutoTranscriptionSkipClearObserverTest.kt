@@ -106,11 +106,11 @@ class AutoTranscriptionSkipClearObserverTest {
     }
 
     @Test
-    fun `resuming from Paused to Active is not a fresh start - does not clear`() {
+    fun `coming back from Meditating to Active is not a fresh start - does not clear`() {
         buildObserver()
         stateFlow.value = WalkState.Active(WalkAccumulator(walkId = 1L, startedAt = 0L))
         awaitProcessed(2)
-        stateFlow.value = WalkState.Paused(WalkAccumulator(walkId = 1L, startedAt = 0L), pausedAt = 100L)
+        stateFlow.value = WalkState.Meditating(WalkAccumulator(walkId = 1L, startedAt = 0L), meditationStartedAt = 100L)
         awaitProcessed(3)
         skipState.setSkipped()
 
@@ -118,7 +118,7 @@ class AutoTranscriptionSkipClearObserverTest {
         awaitProcessed(4)
 
         assertEquals(
-            "resume must not clear — only a genuinely fresh start does",
+            "the end of a sitting must not clear — only a genuinely fresh start does",
             AutoTranscriptionSkipReason.LowBattery,
             skipState.skipReason.value,
         )

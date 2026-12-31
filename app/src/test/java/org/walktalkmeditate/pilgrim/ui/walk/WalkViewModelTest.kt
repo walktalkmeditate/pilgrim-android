@@ -566,25 +566,6 @@ class WalkViewModelTest {
     }
 
     @Test
-    fun `pauseWalk and resumeWalk transition controller state correctly`() = runTest(dispatcher) {
-        controller.state.test(timeout = 10.seconds) {
-            assertTrue(awaitItem() is WalkState.Idle)
-
-            viewModel.startWalk()
-            assertTrue(awaitItem() is WalkState.Active)
-
-            clock.advanceTo(2_000L)
-            viewModel.pauseWalk()
-            assertTrue(awaitItem() is WalkState.Paused)
-
-            clock.advanceTo(2_500L)
-            viewModel.resumeWalk()
-            assertTrue(awaitItem() is WalkState.Active)
-            cancelAndIgnoreRemainingEvents()
-        }
-    }
-
-    @Test
     fun `toggleVoiceGuidePause pauses then resumes via the controller`() {
         // Manual-QA B3: the in-walk play/pause control.
         assertFalse(viewModel.isVoiceGuidePaused.value)
@@ -728,10 +709,10 @@ class WalkViewModelTest {
     }
 
     @Test
-    fun `routePoints keeps the same subscription across Active-Paused-Active`() = runTest(dispatcher) {
-        // Active → Paused must not cancel the DAO subscription (same walkId
+    fun `routePoints keeps the same subscription across Active-Meditating-Active`() = runTest(dispatcher) {
+        // Active → Meditating must not cancel the DAO subscription (same walkId
         // after distinctUntilChanged collapses the state-level emissions).
-        // If it did, every pause would drop the live polyline from the map.
+        // If it did, every sitting would drop the live polyline from the map.
         viewModel.routePoints.test(timeout = 10.seconds) {
             assertTrue(awaitItem().isEmpty())
 
@@ -744,7 +725,7 @@ class WalkViewModelTest {
             assertEquals(1, awaitItem().size)
 
             clock.advanceTo(2_000L)
-            controller.pauseWalk()
+            controller.startMeditation()
             expectNoEvents()
 
             repository.recordLocation(
@@ -753,7 +734,7 @@ class WalkViewModelTest {
             assertEquals(2, awaitItem().size)
 
             clock.advanceTo(2_500L)
-            controller.resumeWalk()
+            controller.endMeditation()
             expectNoEvents()
 
             cancelAndIgnoreRemainingEvents()

@@ -27,7 +27,6 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -330,16 +329,6 @@ class WalkViewModelHonorTest {
         controller.state.first { it is WalkState.Meditating }
 
         assertEquals(SuggestedSitting(12, isEstimate = true), viewModel.suggestedSitting.first { it != null })
-    }
-
-    @Test
-    fun `Sit? while paused does nothing`() = runTest(dispatcher) {
-        controller.startWalk(intention = null)
-        controller.pauseWalk()
-
-        viewModel.startSitting(SuggestedSitting(12, isEstimate = true))
-
-        assertTrue(controller.state.value is WalkState.Paused && theirSitting.offer.value == null)
     }
 
     @Test
