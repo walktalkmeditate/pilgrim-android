@@ -12,6 +12,8 @@
     <string name="walk_notification_active">Walking — %1$s</string>
     <string name="walk_notification_meditating">Meditating.</string>
     <string name="walk_notification_finished">Walk complete.</string>
+    <!-- The tile in the Quick Settings. -->
+    <string name="tile_walk">Walk</string>
     <!-- With Ink on, after a walk. %1$s = how long it was, %2$s = how far. -->
     <string name="walk_notification_home">Home</string>
     <string name="walk_notification_home_words">%1$s · %2$s</string>

@@ -280,6 +280,19 @@
                 android:resource="@xml/pilgrim_widget_info" />
         </receiver>
 
+        <!-- "Walk" in the Quick Settings. Exported, because the system binds
+             it, and the permission keeps everybody else out. -->
+        <service
+            android:name=".widget.WalkTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_hat"
+            android:label="@string/tile_walk"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- AlarmManager watchdog for FGS revival. While a walk is
              active, the WalkTrackingWatchdog schedules a 5-min
              AlarmManager fire that lands here. The receiver checks
