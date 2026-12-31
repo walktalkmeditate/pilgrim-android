@@ -3,6 +3,7 @@ package org.walktalkmeditate.pilgrim.core.ink
 
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.serialization.Serializable
 import org.walktalkmeditate.pilgrim.core.emaki.smoothstep
 
 /**
@@ -14,26 +15,37 @@ import org.walktalkmeditate.pilgrim.core.emaki.smoothstep
  * Ported from `Pilgrim/Models/Ink/InkTile.swift`.
  *
  * @property count goes up with every update, and [turn] with every scene.
- * @property x where the walker's feet are.
- * @property lights where they spoke in this scene.
- * @property mist how much of the clearing is hidden, from 1 to 0.
- * @property isBack the scroll rolls the other way.
+ * @property left the scene that leaves with this update, while another comes, and [coming] the one that lies ready beside it.
+ * @property x where the walker's feet are, and [from] where they were an update ago.
+ * @property isBack the scroll rolls the other way, to the house.
  */
+@Serializable
 internal data class InkTile(
     val count: Int = 0,
     val turn: Int = 0,
-    val kind: Kind = Kind.HOME,
+    val scene: Scene = Scene(),
+    val left: Scene? = null,
+    val coming: Scene = Scene(),
     val x: Int = 290,
+    val from: Int = 290,
     val figure: Figure = Figure.STANDING,
     val light: InkHomeLight = InkHomeLight.DAY,
-    val lights: List<Int> = emptyList(),
-    val visitor: Visitor? = null,
-    val mist: Double = 0.0,
     val isBack: Boolean = false,
 ) {
     enum class Kind { HOME, WATER, TREE, PINES, LANTERN, GATE, CLEARING }
     enum class Figure { WALKING, STANDING, SITTING, GREETING }
     enum class Visitor { HARE, FOX, DEER, CRANE }
+
+    /**
+     * What there is in a scene besides the walker.
+     *
+     * @property lights where somebody spoke.
+     * @property mist how much of the clearing is hidden, from 1 to 0.
+     */
+    @Serializable
+    data class Scene(val kind: Kind = Kind.HOME, val lights: List<Int> = emptyList(), val visitor: Visitor? = null, val mist: Double = 0.0)
+
+    val isRolling: Boolean get() = left != null
 
     companion object {
         /** Where the red gate stands, and whoever has arrived. */

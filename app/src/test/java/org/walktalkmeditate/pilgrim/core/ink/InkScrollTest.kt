@@ -39,6 +39,9 @@ class InkScrollTest {
 
     private fun seek(bucket: Int, hint: SeekDirectionHint? = null, isComplete: Boolean = false) = SeekGlanceState(bucket, hint, isComplete)
 
+    /** What is seen once an unexpected scene has been laid out. */
+    private fun InkScroll.settled(numbers: Numbers): InkTile = next(numbers).let { if (isWaiting) next(numbers) else it }
+
     // The scroll
 
     @Test
@@ -53,7 +56,7 @@ class InkScrollTest {
     @Test
     fun `it begins at the house and never shows a scene twice in a row`() {
         for (seed in 0 until 40) {
-            val kinds = InkScroll(seed, isImperial = false).walk(to = 20_000, by = 50).distinctBy { it.turn }.map { it.kind }
+            val kinds = InkScroll(seed, isImperial = false).walk(to = 20_000, by = 50).distinctBy { it.turn }.map { it.scene.kind }
             assertEquals(Kind.HOME, kinds.first())
             assertFalse(Kind.HOME in kinds.drop(1))
             assertTrue("$kinds", kinds.zipWithNext().all { (one, next) -> one != next })
@@ -78,6 +81,47 @@ class InkScrollTest {
         assertEquals(2, scroll.next(numbers(8010)).turn)
     }
 
+    @Test
+    fun `what rolls in has lain ready unchanged`() {
+        for (seed in 0 until 20) {
+            val tiles = InkScroll(seed, isImperial = false).walk(to = 12_000, by = 30) { copy(isMeditating = meters in 3300.0..3500.0 || meters in 7010.0..7100.0) }
+            for ((before, now) in tiles.zipWithNext()) {
+                if (!now.isRolling) continue
+                assertEquals(before.coming.kind to before.coming.visitor, now.scene.kind to now.scene.visitor)
+                assertEquals(before.scene.kind, now.left?.kind)
+            }
+        }
+    }
+
+    @Test
+    fun `it says where they came from and when it rolls`() {
+        val scroll = InkScroll(seed = 7, isImperial = false)
+        val tiles = scroll.walk(to = 2500) + scroll.next(numbers(2500) { copy(isMeditating = true) }) + scroll.home()
+        for ((before, now) in tiles.zipWithNext()) {
+            assertEquals(before.x, now.from)
+            assertEquals(now.turn != before.turn, now.isRolling)
+        }
+        assertTrue(tiles.last().isRolling)
+    }
+
+    /** `:tracker` may be killed in the middle of a walk. */
+    @Test
+    fun `a scroll that was put down goes on as if it never had been`() {
+        fun InkScroll.Kept.written() = Json.decodeFromString(InkScroll.Kept.serializer(), Json.encodeToString(InkScroll.Kept.serializer(), this))
+        for (seed in 0 until 10) {
+            val change: Numbers.() -> Numbers = {
+                copy(isMeditating = meters in 2300.0..2400.0, isSpeaking = meters in 3100.0..3600.0, honor = honor(((8000 - meters) / 100).toInt().coerceIn(0, 20) * 100, isArrived = meters >= 8000))
+            }
+            val whole = InkScroll(seed, isImperial = false).walk(to = 10_000, by = 100, change = change)
+            var scroll = InkScroll(seed, isImperial = false)
+            val pieces = (0..10_000 step 100).map { meters ->
+                scroll = InkScroll(seed, isImperial = false, kept = scroll.kept.written())
+                scroll.next(numbers(meters, change))
+            }
+            assertEquals(whole, pieces)
+        }
+    }
+
     // They do what you do
 
     @Test
@@ -85,17 +129,17 @@ class InkScrollTest {
         for (seed in 0 until 20) {
             val scroll = InkScroll(seed, isImperial = false)
             scroll.walk(to = 2400)
-            val seated = scroll.next(numbers(2400) { copy(isMeditating = true) })
-            assertEquals(Kind.WATER, seated.kind)
+            val seated = scroll.settled(numbers(2400) { copy(isMeditating = true) })
+            assertEquals(Kind.WATER, seated.scene.kind)
             assertEquals(Figure.SITTING, seated.figure)
             assertTrue("beside the lake", seated.x in 280..860)
             val later = scroll.next(numbers(2400) { copy(isMeditating = true) })
             assertEquals("it does not roll while they sit", seated.turn, later.turn)
             assertTrue(later.count > seated.count)
             val up = scroll.next(numbers(2415))
-            assertEquals(listOf(Kind.WATER, Kind.WATER), listOf(up.kind, scroll.next(numbers(2999)).kind))
+            assertEquals(listOf(Kind.WATER, Kind.WATER), listOf(up.scene.kind, scroll.next(numbers(2999)).scene.kind))
             assertEquals(Figure.WALKING, up.figure)
-            assertNotEquals("never the same scene twice in a row", Kind.WATER, scroll.next(numbers(3001)).kind)
+            assertNotEquals("never the same scene twice in a row", Kind.WATER, scroll.next(numbers(3001)).scene.kind)
         }
     }
 
@@ -103,11 +147,11 @@ class InkScrollTest {
     fun `whoever sits down close to the gate or a clearing is left in peace`() {
         for ((kind, change) in listOf<Pair<Kind, Numbers.() -> Numbers>>(Kind.GATE to { copy(honor = honor(500)) }, Kind.CLEARING to { copy(seek = seek(500)) })) {
             val scroll = InkScroll(seed = 7, isImperial = false)
-            assertEquals(kind, scroll.next(numbers(3500, change)).kind)
-            val seated = List(5) { scroll.next(numbers(3500) { change().copy(isMeditating = true) }) }
-            assertEquals("$kind", listOf(Kind.WATER), seated.map { it.kind }.distinct())
+            assertEquals(kind, scroll.settled(numbers(3500, change)).scene.kind)
+            val seated = List(5) { scroll.settled(numbers(3500) { change().copy(isMeditating = true) }) }
+            assertEquals("$kind", listOf(Kind.WATER), seated.map { it.scene.kind }.distinct())
             assertEquals("it does not roll while they sit", 1, seated.map { it.turn }.distinct().size)
-            assertEquals("and then it is there again", kind, scroll.next(numbers(3510, change)).kind)
+            assertEquals("and then it is there again", kind, scroll.settled(numbers(3510, change)).scene.kind)
         }
     }
 
@@ -115,21 +159,21 @@ class InkScrollTest {
     fun `where they spoke a light stays`() {
         val scroll = InkScroll(seed = 7, isImperial = false)
         scroll.walk(to = 1200)
-        assertEquals(1, scroll.next(numbers(1215) { copy(isSpeaking = true) }).lights.size)
-        assertEquals("not one for every step", 1, scroll.next(numbers(1216) { copy(isSpeaking = true) }).lights.size)
+        assertEquals(1, scroll.next(numbers(1215) { copy(isSpeaking = true) }).scene.lights.size)
+        assertEquals("not one for every step", 1, scroll.next(numbers(1216) { copy(isSpeaking = true) }).scene.lights.size)
         val last = scroll.walk(from = 1230, to = 1980) { copy(isSpeaking = true) }.last()
-        assertEquals(12, last.lights.size)
-        assertEquals(last.lights.sorted(), last.lights)
-        assertEquals("they stay when nobody speaks any more", 12, scroll.next(numbers(1990)).lights.size)
-        assertEquals(emptyList<Int>(), scroll.next(numbers(2010)).lights)
+        assertEquals(12, last.scene.lights.size)
+        assertEquals(last.scene.lights.sorted(), last.scene.lights)
+        assertEquals("they stay when nobody speaks any more", 12, scroll.next(numbers(1990)).scene.lights.size)
+        assertEquals(emptyList<Int>(), scroll.next(numbers(2010)).scene.lights)
     }
 
     @Test
     fun `the gate stands in the last kilometer and they reach it`() {
         val scroll = InkScroll(seed = 7, isImperial = false)
-        assertNotEquals(Kind.GATE, scroll.next(numbers(3000) { copy(honor = honor(2000)) }).kind)
-        val far = scroll.next(numbers(4100) { copy(honor = honor(900)) })
-        assertEquals(Kind.GATE, far.kind)
+        assertNotEquals(Kind.GATE, scroll.next(numbers(3000) { copy(honor = honor(2000)) }).scene.kind)
+        val far = scroll.settled(numbers(4100) { copy(honor = honor(900)) })
+        assertEquals(Kind.GATE, far.scene.kind)
         val near = scroll.next(numbers(4900) { copy(honor = honor(100)) })
         val off = scroll.next(numbers(4990) { copy(honor = honor(100, isOnWay = false)) })
         assertTrue(near.x > far.x)
@@ -137,19 +181,19 @@ class InkScrollTest {
         assertEquals(near.x to Figure.STANDING, off.x to off.figure)
         val there = scroll.next(numbers(5000) { copy(honor = honor(0, isArrived = true)) })
         assertEquals(InkTile.GATE, there.x)
-        assertEquals(Kind.GATE, scroll.next(numbers(5300) { copy(honor = honor(0, isArrived = true)) }).kind)
-        assertNotEquals("whoever walks on leaves it behind", Kind.GATE, scroll.next(numbers(6010) { copy(honor = honor(0, isArrived = true)) }).kind)
+        assertEquals(Kind.GATE, scroll.next(numbers(5300) { copy(honor = honor(0, isArrived = true)) }).scene.kind)
+        assertNotEquals("whoever walks on leaves it behind", Kind.GATE, scroll.next(numbers(6010) { copy(honor = honor(0, isArrived = true)) }).scene.kind)
     }
 
     @Test
     fun `the clearing comes out of the mist`() {
         val scroll = InkScroll(seed = 7, isImperial = false)
-        assertNotEquals(Kind.CLEARING, scroll.next(numbers(1100) { copy(seek = seek(1500)) }).kind)
-        val tiles = listOf(900, 600, 300, 0).map { bucket -> scroll.next(numbers(2000 - bucket) { copy(seek = seek(bucket)) }) }
-        assertTrue(tiles.all { it.kind == Kind.CLEARING && it.turn == tiles[0].turn })
-        assertEquals(tiles.map { it.mist }.sortedDescending(), tiles.map { it.mist })
-        assertEquals(1.0 to 0.0, tiles[0].mist to tiles[3].mist)
-        assertNotEquals("the next clearing is far again", Kind.CLEARING, scroll.next(numbers(2100) { copy(seek = seek(1400)) }).kind)
+        assertNotEquals(Kind.CLEARING, scroll.next(numbers(1100) { copy(seek = seek(1500)) }).scene.kind)
+        val tiles = listOf(900, 600, 300, 0).map { bucket -> scroll.settled(numbers(2000 - bucket) { copy(seek = seek(bucket)) }) }
+        assertTrue(tiles.all { it.scene.kind == Kind.CLEARING && it.turn == tiles[0].turn })
+        assertEquals(tiles.map { it.scene.mist }.sortedDescending(), tiles.map { it.scene.mist })
+        assertEquals(1.0 to 0.0, tiles[0].scene.mist to tiles[3].scene.mist)
+        assertNotEquals("the next clearing is far again", Kind.CLEARING, scroll.next(numbers(2100) { copy(seek = seek(1400)) }).scene.kind)
     }
 
     @Test
@@ -175,10 +219,10 @@ class InkScrollTest {
         for (seed in 0 until 60) {
             fun tiles() = InkScroll(seed, isImperial = false).walk(to = 9000, by = 100)
             val tiles = tiles()
-            val turns = tiles.filter { it.visitor != null }.map { it.turn }.toSet()
+            val turns = tiles.filter { it.scene.visitor != null }.map { it.turn }.toSet()
             assertEquals(1, turns.size)
             assertFalse(0 in turns)
-            visitors += tiles.mapNotNull { it.visitor }
+            visitors += tiles.mapNotNull { it.scene.visitor }
             assertEquals("the same walk meets the same one", tiles, tiles())
         }
         assertEquals(Visitor.entries.toSet(), visitors)
@@ -191,10 +235,10 @@ class InkScrollTest {
         val scroll = InkScroll(seed = 7, isImperial = false)
         val last = scroll.walk(to = 3300).last()
         val home = scroll.home()
-        assertEquals(Kind.HOME to Figure.GREETING, home.kind to home.figure)
+        assertEquals(Kind.HOME to Figure.GREETING, home.scene.kind to home.figure)
         assertTrue(home.isBack)
-        assertEquals(emptyList<Int>(), home.lights)
-        assertNull(home.visitor)
+        assertEquals(emptyList<Int>(), home.scene.lights)
+        assertNull(home.scene.visitor)
         assertTrue(home.turn > last.turn)
         assertEquals(last.light, home.light)
     }
@@ -217,9 +261,13 @@ class InkScrollTest {
                 val image = checkNotNull(InkPainter.paint(InkScrollScene(kind, paper, light, dayOfYear = 300.0, moon = InkToday.Moon(lit = 0.7, isRightSide = true))))
                 assertEquals(1000 to 431, image.width to image.height)
                 // The mean of small patches, because the paper has a grain of its own.
-                listOf(0, 990).flatMap { left -> (240 until 420 step 20).map { top -> image.green(left, top) } }
+                listOf(0, 990).flatMap { left -> (0 until 420 step 20).map { top -> image.green(left, top) } }
             }
-            for (side in sides) assertTrue("$paper $light: $side and ${sides[0]}", side.zip(sides[0]).all { (one, other) -> abs(one - other) <= 6 })
+            fun areAlike(one: List<Int>, other: List<Int>) = one.zip(other).all { (a, b) -> abs(a - b) <= 6 }
+            for (side in sides) {
+                assertTrue("$paper $light: $side and ${sides[0]}", areAlike(side, sides[0]))
+                assertTrue("the sky, too, goes on where it ends: $side", areAlike(side.take(21), side.takeLast(21)))
+            }
         }
     }
 
@@ -241,13 +289,18 @@ class InkScrollTest {
     // Made-up walks that both phones must turn into the same scroll
 
     @Serializable
+    private data class Scene(val kind: String, val lights: List<Int>, val visitor: String? = null, val mist: Double) {
+        constructor(scene: InkTile.Scene) : this(scene.kind.name.lowercase(), scene.lights, scene.visitor?.name?.lowercase(), scene.mist)
+    }
+
+    @Serializable
     private data class Tile(
-        val count: Int, val turn: Int, val kind: String, val x: Int, val figure: String, val light: String, val lights: List<Int>, val visitor: String? = null,
-        val mist: Double, val isBack: Boolean,
+        val count: Int, val turn: Int, val scene: Scene, val left: Scene? = null, val coming: Scene, val x: Int, val from: Int, val figure: String, val light: String,
+        val isBack: Boolean,
     ) {
         constructor(tile: InkTile) : this(
-            tile.count, tile.turn, tile.kind.name.lowercase(), tile.x, tile.figure.name.lowercase(), tile.light.key, tile.lights, tile.visitor?.name?.lowercase(),
-            tile.mist, tile.isBack,
+            tile.count, tile.turn, Scene(tile.scene), tile.left?.let(::Scene), Scene(tile.coming), tile.x, tile.from, tile.figure.name.lowercase(), tile.light.key,
+            tile.isBack,
         )
     }
 

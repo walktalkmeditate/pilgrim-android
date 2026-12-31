@@ -135,7 +135,7 @@ private fun EmakiCanvas.paintMist(scene: InkScrollScene, land: EmakiPigment) {
     val number = scene.kind.ordinal
     rows(0 until InkScrollScene.TALL) { row ->
         val y = row.toDouble()
-        val below = smoothstep(far - 90, far + 20, y)
+        val below = smoothstep(far - 165, far - 85, y)
         for (column in 0 until EmakiCanvas.WIDTH) {
             val x = column.toDouble()
             val wave = (EmakiNoise.fractal(x * 0.004 + number, y * 0.02) - 0.5) * 150
@@ -146,5 +146,10 @@ private fun EmakiCanvas.paintMist(scene: InkScrollScene, land: EmakiPigment) {
             }
             if (amount > 0) lift(row * EmakiCanvas.WIDTH + column, amount, land)
         }
+        // The sky ends on the right as it begins on the left.
+        val start = row * EmakiCanvas.WIDTH
+        fun mean(channel: Int) = (0 until 8).sumOf { pixels[(start + it) * 3 + channel] / 8.0 }
+        val edge = EmakiPigment(mean(0), mean(1), mean(2))
+        for (column in 900 until EmakiCanvas.WIDTH) lift(start + column, smoothstep(900.0, 996.0, column.toDouble()), edge)
     }
 }
