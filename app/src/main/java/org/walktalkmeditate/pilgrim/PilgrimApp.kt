@@ -14,6 +14,7 @@ import javax.inject.Provider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -22,18 +23,25 @@ import org.walktalkmeditate.pilgrim.audio.MeditationBellObserver
 import org.walktalkmeditate.pilgrim.audio.OrphanSweeperScheduler
 import org.walktalkmeditate.pilgrim.audio.honor.ShareIdRedactingMedia3Logger
 import org.walktalkmeditate.pilgrim.audio.voiceguide.VoiceGuideOrchestrator
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiShelf
 import org.walktalkmeditate.pilgrim.core.flags.ReleaseFlags
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
+import org.walktalkmeditate.pilgrim.core.ink.InkScrollShelf
 import org.walktalkmeditate.pilgrim.core.ink.InkWallKeeper
+import org.walktalkmeditate.pilgrim.data.appearance.AppearancePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepoScope
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
 import org.walktalkmeditate.pilgrim.data.collective.routes.CollectiveRouteCatalogService
 import org.walktalkmeditate.pilgrim.data.launcher.IconSwitcher
 import org.walktalkmeditate.pilgrim.data.sounds.SoundsPreferencesSeeder
 import org.walktalkmeditate.pilgrim.data.soundscape.SoundscapeAutoDownloadObserver
+import org.walktalkmeditate.pilgrim.data.units.UnitSystem
+import org.walktalkmeditate.pilgrim.data.units.UnitsPreferencesRepository
 import org.walktalkmeditate.pilgrim.data.voiceguide.VoiceGuideDownloadObserver
 import org.walktalkmeditate.pilgrim.data.walk.WalkMetricsBackfillCoordinator
 import org.walktalkmeditate.pilgrim.ui.ink.InkPreferences
+import org.walktalkmeditate.pilgrim.ui.ink.papers
+import org.walktalkmeditate.pilgrim.walk.InkHomecoming
 import org.walktalkmeditate.pilgrim.walk.WalkCompanions
 import org.walktalkmeditate.pilgrim.walk.WalkFinalizationObserver
 import org.walktalkmeditate.pilgrim.walk.WalkFinalizationScope
@@ -182,6 +190,11 @@ class PilgrimApp : Application(), Configuration.Provider {
     @Inject internal lateinit var inkHomeKeeperProvider: Provider<InkHomeKeeper>
     @Inject internal lateinit var inkPreferencesProvider: Provider<InkPreferences>
     @Inject internal lateinit var inkWallKeeperProvider: Provider<InkWallKeeper>
+    @Inject internal lateinit var inkScrollShelfProvider: Provider<InkScrollShelf>
+    @Inject internal lateinit var inkHomecomingProvider: Provider<InkHomecoming>
+    @Inject internal lateinit var emakiShelfProvider: Provider<EmakiShelf>
+    @Inject lateinit var appearancePreferencesProvider: Provider<AppearancePreferencesRepository>
+    @Inject lateinit var unitsPreferencesProvider: Provider<UnitsPreferencesRepository>
 
     /**
      * Stage 9.5-C: voice-recorder auto-stop on every in-progress →
@@ -296,6 +309,7 @@ class PilgrimApp : Application(), Configuration.Provider {
             }
         }
         InkHomeWidget.followPaper(this, inkHome, inkHomeScope)
+        followScroll(inkHomeScope)
         inkHomeScope.launch(Dispatchers.IO) { InkHomeWidget.forgetNumbers(this@PilgrimApp) }
 
         // Force Hilt to instantiate the walk-lifecycle observer so
@@ -323,6 +337,22 @@ class PilgrimApp : Application(), Configuration.Provider {
                 // The process before this one died in the middle of the walk, and its watch over the tracker goes on.
                 if (companions.start()) walkTrackingWatchdogProvider.get().schedule()
             }
+        }
+    }
+
+    /** The walk outside the app: what `:tracker` cannot read, and when the walker has been at home for long enough. */
+    private fun followScroll(scope: CoroutineScope) {
+        val isInk = inkPreferencesProvider.get().isOn
+        scope.launch {
+            val shelf = inkScrollShelfProvider.get()
+            combine(isInk, appearancePreferencesProvider.get().appearanceMode, unitsPreferencesProvider.get().distanceUnits) { isOn, mode, units ->
+                val (paper, darkPaper) = papers(mode)
+                InkScrollShelf.Look(paper, darkPaper, isImperial = units == UnitSystem.Imperial).takeIf { isOn }
+            }.collect { look -> if (look == null) shelf.hide() else shelf.show(look) }
+        }
+        scope.launch {
+            val isWalking = walkRepositoryProvider.get().observeActiveWalk().map { it != null }
+            inkHomecomingProvider.get().follow(isWalking, emakiShelfProvider.get().forgotten, isInk)
         }
     }
 

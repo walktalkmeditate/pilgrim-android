@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -42,6 +43,7 @@ import org.walktalkmeditate.pilgrim.audio.walk.UiAudioGate
 import org.walktalkmeditate.pilgrim.audio.walk.UiAudioGateKind
 import org.walktalkmeditate.pilgrim.audio.walk.UiAudioGateSignal
 import org.walktalkmeditate.pilgrim.core.flags.ReleaseFlags
+import org.walktalkmeditate.pilgrim.core.ink.InkScrollShelf
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
 import org.walktalkmeditate.pilgrim.data.units.UnitsPreferencesRepository
@@ -57,6 +59,7 @@ import org.walktalkmeditate.pilgrim.location.LocationSource
 import org.walktalkmeditate.pilgrim.location.MockLocationReplay
 import org.walktalkmeditate.pilgrim.walk.HonorSettings
 import org.walktalkmeditate.pilgrim.walk.HonorStart
+import org.walktalkmeditate.pilgrim.walk.InkScrollReceiver
 import org.walktalkmeditate.pilgrim.walk.WalkController
 import org.walktalkmeditate.pilgrim.walk.WalkFinishedReceiver
 import org.walktalkmeditate.pilgrim.walk.WalkStartRequest
@@ -120,6 +123,12 @@ class WalkTrackingService : Service() {
     /** The units the Honor glance speaks for this walk, fixed at its start (spec D §10.2). */
     private var honorGlanceUnits: UnitSystem? = null
 
+    @Inject internal lateinit var inkScrollShelf: InkScrollShelf
+
+    /** With Ink on: the scene in the walk's notification. [sceneJob] draws it and posts the notification then. */
+    private val walkScroll by lazy { WalkScroll(inkScrollShelf, order = { InkScrollReceiver.ask(this, it) }) }
+    private var sceneJob: Job? = null
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var locationJob: Job? = null
     private var notificationJob: Job? = null
@@ -149,7 +158,7 @@ class WalkTrackingService : Service() {
         super.onCreate()
         isRunning.set(true)
         mockLocationReplay.get().onTrackerStart()
-        createNotificationChannel()
+        createNotificationChannel(this)
         notificationActions = WalkNotificationActions(
             endMeditation = actionPendingIntent(ACTION_END_MEDITATION, REQUEST_CODE_END_MEDITATION),
             markWaypoint = actionPendingIntent(ACTION_MARK_WAYPOINT, REQUEST_CODE_MARK_WAYPOINT),
@@ -250,6 +259,7 @@ class WalkTrackingService : Service() {
             }
         }
         scope.cancel()
+        walkScroll.stop()
         // Explicit teardown so the FGS notification is gone the moment
         // the service stops, not whenever the OS gets around to clearing
         // it. Closes the window where a finishWalk emission posts the
@@ -405,6 +415,7 @@ class WalkTrackingService : Service() {
                     hasBeenActive = nextLatch
                     when (action) {
                         StateAction.SelfStop -> {
+                            sceneJob?.cancel()
                             // Skip the Finished render — onDestroy's
                             // stopForeground(REMOVE) is about to clear the
                             // notification anyway, and posting a "Walk
@@ -788,20 +799,6 @@ class WalkTrackingService : Service() {
         return true
     }
 
-    private fun createNotificationChannel() {
-        val manager = getSystemService(NotificationManager::class.java)
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            getString(R.string.walk_notification_channel_name),
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = getString(R.string.walk_notification_channel_description)
-            setShowBadge(false)
-        }
-        manager.createNotificationChannel(channel)
-    }
-
     private fun actionPendingIntent(action: String, requestCode: Int): PendingIntent {
         val intent = Intent(this, WalkTrackingService::class.java).apply { this.action = action }
         return PendingIntent.getService(
@@ -812,7 +809,7 @@ class WalkTrackingService : Service() {
         )
     }
 
-    private fun buildNotification(state: WalkState): Notification {
+    private fun buildNotification(state: WalkState, scene: WalkScene? = null): Notification {
         val activityIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(DeepLinkTarget.EXTRA_DEEP_LINK, DeepLinkTarget.DEEP_LINK_ACTIVE_WALK)
@@ -824,30 +821,23 @@ class WalkTrackingService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(getString(R.string.app_name))
-            .setContentText(
-                walkNotificationText(
-                    this,
-                    state,
-                    unitsPreferences.distanceUnits.value,
-                    currentSeekGlance(),
-                    honorSession?.glance?.value,
-                    honorUnits(),
-                ),
-            )
-            .setOngoing(true)
-            .setShowWhen(false)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(contentPending)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setPublicVersion(buildLockScreenNotification(state))
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-
-        addWalkActionsForState(builder, this, state, notificationActions)
-        return builder.build()
+        return walkNotification(
+            context = this,
+            channelId = CHANNEL_ID,
+            state = state,
+            words = walkNotificationText(
+                this,
+                state,
+                unitsPreferences.distanceUnits.value,
+                currentSeekGlance(),
+                honorSession?.glance?.value,
+                honorUnits(),
+            ),
+            content = contentPending,
+            actions = notificationActions,
+            lockScreen = buildLockScreenNotification(state),
+            scene = scene,
+        )
     }
 
     private fun buildLockScreenNotification(state: WalkState): Notification {
@@ -892,6 +882,7 @@ class WalkTrackingService : Service() {
             unitsOrdinal = unitsPreferences.distanceUnits.value.ordinal.toLong(),
             honorGlance = honorGlance,
             honorUnits = honorUnits(),
+            distanceStepMeters = if (walkScroll.isOn) SCROLL_STEP_METERS else DISTANCE_STEP_METERS,
         )
         val nowElapsed = SystemClock.elapsedRealtime()
         val notify = shouldNotify(
@@ -904,7 +895,31 @@ class WalkTrackingService : Service() {
         lastNotifiedFingerprint = fingerprint
         lastNotifyElapsedMillis = nowElapsed
         val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, buildNotification(state))
+        sceneJob?.cancel()
+        val update = if (walkScroll.isOn) scrollUpdate(state) else null
+        if (update == null) {
+            manager.notify(NOTIFICATION_ID, buildNotification(state))
+            return
+        }
+        sceneJob = scope.launch {
+            val scene = walkScroll.scene(update)
+            manager.notify(NOTIFICATION_ID, buildNotification(state, scene))
+        }
+    }
+
+    /** What the scroll needs to know of [state]. Null outside a walk. */
+    private fun scrollUpdate(state: WalkState): WalkScroll.Update? {
+        val walk = state.inProgressWalk() ?: return null
+        val gates = if (releaseFlags.get().honor) uiAudioGateProvider.get() else null
+        return WalkScroll.Update(
+            walk = walk,
+            isMeditating = state is WalkState.Meditating,
+            // Until the UI has answered, both of its gates read as held.
+            isSpeaking = gates != null && !gates.unanswered.value && gates.gates.value.recording,
+            seek = currentSeekGlance().takeIf { walk.mode == WalkMode.Seek },
+            honor = shownHonorGlance(state, honorSession?.glance?.value),
+            isDark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES,
+        )
     }
 
     /**
@@ -1271,12 +1286,33 @@ class WalkTrackingService : Service() {
          *  OEM kill recovers with the last live counter intact. */
         private const val STEP_FLUSH_INTERVAL_MS = 30_000L
         private const val LAST_KNOWN_FIX_TIMEOUT_MS = 1_000L
-        private const val CHANNEL_ID = "walk_tracking"
+        internal const val CHANNEL_ID = "walk_tracking"
         private const val NOTIFICATION_ID = 1
+
+        /** The words round to it. */
+        internal const val DISTANCE_STEP_METERS = 5.0
+
+        /** With a picture in it each update weighs more than a megabyte, so there are fewer, as many as on iPhone. */
+        internal const val SCROLL_STEP_METERS = 15.0
         private const val REQUEST_CODE_CONTENT = 0
         private const val REQUEST_CODE_END_MEDITATION = 3
         private const val REQUEST_CODE_MARK_WAYPOINT = 4
         private const val REQUEST_CODE_FINISH = 5
+
+        /** Also for whoever tells of a walk after it. */
+        internal fun createNotificationChannel(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                context.getString(R.string.walk_notification_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = context.getString(R.string.walk_notification_channel_description)
+                setShowBadge(false)
+            }
+            manager.createNotificationChannel(channel)
+        }
 
         fun startIntent(context: Context): Intent =
             Intent(context, WalkTrackingService::class.java).apply { action = ACTION_START }
@@ -1634,6 +1670,8 @@ class WalkTrackingService : Service() {
          * payload for the glance's displayed line the same way (spec D
          * §10.3: iOS pushes on a glance change), so the fingerprint moves
          * only when the words on the notification do.
+         *
+         * [distanceStepMeters] is longer with Ink on ([SCROLL_STEP_METERS]).
          */
         internal fun notificationFingerprint(
             state: WalkState,
@@ -1641,6 +1679,7 @@ class WalkTrackingService : Service() {
             unitsOrdinal: Long,
             honorGlance: HonorGlanceState? = null,
             honorUnits: UnitSystem = UnitSystem.DEFAULT,
+            distanceStepMeters: Double = DISTANCE_STEP_METERS,
         ): Long {
             val classOrdinal = when (state) {
                 WalkState.Idle -> 0L
@@ -1654,8 +1693,8 @@ class WalkTrackingService : Service() {
             val payload = when {
                 isActiveSeek -> seekGlancePayload(seekGlance)
                 shownHonor != null -> HONOR_GLANCE_PAYLOAD_BASE + honorGlanceDisplayCode(shownHonor, honorUnits)
-                state is WalkState.Active -> (state.walk.distanceMeters / 5.0).toLong()
-                state is WalkState.Meditating -> (state.walk.distanceMeters / 5.0).toLong()
+                state is WalkState.Active -> (state.walk.distanceMeters / distanceStepMeters).toLong()
+                state is WalkState.Meditating -> (state.walk.distanceMeters / distanceStepMeters).toLong()
                 else -> 0L
             }
             return classOrdinal * 100_000_000L + payload * 10L + unitsOrdinal

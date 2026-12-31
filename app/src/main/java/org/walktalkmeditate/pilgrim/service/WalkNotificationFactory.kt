@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.service
 
+import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import androidx.core.app.NotificationCompat
@@ -27,6 +28,38 @@ internal data class WalkNotificationActions(
     val markWaypoint: PendingIntent,
     val finish: PendingIntent,
 )
+
+/**
+ * The walk's notification. [words] is its one line, [content] what a touch
+ * opens, and [lockScreen] what a phone shows that hides private ones. With
+ * Ink on there is a [scene] as well; without one it is what it was before Ink.
+ */
+internal fun walkNotification(
+    context: Context,
+    channelId: String,
+    state: WalkState,
+    words: String,
+    content: PendingIntent,
+    actions: WalkNotificationActions,
+    lockScreen: Notification,
+    scene: WalkScene? = null,
+): Notification {
+    val builder = NotificationCompat.Builder(context, channelId)
+        .setSmallIcon(R.drawable.ic_launcher_foreground)
+        .setContentTitle(context.getString(R.string.app_name))
+        .setContentText(words)
+        .setOngoing(true)
+        .setShowWhen(false)
+        .setOnlyAlertOnce(true)
+        .setContentIntent(content)
+        .setCategory(NotificationCompat.CATEGORY_SERVICE)
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        .setPublicVersion(lockScreen)
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+    addWalkActionsForState(builder, context, state, actions)
+    if (scene != null) builder.setWalkScene(context, words, scene)
+    return builder.build()
+}
 
 /**
  * Add the per-state action button set to [builder]. Extracted as a

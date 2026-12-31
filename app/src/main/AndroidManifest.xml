@@ -303,6 +303,13 @@
             android:name=".walk.WalkFinishedReceiver"
             android:exported="false" />
 
+        <!-- With Ink on, :tracker asks the UI process to paint the scenes
+             of its notification, because painting takes far more memory
+             than a process that records should have. -->
+        <receiver
+            android:name=".walk.InkScrollReceiver"
+            android:exported="false" />
+
 
 
         <!-- WalkTrackingService runs in its own `:tracker` process so an

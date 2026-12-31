@@ -28,12 +28,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 class WalkFinishedReceiver : BroadcastReceiver() {
 
     @Inject lateinit var finalizationObserver: WalkFinalizationObserver
+    @Inject internal lateinit var homecoming: InkHomecoming
 
     override fun onReceive(context: Context, intent: Intent) {
         val walkId = intent.getLongExtra(EXTRA_WALK_ID, NO_WALK)
         if (walkId == NO_WALK) return
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            launch { homecoming.arrive(walkId) }
             try {
                 // In a live process the observer sees the walk end for
                 // itself, and the recorder has a last take to save first.
