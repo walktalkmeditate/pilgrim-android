@@ -156,6 +156,17 @@ class InkScrollTest {
     }
 
     @Test
+    fun `whoever sits down off the way sits beside the lake too`() {
+        // A walk whose second scene is the lake, where they stand at its very beginning.
+        val seed = (0 until 40).first { InkScroll(it, isImperial = false).walk(to = 1010, by = 10).last().scene.kind == Kind.WATER }
+        val scroll = InkScroll(seed, isImperial = false)
+        assertTrue(scroll.walk(to = 1010, by = 10).last().x < 280)
+        val seated = scroll.next(numbers(1010) { copy(isMeditating = true, honor = honor(2000, isOnWay = false)) })
+        assertEquals(Figure.SITTING, seated.figure)
+        assertTrue("at ${seated.x}", seated.x >= 280)
+    }
+
+    @Test
     fun `where they spoke a light stays`() {
         val scroll = InkScroll(seed = 7, isImperial = false)
         scroll.walk(to = 1200)

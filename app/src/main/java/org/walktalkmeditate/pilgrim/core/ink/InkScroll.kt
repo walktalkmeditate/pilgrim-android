@@ -87,7 +87,7 @@ internal class InkScroll(seed: Int, isImperial: Boolean, kept: Kept? = null) {
         val isSitting = numbers.isMeditating && scene.kind == Kind.WATER
         val place = place(numbers).let { if (isSitting) it.coerceIn(280, 860) else it }
         // Off the way they stand still, wherever they are. Buckets of distance go up and down, and nobody walks backward for that.
-        val x = if (numbers.isOnWay || tile.isRolling) max(tile.x, place) else tile.x
+        val x = if (numbers.isOnWay || tile.isRolling || isSitting) max(tile.x, place) else tile.x
         val isLit = numbers.isSpeaking && scene.lights.size < MOST && x - (scene.lights.lastOrNull() ?: -APART) >= APART
         tile = tile.copy(
             scene = scene.copy(mist = if (scene.kind == Kind.CLEARING) mist(numbers.seek) else 0.0, lights = if (isLit) scene.lights + x else scene.lights),
