@@ -46,8 +46,12 @@ class InkScrollReceiver : BroadcastReceiver() {
     internal companion object {
         private const val TAG = "InkScrollReceiver"
 
-        /** The system allows a background receiver 60 s. */
-        private const val HOLD_PROCESS_MS = 45_000L
+        /**
+         * The next broadcast to this process waits behind this one, and that
+         * may be the end of the walk. What is not painted by then goes on for
+         * as long as the process does, and is asked for again.
+         */
+        const val HOLD_PROCESS_MS = 10_000L
         private const val EXTRA_WALK = "walk"
         private const val EXTRA_LIGHT = "light"
         private const val EXTRA_SOUTHERN = "southern"

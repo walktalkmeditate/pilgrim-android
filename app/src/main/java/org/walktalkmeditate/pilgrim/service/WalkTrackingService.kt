@@ -43,6 +43,7 @@ import org.walktalkmeditate.pilgrim.audio.walk.UiAudioGate
 import org.walktalkmeditate.pilgrim.audio.walk.UiAudioGateKind
 import org.walktalkmeditate.pilgrim.audio.walk.UiAudioGateSignal
 import org.walktalkmeditate.pilgrim.core.flags.ReleaseFlags
+import org.walktalkmeditate.pilgrim.core.ink.InkHomeShelf
 import org.walktalkmeditate.pilgrim.core.ink.InkScrollShelf
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.units.UnitSystem
@@ -124,9 +125,10 @@ class WalkTrackingService : Service() {
     private var honorGlanceUnits: UnitSystem? = null
 
     @Inject internal lateinit var inkScrollShelf: InkScrollShelf
+    @Inject internal lateinit var inkHomeShelf: InkHomeShelf
 
     /** With Ink on: the scene in the walk's notification. [sceneJob] draws it and posts the notification then. */
-    private val walkScroll by lazy { WalkScroll(inkScrollShelf, order = { InkScrollReceiver.ask(this, it) }) }
+    private val walkScroll by lazy { WalkScroll(inkScrollShelf, order = { InkScrollReceiver.ask(this, it) }, lastPlace = { inkHomeShelf.note.place }) }
     private var sceneJob: Job? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

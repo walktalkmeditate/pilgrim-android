@@ -94,6 +94,15 @@ class InkScrollPictureTest {
     }
 
     @Test
+    fun `a scene that is painted on one paper only is shown on that`() {
+        val tile = InkTile(scene = InkTile.Scene(Kind.TREE), x = 300, light = InkHomeLight.DUSK)
+        shelf.scene(Picture(Kind.TREE), InkPaper.DARK, InkHomeLight.DUSK, WALK).delete()
+        paint(tile, isDark = true)
+        shelf.pose(InkScrollShelf.Pose.STANDING, InkPaper.DARK, isNight = false).delete()
+        paint(tile.copy(scene = InkTile.Scene(Kind.WATER)), isDark = true)
+    }
+
+    @Test
     fun `without a picture there is none`() {
         assertNull(InkScrollPicture.of(InkTile(), WALK + 1, shelf, isDark = false))
         shelf.hide()

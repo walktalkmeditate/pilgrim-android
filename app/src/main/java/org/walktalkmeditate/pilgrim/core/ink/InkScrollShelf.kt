@@ -7,6 +7,9 @@ import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.util.Locale
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -58,6 +61,10 @@ internal class InkScrollShelf(private val folder: File) {
     fun show(look: Look) {
         if (look != this.look) write(Look.serializer(), look, lookFile)
     }
+
+    /** Follows the settings for as long as it is called. Null is Ink off. */
+    @OptIn(FlowPreview::class)
+    suspend fun follow(looks: Flow<Look?>) = looks.debounce(SETTLED_MS).collect { look -> if (look == null) hide() else show(look) }
 
     /** Ink is off. */
     fun hide() = remove(folder)
@@ -118,6 +125,9 @@ internal class InkScrollShelf(private val folder: File) {
     companion object {
         const val FOLDER = "ink_scroll"
         private const val TAG = "InkScrollShelf"
+
+        /** The settings have their defaults for a moment when the process begins, and `:tracker` may be reading. */
+        private const val SETTLED_MS = 300L
         private val json = Json { ignoreUnknownKeys = true }
     }
 }

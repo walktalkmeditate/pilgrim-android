@@ -126,7 +126,10 @@ internal data class InkHomeNote(
     val isAsked: Boolean = false,
     val lanterns: Map<String, String> = emptyMap(),
     val reflections: Map<String, InkHomeSize.Moon> = emptyMap(),
-)
+) {
+    /** Where the last walk was. */
+    val place: InkHomeKeeper.Place? get() = if (latitude != null && longitude != null) InkHomeKeeper.Place(latitude, longitude) else null
+}
 
 /**
  * The picture for one hour.

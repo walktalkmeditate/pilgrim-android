@@ -36,10 +36,11 @@ internal class InkScrollBrush(
 ) {
     private var work: Job? = null
 
-    /** What was ordered before and is not there yet has become less urgent and is let go. */
+    /** What was ordered before and is not there yet has become less urgent and is let go, unless nothing may be painted in its place. */
     @Synchronized
     fun order(order: InkScrollOrder): Job {
         val before = work
+        if (isSaving()) return before ?: Job().apply { complete() }
         before?.cancel()
         return scope.launch {
             before?.join()
@@ -56,7 +57,6 @@ internal class InkScrollBrush(
     private suspend fun fill(order: InkScrollOrder) {
         val look = shelf.look ?: return
         shelf.tidy(order.walk)
-        if (isSaving()) return
         val papers = if (isDark()) look.papers.reversed() else look.papers
         val isSouthern = order.isSouthern ?: isSouthern()
         val day = EmakiAlmanac.dayOfYear(LunationCalendar.lunationContaining(now()), isSouthern)

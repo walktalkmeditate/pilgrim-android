@@ -27,7 +27,7 @@ import org.walktalkmeditate.pilgrim.core.ink.InkTile.Visitor
  * Equal when it would look the same, so that nothing is drawn twice.
  */
 internal data class InkScrollPicture(
-    private val land: File, private val mist: File?, private val animal: File?, private val walker: File, private val tile: InkTile, private val isDark: Boolean,
+    private val land: File, private val mist: File?, private val animal: File?, private val walker: File, private val tile: InkTile,
 ) {
     /** Reads files, so callers must stay off the main thread. Null when one of them is gone. */
     fun paint(shelf: InkScrollShelf, wide: Int): Bitmap? {
@@ -56,9 +56,13 @@ internal data class InkScrollPicture(
         private const val CORNER = 44f
         private val FILTER = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
-        /** Null while this scene is painted in no light at all. */
+        /** Null while this scene is painted in no light at all. The paper for a phone in the dark comes after the other, and until then the other will do. */
         fun of(tile: InkTile, walk: Long, shelf: InkScrollShelf, isDark: Boolean): InkScrollPicture? {
-            val paper = shelf.look?.paper(isDark) ?: return null
+            val look = shelf.look ?: return null
+            return (listOf(look.paper(isDark)) + look.papers).distinct().firstNotNullOfOrNull { of(tile, walk, shelf, it) }
+        }
+
+        private fun of(tile: InkTile, walk: Long, shelf: InkScrollShelf, paper: InkPaper): InkScrollPicture? {
             val scene = tile.scene
             val light = shelf.painted(Picture(scene.kind), paper, tile.light, walk) ?: return null
             val isNight = light.sun < InkScrollBrush.NIGHT
@@ -74,7 +78,7 @@ internal data class InkScrollPicture(
                 mist = if (scene.kind == Kind.CLEARING && scene.mist > 0) shelf.painted(misty, paper, light, walk)?.let { shelf.scene(misty, paper, it, walk) } else null,
                 animal = scene.visitor?.let { shelf.visitor(it, isNight || paper != InkPaper.LIGHT) }?.takeIf { it.exists() },
                 walker = shelf.pose(pose, paper, isNight).takeIf { it.exists() } ?: return null,
-                tile = InkTile(scene = scene, x = tile.x, figure = tile.figure), isDark = isDark,
+                tile = InkTile(scene = scene, x = tile.x, figure = tile.figure),
             )
         }
 

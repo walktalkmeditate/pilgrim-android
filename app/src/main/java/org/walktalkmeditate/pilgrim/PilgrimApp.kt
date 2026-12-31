@@ -345,10 +345,11 @@ class PilgrimApp : Application(), Configuration.Provider {
         val isInk = inkPreferencesProvider.get().isOn
         scope.launch {
             val shelf = inkScrollShelfProvider.get()
-            combine(isInk, appearancePreferencesProvider.get().appearanceMode, unitsPreferencesProvider.get().distanceUnits) { isOn, mode, units ->
+            val looks = combine(isInk, appearancePreferencesProvider.get().appearanceMode, unitsPreferencesProvider.get().distanceUnits) { isOn, mode, units ->
                 val (paper, darkPaper) = papers(mode)
                 InkScrollShelf.Look(paper, darkPaper, isImperial = units == UnitSystem.Imperial).takeIf { isOn }
-            }.collect { look -> if (look == null) shelf.hide() else shelf.show(look) }
+            }
+            shelf.follow(looks)
         }
         scope.launch {
             val isWalking = walkRepositoryProvider.get().observeActiveWalk().map { it != null }

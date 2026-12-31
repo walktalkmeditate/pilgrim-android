@@ -90,7 +90,7 @@ class MainActivity : ComponentActivity() {
         )
         // Stage 9-A: parse widget intent extras at first launch. An Honor
         // link in a rebuilt Activity's intent is never routed again.
-        receive(intent, restored = savedInstanceState != null)
+        receive(intent, restored = savedInstanceState != null, isTaken = isTaken(savedInstanceState))
         installReferrer.start()
         // iOS-parity recovery: catches the warm-launch-after-swipe case
         // that `PilgrimApp.open` misses, which runs once per process. If
@@ -207,8 +207,17 @@ class MainActivity : ComponentActivity() {
         receive(intent, restored = false)
     }
 
-    private fun receive(intent: Intent, restored: Boolean) {
-        val received = receiveIntent(intent, restored, honorLinks)
+    /**
+     * After the process was killed the system hands over the intent the
+     * Activity began with once more, however long ago its link was followed.
+     */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.keepWhetherTaken(pendingDeepLink.value)
+    }
+
+    private fun receive(intent: Intent, restored: Boolean, isTaken: Boolean = false) {
+        val received = receiveIntent(intent, restored, honorLinks, isTaken)
         setIntent(received.attached)
         pendingDeepLink.value = received.deepLink
     }
@@ -225,13 +234,21 @@ internal data class ReceivedIntent(val attached: Intent, val deepLink: DeepLinkT
  * An Honor link routes once: [links] takes it, and the intent left
  * attached loses its link and its extras (setIntent survives a
  * configuration change), so the widget's extras are never read from it.
- * Any other intent is the widget's or the walk notification's.
+ * Any other intent is the widget's, the walk notification's or the Quick
+ * Settings tile's, and it routes unless it [isTaken] already.
  */
-internal fun receiveIntent(intent: Intent, restored: Boolean, links: HonorLinkRouter): ReceivedIntent {
-    if (!carriesLinkData(intent)) return ReceivedIntent(intent, DeepLinkTarget.parse(intent))
+internal fun receiveIntent(intent: Intent, restored: Boolean, links: HonorLinkRouter, isTaken: Boolean = false): ReceivedIntent {
+    if (!carriesLinkData(intent)) return ReceivedIntent(intent, if (isTaken) null else DeepLinkTarget.parse(intent))
     links.open(intent, restored)
     return ReceivedIntent(linkConsumed(intent), deepLink = null)
 }
+
+/** Whether the link the Activity was opened with has been followed. One that still [waiting] for the setup has not. */
+internal fun Bundle.keepWhetherTaken(waiting: DeepLinkTarget?) = putBoolean(KEY_LINK_TAKEN, waiting == null)
+
+internal fun isTaken(saved: Bundle?): Boolean = saved?.getBoolean(KEY_LINK_TAKEN) == true
+
+private const val KEY_LINK_TAKEN = "linkTaken"
 
 /** Set on [ownTaskIntent]'s intent, so an instance it starts never moves again. */
 internal const val EXTRA_MOVED_TO_OWN_TASK = "org.walktalkmeditate.pilgrim.EXTRA_MOVED_TO_OWN_TASK"

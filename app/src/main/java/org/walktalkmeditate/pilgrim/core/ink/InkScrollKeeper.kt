@@ -5,7 +5,6 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import org.walktalkmeditate.pilgrim.core.celestial.SolarHorizon
-import org.walktalkmeditate.pilgrim.core.emaki.EmakiAlmanac
 import org.walktalkmeditate.pilgrim.core.ink.InkScrollShelf.Picture
 import org.walktalkmeditate.pilgrim.core.ink.InkTile.Kind
 import org.walktalkmeditate.pilgrim.domain.LocationPoint
@@ -30,16 +29,17 @@ internal data class InkScrollOrder(val walk: Long, val light: InkHomeLight, val 
  * nothing about a picture can ever cost a walk.
  *
  * @param walk when the walk began, in milliseconds.
+ * @param lastPlace where the last walk was. Until the first fix that says more of the sun than the clock does.
  */
 internal class InkScrollKeeper(
     val walk: Long, private val mode: WalkMode, private val shelf: InkScrollShelf, private val order: (InkScrollOrder) -> Unit,
     private val now: () -> Instant = Instant::now, private val zone: ZoneId = ZoneId.systemDefault(),
+    private val lastPlace: () -> InkHomeKeeper.Place? = { null },
 ) {
     private val before = shelf.kept(walk)
     private val isImperial = before?.isImperial ?: shelf.look?.isImperial ?: false
     private val scroll = scroll(walk, this.isImperial, before?.scroll)
     private var kept = before?.scroll
-    private var firstLight: InkHomeLight? = null
     private var asked: List<Picture>? = null
     private var askedIn: InkHomeLight? = null
     private var askedAt = Instant.EPOCH
@@ -55,7 +55,7 @@ internal class InkScrollKeeper(
     }
 
     private fun sun(place: LocationPoint?): Double =
-        if (place == null) EmakiAlmanac.sunByClock(now(), zone) else SolarHorizon.altitude(now(), place.latitude, place.longitude)
+        if (place != null) SolarHorizon.altitude(now(), place.latitude, place.longitude) else lastPlace().let { InkToday.sun(now(), it?.latitude, it?.longitude, zone) }
 
     /** Written only when there is something that the distance alone would not bring back. */
     private fun keep() {
@@ -69,17 +69,13 @@ internal class InkScrollKeeper(
 
     private fun order(tile: InkTile, place: LocationPoint?) {
         val light = tile.light
-        val first = firstLight ?: light.also { firstLight = it }
-        val kinds = listOf(tile.scene.kind, tile.coming.kind, Kind.WATER)
-        val pictures = when {
-            // What every walk needs, while there is still somebody to see it painted.
-            light == first -> listOf(Kind.HOME, Kind.TREE, Kind.WATER, Kind.PINES, Kind.LANTERN).map { Picture(it) } + when (mode) {
-                WalkMode.Wander -> emptyList()
-                WalkMode.Honor -> listOf(Picture(Kind.GATE))
-                WalkMode.Seek -> listOf(Picture(Kind.CLEARING), Picture(Kind.CLEARING, isMisty = true))
-            }
-            else -> kinds.map { Picture(it) } + (if (Kind.CLEARING in kinds) listOf(Picture(Kind.CLEARING, isMisty = true)) else emptyList()) + Picture(Kind.HOME)
-        }.distinct()
+        // All that the walk can come to, what is seen soon first.
+        val kinds = listOf(tile.scene.kind, tile.coming.kind, Kind.WATER, Kind.HOME, Kind.TREE, Kind.PINES, Kind.LANTERN) + when (mode) {
+            WalkMode.Wander -> emptyList()
+            WalkMode.Honor -> listOf(Kind.GATE)
+            WalkMode.Seek -> listOf(Kind.CLEARING)
+        }
+        val pictures = kinds.distinct().flatMap { if (it == Kind.CLEARING) listOf(Picture(it), Picture(it, isMisty = true)) else listOf(Picture(it)) }
         val papers = shelf.look?.papers ?: return
         if (papers.all { paper -> pictures.all { shelf.scene(it, paper, light, walk).exists() } }) return
         // Whoever paints may have been gone, or was saving the battery.
@@ -87,7 +83,7 @@ internal class InkScrollKeeper(
         asked = pictures
         askedIn = light
         askedAt = now()
-        order(InkScrollOrder(walk, light, place?.let { it.latitude < 0 }, pictures))
+        order(InkScrollOrder(walk, light, (place?.latitude ?: lastPlace()?.latitude)?.let { it < 0 }, pictures))
     }
 
     companion object {

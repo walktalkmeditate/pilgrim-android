@@ -159,6 +159,7 @@ class InkHomecomingTest {
         val info = context.packageManager.getReceiverInfo(android.content.ComponentName(context, InkScrollReceiver::class.java), 0)
         assertEquals(context.packageName, info.processName)
         assertFalse(info.exported)
+        assertTrue("whoever tells of a finished walk waits behind it", InkScrollReceiver.HOLD_PROCESS_MS <= 10_000)
     }
 
     private companion object {

@@ -7,11 +7,19 @@ import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,6 +40,7 @@ import org.walktalkmeditate.pilgrim.domain.LocationPoint
 import org.walktalkmeditate.pilgrim.domain.WalkMode
 
 /** `UnitTests/Ink/InkTileKeeperTests.swift`, for both halves: who orders the pictures, and who paints them. */
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class InkScrollKeeperTest {
@@ -43,6 +52,7 @@ class InkScrollKeeperTest {
     private val orders = mutableListOf<InkScrollOrder>()
     private var now = Instant.parse("2026-06-20T12:00:00Z")
     private var isSaving = false
+    private var lastPlace: InkHomeKeeper.Place? = null
     private val place = LocationPoint(timestamp = 0, latitude = 43.0, longitude = 0.0)
 
     @Before
@@ -66,7 +76,7 @@ class InkScrollKeeperTest {
         }
     }
 
-    private fun keeper(walk: Long = WALK, mode: WalkMode = WalkMode.Wander) = InkScrollKeeper(walk, mode, shelf, order = { orders += it }, now = { now }, zone = ZoneOffset.UTC)
+    private fun keeper(walk: Long = WALK, mode: WalkMode = WalkMode.Wander) = InkScrollKeeper(walk, mode, shelf, order = { orders += it }, now = { now }, zone = ZoneOffset.UTC, lastPlace = { lastPlace })
 
     private fun InkScrollKeeper.next(meters: Int, isMeditating: Boolean = false) = next(meters.toDouble(), isMeditating, isSpeaking = false, seek = null, honor = null, place = place)
 
@@ -97,11 +107,80 @@ class InkScrollKeeperTest {
         keeper.next(200)
         assertEquals("nothing is ordered twice", emptyList<InkScrollOrder>(), orders)
         now += Duration.ofHours(11)
-        val tile = keeper.next(300)
+        val tile = keeper.next(1300)
+        val kinds = orders.single().pictures.map { it.kind }
+        assertEquals("what is seen soon comes first", listOf(tile.scene.kind, tile.coming.kind, Kind.WATER, Kind.HOME).distinct(), kinds.take(4).let { first -> if (Kind.WATER in listOf(tile.scene.kind, tile.coming.kind)) first.take(3) else first })
         paint()
         assertEquals(InkHomeLight.NIGHT, tile.light)
-        for (kind in listOf(tile.scene.kind, tile.coming.kind, Kind.WATER, Kind.HOME)) assertTrue("$kind", isThere(kind, InkHomeLight.NIGHT))
-        assertTrue("not all of them again", painted.size - before < before)
+        for (kind in ORDINARY) assertTrue("$kind", isThere(kind, InkHomeLight.NIGHT))
+        assertEquals("all of the walk again", before, painted.size - before)
+    }
+
+    @Test
+    fun `in every light a Seek has its clearing and an Honor walk its gate`() {
+        for ((mode, own) in listOf(WalkMode.Seek to listOf(Picture(Kind.CLEARING), Picture(Kind.CLEARING, isMisty = true)), WalkMode.Honor to listOf(Picture(Kind.GATE)))) {
+            val keeper = keeper(mode = mode)
+            repeat(3) {
+                orders.clear()
+                keeper.next(100)
+                assertEquals(ORDINARY.map { Picture(it) }.toSet() + own, orders.single().pictures.toSet())
+                now += Duration.ofHours(8)
+            }
+        }
+    }
+
+    @Test
+    fun `until the first fix the sun is that of the last walk`() {
+        now = Instant.parse("2026-06-20T19:15:00Z")
+        fun light() = keeper().next(0.0, isMeditating = false, isSpeaking = false, seek = null, honor = null, place = null).light
+        assertEquals("by the clock alone it would be dark", InkHomeLight.LATE, light())
+        assertNull(orders.last().isSouthern)
+        lastPlace = InkHomeKeeper.Place(43.0, 0.0)
+        assertEquals(keeper().next(0).light, light())
+        assertTrue(light() in listOf(InkHomeLight.LOW, InkHomeLight.DUSK))
+        assertEquals("and so is the half of the earth", false, orders.last().isSouthern)
+    }
+
+    @Test
+    fun `an order that may not be painted now does not stop the one before`() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val begun = CompletableDeferred<Unit>()
+        val brush = InkScrollBrush(shelf, scope, isSaving = { isSaving }, isDark = { false }, isSouthern = { false }, now = { now }) { scene, isWanted ->
+            begun.complete(Unit)
+            runBlocking { gate.await() }
+            painted += scene
+            if (isWanted()) Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888) else null
+        }
+        val one = brush.order(InkScrollOrder(WALK, InkHomeLight.NOON, false, listOf(Picture(Kind.HOME))))
+        begun.await()
+        isSaving = true
+        val two = brush.order(InkScrollOrder(WALK, InkHomeLight.LOW, false, listOf(Picture(Kind.TREE))))
+        gate.complete(Unit)
+        joinAll(one, two)
+        assertTrue(isThere(Kind.HOME, InkHomeLight.NOON))
+        assertFalse(isThere(Kind.TREE, InkHomeLight.LOW))
+    }
+
+    // The settings
+
+    /** What was read last is not known yet when the process begins. */
+    @Test
+    fun `what the settings say for a moment is not written down`() = runTest {
+        val real = InkScrollShelf.Look(InkPaper.CONSTELLATION, InkPaper.CONSTELLATION, isImperial = true)
+        val looks = MutableStateFlow<InkScrollShelf.Look?>(null)
+        val following = backgroundScope.launch { shelf.follow(looks) }
+        runCurrent()
+        looks.value = InkScrollShelf.Look(InkPaper.LIGHT, InkPaper.LIGHT)
+        advanceTimeBy(100)
+        looks.value = real
+        runCurrent()
+        assertEquals("as it was before", InkScrollShelf.Look(InkPaper.LIGHT, InkPaper.DARK), shelf.look)
+        advanceTimeBy(1000)
+        assertEquals(real, shelf.look)
+        looks.value = null
+        advanceTimeBy(1000)
+        assertFalse(shelf.isOn)
+        following.cancel()
     }
 
     @Test
@@ -217,5 +296,6 @@ class InkScrollKeeperTest {
 
     private companion object {
         const val WALK = 1_798_000_000_123L
+        val ORDINARY = listOf(Kind.HOME, Kind.TREE, Kind.WATER, Kind.PINES, Kind.LANTERN)
     }
 }

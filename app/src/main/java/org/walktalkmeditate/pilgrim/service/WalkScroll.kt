@@ -16,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withTimeoutOrNull
 import org.walktalkmeditate.pilgrim.R
+import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
 import org.walktalkmeditate.pilgrim.core.ink.InkScrollKeeper
 import org.walktalkmeditate.pilgrim.core.ink.InkScrollOrder
 import org.walktalkmeditate.pilgrim.core.ink.InkScrollPicture
@@ -33,6 +34,7 @@ import org.walktalkmeditate.pilgrim.walk.honor.HonorGlanceState
 internal class WalkScroll(
     private val shelf: InkScrollShelf, private val order: (InkScrollOrder) -> Unit,
     dispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1), private val now: () -> Instant = Instant::now,
+    private val lastPlace: () -> InkHomeKeeper.Place? = { null },
 ) {
     data class Update(
         val walk: WalkAccumulator, val isMeditating: Boolean, val isSpeaking: Boolean, val seek: SeekGlanceState?, val honor: HonorGlanceState?,
@@ -66,7 +68,7 @@ internal class WalkScroll(
 
     private fun draw(update: Update): WalkScene? {
         val walk = update.walk
-        val keeper = keeper?.takeIf { it.walk == walk.startedAt } ?: InkScrollKeeper(walk.startedAt, walk.mode, shelf, order, now).also { keeper = it }
+        val keeper = keeper?.takeIf { it.walk == walk.startedAt } ?: InkScrollKeeper(walk.startedAt, walk.mode, shelf, order, now, lastPlace = lastPlace).also { keeper = it }
         val tile = keeper.next(walk.distanceMeters, update.isMeditating, update.isSpeaking, update.seek, update.honor, walk.lastLocation)
         val picture = InkScrollPicture.of(tile, keeper.walk, shelf, update.isDark) ?: return null
         last?.let { (seen, scene) -> if (seen == picture) return scene }
