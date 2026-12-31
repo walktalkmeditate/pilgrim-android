@@ -73,7 +73,7 @@ internal fun EmakiStage.paintDoorstep(door: InkPage.Door, page: InkPage) {
 }
 
 /** A small house under a deep roof, with the door open and light in it. */
-private fun EmakiStage.paintHouse(x: Double, y: Double, h: Double, isNight: Boolean) {
+internal fun EmakiStage.paintHouse(x: Double, y: Double, h: Double, isNight: Boolean) {
     val box = EmakiCanvas.Box(x - h * 1.3, y - h * 1.6, x + h * 1.3, y + h * 0.4)
     fun at(u: Double, v: Double) = EmakiPoint(x + u * h, y - v * h)
     if (isNight) paintVeil(x, y - h * 0.5, radiusX = h * 0.9, radiusY = h * 0.6, amount = 0.4)

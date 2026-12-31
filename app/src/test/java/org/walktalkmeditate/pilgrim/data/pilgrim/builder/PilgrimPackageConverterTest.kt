@@ -101,6 +101,21 @@ class PilgrimPackageConverterTest {
     }
 
     @Test
+    fun `a pause that began after the walk's end is left out`() {
+        val bundle = emptyBundle().copy(
+            walk = Walk(id = 1, uuid = UUID.randomUUID().toString(), startTimestamp = 1_000, endTimestamp = 40_000),
+            walkEvents = listOf(
+                WalkEvent(walkId = 1, timestamp = 20_000, eventType = WalkEventType.PAUSED),
+                WalkEvent(walkId = 1, timestamp = 30_000, eventType = WalkEventType.RESUMED),
+                WalkEvent(walkId = 1, timestamp = 50_000, eventType = WalkEventType.PAUSED),
+            ),
+        )
+        val walk = PilgrimPackageConverter.convert(bundle, includePhotos = false).walk
+        assertEquals(listOf(Instant.ofEpochMilli(20_000) to Instant.ofEpochMilli(30_000)), walk.pauses.map { it.startDate to it.endDate })
+        assertEquals(10.0, walk.stats.pauseDuration, 0.001)
+    }
+
+    @Test
     fun `pause pairing pairs each PAUSED with next RESUMED`() {
         val bundle = emptyBundle().copy(
             walk = Walk(id = 1, uuid = UUID.randomUUID().toString(), startTimestamp = 1_000, endTimestamp = 100_000),

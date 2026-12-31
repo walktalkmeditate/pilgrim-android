@@ -929,9 +929,10 @@ fun PilgrimNavHost(
                 // launchSingleTop is the dedup mechanism for any
                 // accidental concurrent navigate(ACTIVE_WALK) calls.
                 // Deep links always navigate with the Wander default —
-                // the mode arg only drives the pre-walk seek setup, and
-                // deep links target an already-running walk whose mode
-                // lives on the accumulator, not the nav arg.
+                // the mode arg only drives the pre-walk seek setup. The
+                // notification targets an already-running walk whose mode
+                // lives on the accumulator, not the nav arg, and the Quick
+                // Settings tile without a walk opens one ready to begin.
                 navController.navigate(
                     Routes.activeWalk(WalkMode.Wander),
                 ) {

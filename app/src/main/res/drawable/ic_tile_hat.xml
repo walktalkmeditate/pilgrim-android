@@ -1,0 +1,11 @@
+<!-- The walker's hat, as `InkHat` on iPhone (Pilgrim/Scenes/Ink/InkHomeView.swift). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="@android:color/white">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M1.5,15.9Q9.5,11.1 12,6.5Q14.5,11.1 22.5,15.9Q12,19 1.5,15.9Z" />
+</vector>

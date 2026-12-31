@@ -529,7 +529,8 @@ object PilgrimPackageConverter {
 
     private fun computePauses(events: List<WalkEvent>, walkEnd: Instant): List<PilgrimPause> {
         val pauses = pairPauses(events.sortedBy { it.timestamp })
-        val last = pauses.openSince?.let { ClosedPause(it, walkEnd.toEpochMilli()) }
+        // A walk recovered at its last fix can end before the pause it was left in began.
+        val last = pauses.openSince?.let { ClosedPause(it, walkEnd.toEpochMilli()) }?.takeIf { it.end >= it.start }
         return (pauses.closed + listOfNotNull(last)).map {
             PilgrimPause(
                 startDate = Instant.ofEpochMilli(it.start),

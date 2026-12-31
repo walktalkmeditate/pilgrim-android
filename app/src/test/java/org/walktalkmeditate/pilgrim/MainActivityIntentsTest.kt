@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -26,6 +27,7 @@ import org.walktalkmeditate.pilgrim.honor.HonorLinkRouter
 import org.walktalkmeditate.pilgrim.ui.navigation.Routes
 import org.walktalkmeditate.pilgrim.ui.navigation.honorLinkScreen
 import org.walktalkmeditate.pilgrim.widget.DeepLinkTarget
+import org.walktalkmeditate.pilgrim.widget.WalkTileService
 import org.walktalkmeditate.pilgrim.widget.asGlanceClick
 
 /**
@@ -87,6 +89,17 @@ class MainActivityIntentsTest {
 
             assertEquals(DeepLinkTarget.Home, receiveIntent(tap, restored = false, links = router(honorEnabled)).deepLink)
         }
+    }
+
+    /** After the process was killed the system hands over the intent it began with once more. */
+    @Test
+    fun `a tap that was taken opens nothing when the Activity is made again, and one that waits still does`() = runTest(dispatcher) {
+        for ((waiting, expected) in listOf(null to null, DeepLinkTarget.ActiveWalk to DeepLinkTarget.ActiveWalk)) {
+            val saved = Bundle().apply { keepWhetherTaken(waiting) }
+            val again = receiveIntent(WalkTileService.intent(context), restored = true, links = router(honorEnabled = true), isTaken = isTaken(saved))
+            assertEquals(expected, again.deepLink)
+        }
+        assertEquals(DeepLinkTarget.ActiveWalk, receiveIntent(WalkTileService.intent(context), restored = false, links = router(honorEnabled = true), isTaken = isTaken(null)).deepLink)
     }
 
     @Test
