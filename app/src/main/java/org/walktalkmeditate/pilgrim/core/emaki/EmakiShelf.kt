@@ -18,6 +18,8 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import org.walktalkmeditate.pilgrim.core.ink.InkHomeScene
+import org.walktalkmeditate.pilgrim.core.ink.InkHomeShelf
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPainter
 import org.walktalkmeditate.pilgrim.core.threads.LunationCalendar
@@ -31,7 +33,12 @@ import org.walktalkmeditate.pilgrim.core.threads.LunationCalendar
  * has no way to delete every walk at once, so there is no way to forget
  * everything either.
  */
-class EmakiShelf internal constructor(internal val folder: File, private val ledgerFile: EmakiLedgerFile) {
+class EmakiShelf internal constructor(
+    internal val folder: File,
+    private val ledgerFile: EmakiLedgerFile,
+    /** The home screen shows the same routes. */
+    internal val home: InkHomeShelf? = null,
+) {
     private val lock = Any()
 
     @Volatile
@@ -142,6 +149,14 @@ class EmakiShelf internal constructor(internal val folder: File, private val led
         return file.takeIf { write(png, it, edition) }
     }
 
+    // The home screen
+
+    /** Does [work] unless something was forgotten since [edition]. What it leaves there could still show it. */
+    internal fun atHome(edition: Int, work: (InkHomeShelf) -> Unit): Boolean = synchronized(lock) {
+        val home = home?.takeIf { edition == forgettings } ?: return false
+        attempt { work(home) }
+    }
+
     // Ledger
 
     internal fun ledger(): EmakiLedger = ledgerFile.read()
@@ -173,6 +188,7 @@ class EmakiShelf internal constructor(internal val folder: File, private val led
             remove(File(folder, SHARED))
             // One page can show walks of several moons, and without a walk the land above it lies elsewhere.
             remove(pagesFolder)
+            home?.forget()
             forgetting.value = forgettings
         }
     }
@@ -218,6 +234,9 @@ class EmakiShelf internal constructor(internal val folder: File, private val led
 
         /** Changes with anything that would change the page. */
         fun key(page: InkPage): String? = key(InkPage.serializer(), page, InkPainter.BRUSH)
+
+        /** Changes with anything that would change the land on the home screen. */
+        internal fun key(land: InkHomeScene.Land): String? = key(InkHomeScene.Land.serializer(), land, InkPainter.BRUSH)
 
         private fun <T> key(serializer: KSerializer<T>, value: T, brush: Int): String? {
             val text = try {

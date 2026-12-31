@@ -7,7 +7,7 @@ import androidx.glance.appwidget.GlanceAppWidgetReceiver
 /**
  * AppWidget receiver bound to [PilgrimWidget]. Intentionally NOT
  * `@AndroidEntryPoint` — the receiver injects nothing, and the widget
- * composable resolves its dependencies via [WidgetEntryPoint] at
+ * widget resolves its dependencies via [InkHomeEntryPoint] at
  * compose time.
  */
 class PilgrimWidgetReceiver : GlanceAppWidgetReceiver() {

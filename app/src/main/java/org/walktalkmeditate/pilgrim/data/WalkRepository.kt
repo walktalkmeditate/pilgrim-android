@@ -71,19 +71,13 @@ open class WalkRepository @Inject constructor(
 ) {
     fun observeAllWalks(): Flow<List<Walk>> = walkDao.observeAll()
 
+    /** Where the latest walk began that is over and still has a route. */
+    suspend fun lastStart(): RouteDataSample? =
+        allWalks().filter { it.endTimestamp != null }.sortedByDescending { it.startTimestamp }.firstNotNullOfOrNull { firstLocationSampleFor(it.id) }
+
     suspend fun allWalks(): List<Walk> = walkDao.getAll()
 
     suspend fun mostRecentFinishedWalk(): Walk? = walkDao.getMostRecentFinished()
-
-    /**
-     * The N most-recent finished walks, ordered by end_timestamp
-     * descending. Used by the home-screen widget refresh worker to
-     * find the most recent walk that meets a reportable threshold —
-     * skipping accidental sub-minute walks that would otherwise
-     * tombstone an earlier valid record.
-     */
-    suspend fun recentFinishedWalks(limit: Int): List<Walk> =
-        walkDao.getRecentFinished(limit)
 
     /**
      * Walks finished BEFORE [currentStart], DESC by end time, capped

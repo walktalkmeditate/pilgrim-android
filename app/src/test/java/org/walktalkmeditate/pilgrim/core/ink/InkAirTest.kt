@@ -4,7 +4,9 @@ package org.walktalkmeditate.pilgrim.core.ink
 import android.app.Application
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,6 +16,7 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiBook
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiLedger
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWishes
+import org.walktalkmeditate.pilgrim.domain.WalkMode
 
 /** `UnitTests/Ink/InkAirTests.swift` */
 @RunWith(RobolectricTestRunner::class)
@@ -31,6 +34,31 @@ class InkAirTest {
         assertEquals(InkAir.LEAVES, InkAir.of(300.0, false))
         assertNull(InkAir.of(66.0, false))
         assertNull(InkAir.of(257.0, true))
+    }
+
+    @Test
+    fun `on Path the weather of the last walk goes before the season`() {
+        fun today(day: Double, sun: Double, weather: InkToday.Weather? = null, paper: InkPaper = InkPaper.LIGHT) = InkToday(
+            paper, WalkMode.Wander, InkToday.Room(1000.0, 2174.0, 0.0), day, sun, InkToday.Moon(0.0, true), null, emptyList(), 0.0, emptyList(), weather,
+        )
+        assertEquals(InkAir.DRAGONFLIES, today(200.0, 40.0).air)
+        assertEquals(InkAir.FIREFLIES, today(200.0, -20.0).air)
+        assertEquals("on dark paper it is night all day", InkAir.FIREFLIES, today(200.0, 40.0, paper = InkPaper.DARK).air)
+        assertEquals(InkAir.RAIN, today(200.0, 40.0, InkToday.Weather.RAIN).air)
+        assertEquals(InkAir.SNOW, today(66.0, 40.0, InkToday.Weather.SNOW).air)
+        assertEquals("mist is painted and does not fall", InkAir.LEAVES, today(300.0, 40.0, InkToday.Weather.MIST).air)
+        assertNull(today(66.0, 40.0).air)
+    }
+
+    /** The wallpaper draws many of them thirty times a second. */
+    @Test
+    fun `one mote can be asked again and again`() {
+        val mote = InkAir.Mote()
+        assertSame(mote, InkAir.SNOW.mote(3, 12.0, 0.0, height, mote))
+        assertEquals(InkAir.SNOW.mote(3, 12.0, 0.0, height).y, mote.y, 0.0)
+        val before = mote.y
+        InkAir.SNOW.mote(3, 13.0, 0.0, height, mote)
+        assertNotEquals(before, mote.y, 0.0)
     }
 
     /** After hours, too, and wherever on the land. */

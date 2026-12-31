@@ -77,11 +77,16 @@ internal data class InkToday(
      * @property stand where the walker stands, above the choices.
      * @property foot the lower edge of the screen.
      * @property clock how far down the clock reaches.
+     * @property moon where the middle of the moon is, for a page with another sky than the screen has.
+     * @property hasChoices whether the trail goes into mist below, so that the choices can be read.
      */
-    data class Room(val stand: Double, val foot: Double, val clock: Double)
+    data class Room(val stand: Double, val foot: Double, val clock: Double, val moon: Double? = null, val hasChoices: Boolean = true)
 
-    /** @property lit how much of it is lit, from 0 to 1. */
-    data class Moon(val lit: Double, val isRightSide: Boolean)
+    /**
+     * @property lit how much of it is lit, from 0 to 1.
+     * @property isHidden where another moon is already in the picture.
+     */
+    data class Moon(val lit: Double, val isRightSide: Boolean, val isHidden: Boolean = false)
 
     data class Mark(val trace: InkTrace, val seed: Int)
 
@@ -92,7 +97,7 @@ internal data class InkToday(
     val scale: Double = clamp(horizon / 1130, 0.62, 1.0)
     val moonRadius: Double = 92 * max(0.8, scale)
     val moonX: Double get() = 742.0
-    val moonY: Double = max(room.clock + moonRadius + 30, horizon * 0.35)
+    val moonY: Double = room.moon ?: max(room.clock + moonRadius + 30, horizon * 0.35)
 
     /** Where the newest walk's land begins. */
     val landTop: Double get() = room.foot + room.clock
@@ -114,6 +119,17 @@ internal data class InkToday(
     /** Where the sky is dark, words over it are light on every paper. */
     val isDarkAbove: Boolean get() = paper != InkPaper.LIGHT || sunElevation < -3
     val isDarkBelow: Boolean get() = paper != InkPaper.LIGHT || night > 0.4
+
+    /** Whether whatever flies is out by night. */
+    val isDarkInAir: Boolean get() = paper != InkPaper.LIGHT || night > 0.5
+
+    /** The weather of the last walk goes before the season. */
+    val air: InkAir?
+        get() = when (weather) {
+            Weather.RAIN -> InkAir.RAIN
+            Weather.SNOW -> InkAir.SNOW
+            Weather.MIST, null -> InkAir.of(dayOfYear, isDarkInAir)
+        }
 
     /** Where the trail comes into sight, and whoever is on it now. */
     val farthest: EmakiPoint get() = EmakiPoint(trail(trailStart), trailStart - 5)
@@ -155,17 +171,16 @@ internal data class InkToday(
             zone: ZoneId = ZoneId.systemDefault(),
         ): InkToday {
             val lunation = LunationCalendar.lunationContaining(now)
-            val phase = MoonCalc.moonPhase(now)
             val last = roll?.book?.walks?.lastOrNull { it.latitude != null }
             val isSouthern = if (land?.moons.isNullOrEmpty()) roll?.book?.wishes?.hemisphere == Hemisphere.Southern else land!!.isSouthern
-            val moon = land?.moons?.lastOrNull()?.index
-            val here = land?.places?.filter { it.moon == moon }.orEmpty()
+            val latest = land?.moons?.lastOrNull()?.index
+            val here = land?.places?.filter { it.moon == latest }.orEmpty()
             return InkToday(
                 paper = paper, mode = mode, room = room,
                 dayOfYear = EmakiAlmanac.dayOfYear(lunation, isSouthern),
                 // In steps, or it would be another painting every minute.
                 sunElevation = (sun(now, last, zone) / 2).roundToInt() * 2.0,
-                moon = Moon(lit = (phase.illumination * 20).roundToInt() / 20.0, isRightSide = (phase.ageInDays < SYNODIC_DAYS / 2) != isSouthern),
+                moon = moon(now, isSouthern),
                 water = here.filter { it.hasWater }.maxByOrNull { it.walk.km }?.let { roll?.book?.painted(it.walk, 0, 12.0) { null } },
                 marks = here.asReversed().mapNotNull { place -> place.trace?.let { Mark(it, InkLand.seed(place.walk)) } }.take(2),
                 landHeight = land?.height ?: 0.0, passes = land?.lastPasses.orEmpty(),
@@ -173,16 +188,20 @@ internal data class InkToday(
             )
         }
 
-        private const val SYNODIC_DAYS = 29.53058770576
+        /** Tonight's, in steps for the same reason as the sun. */
+        fun moon(now: Instant, isSouthern: Boolean): Moon {
+            val phase = MoonCalc.moonPhase(now)
+            return Moon(lit = (phase.illumination * 20).roundToInt() / 20.0, isRightSide = (phase.ageInDays < MoonCalc.SYNODIC_DAYS / 2) != isSouthern)
+        }
 
         /**
          * Where the last walk was, or by the clock when no walk has a place.
          * After a journey the last walk may be on the other side of the
          * world, and then its season holds but the hour is the phone's.
          */
-        fun sun(now: Instant, last: EmakiWalk?, zone: ZoneId = ZoneId.systemDefault()): Double {
-            val latitude = last?.latitude
-            val longitude = last?.longitude
+        fun sun(now: Instant, last: EmakiWalk?, zone: ZoneId = ZoneId.systemDefault()): Double = sun(now, last?.latitude, last?.longitude, zone)
+
+        fun sun(now: Instant, latitude: Double?, longitude: Double?, zone: ZoneId): Double {
             if (latitude == null || longitude == null) return EmakiAlmanac.sunByClock(now, zone)
             val clock = zone.rules.getStandardOffset(now).totalSeconds / 240.0
             val apart = abs((longitude - clock + 540) % 360 - 180)

@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import androidx.core.content.edit
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -75,6 +76,13 @@ class WalkTrackingWatchdog @Inject constructor(
         }
     }
 
+    /** When the tracker was last found alive, by the clock. A walk that rests leaves no other sign. */
+    var lastSeenAlive: Long
+        get() = notes().getLong(KEY_SEEN, 0)
+        set(value) = notes().edit { putLong(KEY_SEEN, value) }
+
+    private fun notes() = context.getSharedPreferences(TAG, Context.MODE_PRIVATE)
+
     private fun pendingIntent(): PendingIntent {
         val intent = Intent(context, WatchdogReceiver::class.java).apply {
             action = ACTION_WATCHDOG_CHECK
@@ -92,6 +100,7 @@ class WalkTrackingWatchdog @Inject constructor(
             "org.walktalkmeditate.pilgrim.walk.WalkTrackingWatchdog.CHECK"
         private const val TAG = "WalkTrackingWatchdog"
         private const val REQUEST_CODE = 1001
+        private const val KEY_SEEN = "last_seen_alive"
 
         /**
          * Check interval. 5 min is above the OS-enforced ~9 min

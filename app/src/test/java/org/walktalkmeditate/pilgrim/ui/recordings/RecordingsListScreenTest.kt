@@ -201,6 +201,10 @@ class RecordingsListScreenTest {
             }
         }
 
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithText("Recording 1").fetchSemanticsNodes().isNotEmpty()
+        }
+
         // The recording is the first (and only) one in its section.
         composeRule.onNodeWithText("Recording 1").assertIsDisplayed()
         // Section subtitle: durationMillis = 5_000 → "0:05".

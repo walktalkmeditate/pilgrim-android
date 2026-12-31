@@ -165,6 +165,7 @@ internal fun InkWorldScreen(
     }
     LifecycleResumeEffect(journal) {
         journal.resume()
+        viewModel.path.resume()
         onPauseOrDispose {
             journal.rest()
             viewModel.path.rest()

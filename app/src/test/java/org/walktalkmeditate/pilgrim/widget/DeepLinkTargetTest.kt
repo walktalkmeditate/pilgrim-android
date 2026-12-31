@@ -80,7 +80,7 @@ class DeepLinkTargetTest {
     // Glance gives every click its own data, with no action: a widget tap is never a link.
     @Test
     fun `parse reads a Last Walk widget tap through the data Glance gives it`() {
-        val tap = widgetClickIntent(context, lastWalk(42L)).asGlanceClick()
+        val tap = lastWalkTap(42L)
 
         assertEquals("glance-action", tap.data?.scheme)
         assertEquals(DeepLinkTarget.WalkSummary(42L), DeepLinkTarget.parse(tap))
@@ -88,13 +88,28 @@ class DeepLinkTargetTest {
 
     @Test
     fun `parse reads an Empty widget tap through the data Glance gives it`() {
-        val tap = widgetClickIntent(context, WidgetState.Empty).asGlanceClick()
+        val tap = emptyTap()
 
         assertEquals(DeepLinkTarget.Home, DeepLinkTarget.parse(tap))
     }
 
+    @Test
+    fun `a painted widget leads to Path and its lantern to the walk`() {
+        assertEquals(DeepLinkTarget.Path, DeepLinkTarget.parse(inkHomeIntent(context, walk = null).asGlanceClick()))
+        assertEquals(DeepLinkTarget.Remembered("a-walk"), DeepLinkTarget.parse(inkHomeIntent(context, walk = "a-walk").asGlanceClick()))
+    }
+
+    @Test
+    fun `a lantern without its walk leads to Path`() {
+        val intent = Intent().putExtra(DeepLinkTarget.EXTRA_DEEP_LINK, DeepLinkTarget.DEEP_LINK_REMEMBERED)
+        assertEquals(DeepLinkTarget.Path, DeepLinkTarget.parse(intent))
+    }
+
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    private fun lastWalk(walkId: Long) =
-        WidgetState.LastWalk(walkId = walkId, endTimestampMs = 0L, distanceMeters = 1_000.0, activeDurationMs = 600_000L)
+    /** A tap on the widget of a version before 2.3, which stays in place until it is drawn again. */
+    private fun lastWalkTap(walkId: Long) = Intent().putExtra(DeepLinkTarget.EXTRA_DEEP_LINK, DeepLinkTarget.DEEP_LINK_WALK_SUMMARY)
+        .putExtra(DeepLinkTarget.EXTRA_WALK_ID, walkId).asGlanceClick()
+
+    private fun emptyTap() = Intent().putExtra(DeepLinkTarget.EXTRA_DEEP_LINK, DeepLinkTarget.DEEP_LINK_HOME).asGlanceClick()
 }

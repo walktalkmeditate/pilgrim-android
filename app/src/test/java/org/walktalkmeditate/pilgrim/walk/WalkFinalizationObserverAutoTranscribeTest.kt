@@ -47,7 +47,6 @@ import org.walktalkmeditate.pilgrim.domain.WalkAccumulator
 import org.walktalkmeditate.pilgrim.domain.WalkState
 import org.walktalkmeditate.pilgrim.location.FakeLocationSource
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.HemisphereRepository
-import org.walktalkmeditate.pilgrim.widget.WidgetRefreshScheduler
 
 /**
  * Stage 10-D: tests the autoTranscribe gate added to
@@ -76,7 +75,6 @@ class WalkFinalizationObserverAutoTranscribeTest {
     private lateinit var collectiveScope: CoroutineScope
     private lateinit var fakeCollectiveService: FakeCollectiveCounterServiceForAutoTranscribe
     private lateinit var collectiveRepository: CollectiveRepository
-    private lateinit var widgetRefreshScheduler: NoopWidgetRefreshScheduler
     private lateinit var skipState: FakeAutoTranscriptionSkipState
     private lateinit var stateFlow: MutableStateFlow<WalkState>
     private lateinit var observerScope: CoroutineScope
@@ -123,7 +121,6 @@ class WalkFinalizationObserverAutoTranscribeTest {
             milestoneChecker = NoopMilestoneCheckerForAutoTranscribe,
             contributionLedger = ContributionLedger(FakePreferencesDataStore(), collectiveJson),
         )
-        widgetRefreshScheduler = NoopWidgetRefreshScheduler()
         skipState = FakeAutoTranscriptionSkipState()
 
         stateFlow = MutableStateFlow(WalkState.Idle)
@@ -163,7 +160,6 @@ class WalkFinalizationObserverAutoTranscribeTest {
             transcriptionScheduler = transcriptionScheduler,
             hemisphereRepository = hemisphereRepo,
             collectiveRepository = collectiveRepository,
-            widgetRefreshScheduler = widgetRefreshScheduler,
             voicePreferences = voicePrefs,
             walkMetricsCache = NoopWalkMetricsCache,
             autoTranscriptionSkipState = skipState,
@@ -225,7 +221,6 @@ class WalkFinalizationObserverAutoTranscribeTest {
             transcriptionScheduler = transcriptionScheduler,
             hemisphereRepository = hemisphereRepo,
             collectiveRepository = collectiveRepository,
-            widgetRefreshScheduler = widgetRefreshScheduler,
             voicePreferences = voicePrefs,
             walkMetricsCache = NoopWalkMetricsCache,
             autoTranscriptionSkipState = skipState,
@@ -293,11 +288,6 @@ class WalkFinalizationObserverAutoTranscribeTest {
         const val WAIT_FOR_GRACE_MS = 3_000L
         const val COLLECTOR_ATTACH_WAIT_MS = 300L
     }
-}
-
-private class NoopWidgetRefreshScheduler : WidgetRefreshScheduler {
-    override fun scheduleRefresh() = Unit
-    override fun scheduleMidnightRefresh() = Unit
 }
 
 private object NoopWalkMetricsCache : WalkMetricsCaching {

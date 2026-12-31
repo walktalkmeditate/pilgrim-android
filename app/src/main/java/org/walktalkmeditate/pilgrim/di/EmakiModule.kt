@@ -22,11 +22,14 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiReader
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiShelf
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWishes
+import org.walktalkmeditate.pilgrim.core.emaki.restsDuring
+import org.walktalkmeditate.pilgrim.core.ink.InkHomeShelf
 import org.walktalkmeditate.pilgrim.data.pilgrim.ArchivedWalkRegistry
 import org.walktalkmeditate.pilgrim.data.practice.PracticePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.share.CachedShareStore
 import org.walktalkmeditate.pilgrim.domain.isInProgress
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.HemisphereStore
+import org.walktalkmeditate.pilgrim.service.WalkTrackingService
 import org.walktalkmeditate.pilgrim.walk.WalkController
 
 @Module
@@ -35,8 +38,8 @@ internal object EmakiModule {
     /** The pictures can be painted again, so they live where Android may clear them. The ledger cannot. */
     @Provides
     @Singleton
-    fun provideShelf(@ApplicationContext context: Context): EmakiShelf =
-        EmakiShelf(File(context.cacheDir, EmakiShelf.FOLDER), EmakiLedgerFile(File(context.filesDir, EmakiLedgerFile.NAME)))
+    fun provideShelf(@ApplicationContext context: Context, home: InkHomeShelf): EmakiShelf =
+        EmakiShelf(File(context.cacheDir, EmakiShelf.FOLDER), EmakiLedgerFile(File(context.filesDir, EmakiLedgerFile.NAME)), home)
 
     @Provides
     @Singleton
@@ -59,14 +62,14 @@ internal object EmakiModule {
                 wishes = {
                     EmakiWishes(
                         zodiac = practice.zodiacSystem.value.takeIf { practice.celestialAwarenessEnabled.value },
-                        hemisphere = hemisphere.hemisphere.first(),
+                        hemisphere = hemisphere.known(),
                     )
                 },
                 presence = photos::presence,
                 colors = photos::colors,
                 paint = EmakiPainter::painting,
                 shared = { shares.observeAll().first().filterValues { !it.isExpiredAt() }.keys },
-                resting = walkController.state.map { it.isInProgress }
+                resting = restsDuring(walkController.state.map { it.isInProgress }) { WalkTrackingService.isExpected(context) }
                     .stateIn(CoroutineScope(Dispatchers.Default), SharingStarted.Eagerly, walkController.state.value.isInProgress),
             ),
         )

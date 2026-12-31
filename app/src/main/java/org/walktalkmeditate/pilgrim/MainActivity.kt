@@ -23,7 +23,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.walktalkmeditate.pilgrim.audio.model.WhisperModelDownloadScheduler
 import org.walktalkmeditate.pilgrim.data.appearance.AppearancePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.onboarding.OnboardingPreferencesRepository
@@ -39,7 +38,7 @@ import org.walktalkmeditate.pilgrim.honor.honorLinkOf
 import org.walktalkmeditate.pilgrim.honor.linkConsumed
 import org.walktalkmeditate.pilgrim.ui.navigation.PilgrimNavHost
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimTheme
-import org.walktalkmeditate.pilgrim.walk.WalkController
+import org.walktalkmeditate.pilgrim.walk.WalkRecovery
 import org.walktalkmeditate.pilgrim.widget.DeepLinkTarget
 
 @AndroidEntryPoint
@@ -53,7 +52,7 @@ class MainActivity : ComponentActivity() {
      */
     private val pendingDeepLink = mutableStateOf<DeepLinkTarget?>(null)
 
-    @Inject lateinit var walkController: WalkController
+    @Inject lateinit var walkRecovery: WalkRecovery
     @Inject lateinit var walkRecoveryRepository: WalkRecoveryRepository
     @Inject lateinit var appearancePreferences: AppearancePreferencesRepository
     @Inject lateinit var onboardingPreferences: OnboardingPreferencesRepository
@@ -71,6 +70,8 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var installReferrer: InstallReferrerHandoff
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Before anything here is built, as if it were still a part of the process's own start.
+        val isFirst = (application as? PilgrimApp)?.open() ?: false
         super.onCreate(savedInstanceState)
         if (movesToOwnTask(intent, isTaskRoot, releaseFlags.honor)) {
             // Finished first: CLEAR_TOP passes over a finishing instance, so the link reaches the one beneath.
@@ -92,22 +93,20 @@ class MainActivity : ComponentActivity() {
         receive(intent, restored = savedInstanceState != null)
         installReferrer.start()
         // iOS-parity recovery: catches the warm-launch-after-swipe case
-        // that `PilgrimApp.onCreate.recoverStaleWalks` misses. Application
-        // onCreate only fires on cold launch; if the user swipes the app
-        // away and the process is cached (FGS may keep it warm depending
-        // on the Android version + OEM), reopen is a warm launch — same
-        // process, same WalkController @Singleton state, no recovery hook
-        // unless we do it here.
+        // that `PilgrimApp.open` misses, which runs once per process. If
+        // the user swipes the app away and the process stays (the
+        // wallpaper keeps it, and the FGS may, depending on the Android
+        // version + OEM), reopen is a warm launch — same process, same
+        // WalkController @Singleton state, no recovery hook unless we do
+        // it here.
         //
         // savedInstanceState == null discriminates fresh-Activity-creation
         // (warm launch after task remove) from configuration changes
         // (rotation; savedInstanceState != null) and OS-preserved state.
-        // Idle controller state means recovery already ran via PilgrimApp
-        // (cold launch); skip. Active/Paused/Meditating means a walk was
-        // alive in-memory — by definition it persisted across the user's
-        // task-remove gesture, which iOS-parity says should END the walk.
-        if (savedInstanceState == null) {
-            recoverIfStaleActiveWalk()
+        // iOS-parity says that the task-remove gesture ENDS the walk,
+        // unless `:tracker` still records it or is on its way back.
+        if (savedInstanceState == null && !isFirst) {
+            walkRecovery.recover()
         }
         setContent {
             val appearanceMode by appearancePreferences.appearanceMode.collectAsStateWithLifecycle()
@@ -165,6 +164,7 @@ class MainActivity : ComponentActivity() {
                             val cleared = intent.apply {
                                 removeExtra(DeepLinkTarget.EXTRA_DEEP_LINK)
                                 removeExtra(DeepLinkTarget.EXTRA_WALK_ID)
+                                removeExtra(DeepLinkTarget.EXTRA_WALK_UUID)
                             }
                             setIntent(cleared)
                         },
@@ -213,40 +213,7 @@ class MainActivity : ComponentActivity() {
         pendingDeepLink.value = received.deepLink
     }
 
-    private fun recoverIfStaleActiveWalk() {
-        // CRITICAL gate: if WalkTrackingService FGS is still alive, the
-        // walk is genuinely in-progress in the `:tracker` process — the
-        // user came BACK to it (notification tap, launcher icon while
-        // in background). Do NOT finalize. Only finalize if FGS is
-        // gone, which signals the user-initiated swipe-from-recents
-        // path.
-        //
-        // Pre-:tracker-split versions also short-circuited on
-        // `walkController.state.value` being Idle/Finished. Under the
-        // split, UI's state derives from Room asynchronously and is
-        // not guaranteed to be settled by the time MainActivity.onCreate
-        // runs warm-launch recovery. Dropping the state-value gate
-        // makes recoverStaleWalks the authoritative scan; it's a single
-        // Room SELECT + 0-1 UPDATEs (a few ms) so the cost on a
-        // no-stale-walk warm launch is negligible.
-        if (org.walktalkmeditate.pilgrim.service.WalkTrackingService.isFgsAlive(this)) {
-            Log.i(TAG, "warm-launch recovery: FGS alive, NOT finalizing")
-            return
-        }
-        Log.i(TAG, "warm-launch recovery: FGS gone, scanning for stale walks")
-        try {
-            val recoveredId = runBlocking { walkController.recoverStaleWalks() }
-            if (recoveredId != null) {
-                walkRecoveryRepository.markRecoveredBlocking(recoveredId)
-                Log.i(TAG, "warm-launch recovery armed banner for walk=$recoveredId")
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "warm-launch recovery failed", t)
-        }
-    }
-
     private companion object {
-        const val TAG = "MainActivity"
         val modelDownloadEnsureRequested = AtomicBoolean(false)
     }
 }

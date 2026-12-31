@@ -64,6 +64,11 @@ class HemisphereRepositoryTest {
         assertEquals(Hemisphere.Northern, repo.hemisphere.value)
     }
 
+    @Test fun `whoever looks only once is told what is stored`() = runTest {
+        HemisphereRepository(dataStore, locationSource, scope).setOverride(Hemisphere.Southern)
+        assertEquals(Hemisphere.Southern, HemisphereRepository(dataStore, locationSource, scope).known())
+    }
+
     @Test fun `refresh is a no-op when no location is available`() = runTest {
         val repo = HemisphereRepository(dataStore, locationSource, scope)
         repo.refreshFromLocationIfNeeded()

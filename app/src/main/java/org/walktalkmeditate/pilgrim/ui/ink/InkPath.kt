@@ -60,6 +60,7 @@ internal class InkPath(
     private var room: InkToday.Room? = null
     private var paper: InkPaper? = null
     private var isClosed = false
+    private var isResting = false
     private var painted: InkToday? = null
     private var figures: Pair<InkPaper, Boolean>? = null
     private var work: Job? = null
@@ -70,7 +71,7 @@ internal class InkPath(
         scope.launch {
             // It may show the water of the walk that is gone.
             studio.shelf.forgotten.drop(1).collect {
-                rest()
+                stop()
                 wipe()
             }
         }
@@ -111,7 +112,7 @@ internal class InkPath(
         if (isClosed) return
         // Words for a dark painting could not be read on the light one.
         if (paper != null && paper != land.paper) {
-            rest()
+            stop()
             wipe()
         }
         paper = land.paper
@@ -127,6 +128,7 @@ internal class InkPath(
         val isLanternDue = state.value.remembered != null && state.value.lantern == null
         // After a walk only one choice is left, and the others are painted again.
         if (isSame && (work != null || state.value.images.size == WalkMode.entries.size && !isLanternDue)) return
+        if (isResting) return
         paint(today, isSame)
     }
 
@@ -144,7 +146,19 @@ internal class InkPath(
         mutable.update { it.copy(isSomeoneOut = isOut) }
     }
 
+    /** Somebody looks at the land again. */
+    fun resume() {
+        isResting = false
+        refresh()
+    }
+
+    /** Until [resume] nothing is painted, whatever changes in between. */
     fun rest() {
+        isResting = true
+        stop()
+    }
+
+    private fun stop() {
         if (work == null) return
         work?.cancel()
         work = null
@@ -154,14 +168,14 @@ internal class InkPath(
 
     /** While another screen lies over the land, only what will be seen first afterward. */
     fun shrink() {
-        rest()
+        stop()
         mutable.update { state -> state.copy(images = state.images.filterKeys { it == state.mode }) }
     }
 
     /** Ink is off. */
     fun close() {
         isClosed = true
-        rest()
+        stop()
         wipe()
         figures = null
         mutable.update { it.copy(here = emptyList(), below = emptyList(), lantern = null, remembered = null) }

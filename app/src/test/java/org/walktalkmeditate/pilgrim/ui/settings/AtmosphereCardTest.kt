@@ -2,6 +2,9 @@
 package org.walktalkmeditate.pilgrim.ui.settings
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.isToggleable
@@ -38,6 +41,24 @@ class AtmosphereCardTest {
         }
         composeRule.onNodeWithText("Appearance").assertIsDisplayed()
         composeRule.onNodeWithText("Dark").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Path on the home screen is offered only with Ink on`() {
+        var isInk by mutableStateOf(false)
+        var opened = 0
+        composeRule.setContent {
+            PilgrimTheme {
+                AtmosphereCard(
+                    currentMode = AppearanceMode.System, soundsEnabled = true, onSetSoundsEnabled = {}, onAction = {}, inkEnabled = isInk,
+                    onOpenHome = if (isInk) ({ opened += 1 }) else null,
+                )
+            }
+        }
+        composeRule.onNodeWithText("Path on your home screen").assertDoesNotExist()
+        isInk = true
+        composeRule.onNodeWithText("Path on your home screen").performClick()
+        composeRule.runOnIdle { assertEquals(1, opened) }
     }
 
     @Test

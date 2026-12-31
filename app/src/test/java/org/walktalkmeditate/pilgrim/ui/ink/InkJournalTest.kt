@@ -197,4 +197,38 @@ class InkJournalTest {
         }
         assertTrue(journal.pages.size >= 2)
     }
+
+    /** The home screen has the walks read on any page of the app, and in the moment it comes to the front. */
+    @Test
+    fun `while nobody looks it is read and not painted`() = test { journal ->
+        val last = journal.count - 1
+        journal.show(last..last)
+        until { fakes.pages.isNotEmpty() }
+        journal.rest()
+        delay(100)
+        val before = fakes.pages.size
+        fakes.walks = fakes.walks.dropLast(1)
+        journal.open(now)
+        journal.use(InkPaper.DARK)
+        journal.show(last - 1..last)
+        delay(200)
+        assertEquals(before, fakes.pages.size)
+        journal.resume()
+        until { fakes.pages.size > before }
+    }
+
+    @Test
+    fun `it does not matter whether it is read or looked at first`() = test { journal ->
+        val last = journal.count - 1
+        journal.show(last..last)
+        until { journal.pages.isNotEmpty() }
+        journal.rest()
+        fakes.walks = fakes.walks.dropLast(1)
+        fakes.readingTimes = mapOf(fakes.readings + 1 to 50L)
+        coroutineScope {
+            launch { journal.open(now) }
+            launch { journal.resume() }
+        }
+        until { journal.pages.containsAll(listOf(journal.count - 1, journal.count - 2)) }
+    }
 }

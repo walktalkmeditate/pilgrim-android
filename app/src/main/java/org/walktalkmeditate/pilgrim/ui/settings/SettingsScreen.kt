@@ -65,6 +65,7 @@ import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
 import org.walktalkmeditate.pilgrim.ui.ink.ClockColor
 import org.walktalkmeditate.pilgrim.ui.ink.INK_TOP_WORDS
 import org.walktalkmeditate.pilgrim.ui.ink.InkSettingsTop
+import org.walktalkmeditate.pilgrim.ui.ink.InkHomeGuide
 import org.walktalkmeditate.pilgrim.ui.ink.InkSwitchViewModel
 import org.walktalkmeditate.pilgrim.ui.ink.InkThemes
 import org.walktalkmeditate.pilgrim.ui.ink.InkViewsViewModel
@@ -166,6 +167,7 @@ internal fun SettingsScreen(
         inkViewsViewModel.keep()
         onDispose { inkViewsViewModel.letGo() }
     }
+    var isHomeShown by rememberSaveable { mutableStateOf(false) }
     val inkSwitch = LocalInkSwitch.current
     val isStill = LocalReduceMotion.current
     var inkSwitchPlace by remember { mutableStateOf(Offset.Zero) }
@@ -295,6 +297,7 @@ internal fun SettingsScreen(
                     },
                     onPlaceInkSwitch = { inkSwitchPlace = it },
                     themes = if (isInk) ({ InkThemes(views, appearanceMode, viewModel::setAppearanceMode) }) else null,
+                    onOpenHome = if (isInk) ({ isHomeShown = true }) else null,
                 )
             }
             item {
@@ -399,6 +402,8 @@ internal fun SettingsScreen(
             )
         }
     }
+
+    if (isHomeShown && isInk) InkHomeGuide(paper, onDismiss = { isHomeShown = false })
 
     if (showModelDownloadSheet) {
         ModelDownloadSheet(

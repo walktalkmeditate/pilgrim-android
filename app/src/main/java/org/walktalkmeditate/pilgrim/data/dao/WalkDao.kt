@@ -151,12 +151,6 @@ interface WalkDao {
     )
     suspend fun getMostRecentFinished(): Walk?
 
-    @Query(
-        "SELECT * FROM walks WHERE end_timestamp IS NOT NULL " +
-            "ORDER BY end_timestamp DESC, id DESC LIMIT :limit",
-    )
-    suspend fun getRecentFinished(limit: Int): List<Walk>
-
     /**
      * Walks finished BEFORE the given start timestamp, capped to
      * [limit] most recent (DESC by end time). Used by Walk Summary's

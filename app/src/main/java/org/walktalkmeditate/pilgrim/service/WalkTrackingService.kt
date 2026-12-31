@@ -313,7 +313,11 @@ class WalkTrackingService : Service() {
         // (redelivered) start intent. The Idle notification is acceptable
         // for the sub-second window before restore + the first real
         // state emission re-render it.
-        promoteToForeground(buildNotification(controller.state.value))
+        if (!promoteToForeground(buildNotification(controller.state.value))) {
+            Log.w(TAG, "startTracking aborted: the location is not to be had from the background")
+            stopSelf()
+            return
+        }
 
         locationJob = scope.launch {
             // Three paths land here, all distinguished by Room state +
@@ -753,21 +757,34 @@ class WalkTrackingService : Service() {
         return fineGranted && notifyGranted
     }
 
-    private fun promoteToForeground(notification: Notification) {
+    /**
+     * False when nobody may record from here. From API 34 on the system
+     * refuses the location to a service that an alarm has started while the
+     * app is not on the screen. Then it still has to be told that the
+     * service is there, or it ends the process with an error of its own.
+     */
+    private fun promoteToForeground(notification: Notification): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             // location keeps the process alive; mediaPlayback covers the
             // background whisper / soundscape / voice-guide audio that
             // plays with the screen locked (see AndroidManifest comment +
             // BackgroundWhisperAutoPlayer).
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            )
+            try {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                )
+            } catch (e: SecurityException) {
+                Log.w(TAG, "startForeground refused", e)
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                return false
+            }
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        return true
     }
 
     private fun createNotificationChannel() {
@@ -1009,14 +1026,31 @@ class WalkTrackingService : Service() {
          * the list always contains the caller's services regardless
          * of the limit.
          */
-        fun isFgsAlive(context: android.content.Context): Boolean {
+        fun isFgsAlive(context: android.content.Context): Boolean = isListed(context) { it.foreground }
+
+        /**
+         * Whether the tracker records or may be about to. The system
+         * lists a service it killed and will start again with the time of
+         * its restart, and one that has been started (redelivered, or
+         * revived by [org.walktalkmeditate.pilgrim.walk.WatchdogReceiver])
+         * before it reaches the foreground. Its walk is still unfinished in
+         * Room then, and whoever ends it takes the walk away from the
+         * tracker that is coming back for it.
+         */
+        fun isExpected(context: android.content.Context): Boolean =
+            isListed(context) { it.foreground || it.started || it.restarting != 0L }
+
+        private fun isListed(
+            context: android.content.Context,
+            isWanted: (android.app.ActivityManager.RunningServiceInfo) -> Boolean,
+        ): Boolean {
             val am = context.getSystemService(android.app.ActivityManager::class.java)
                 ?: return false
             val name = WalkTrackingService::class.java.name
             return try {
                 @Suppress("DEPRECATION")
                 am.getRunningServices(Int.MAX_VALUE)
-                    .any { it.service.className == name && it.foreground }
+                    .any { it.service.className == name && isWanted(it) }
             } catch (t: Throwable) {
                 // ActivityManager can throw on some hardened ROMs.
                 // Fall back to the conservative answer (assume FGS
@@ -1026,7 +1060,7 @@ class WalkTrackingService : Service() {
                 // — far less harmful than tombstoning a live walk.
                 android.util.Log.w(
                     "WalkTrackingService",
-                    "isFgsAlive: ActivityManager query failed, assuming alive",
+                    "ActivityManager query failed, assuming the tracker is alive",
                     t,
                 )
                 true

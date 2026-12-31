@@ -8,8 +8,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.walktalkmeditate.pilgrim.ui.goshuin.GoshuinShareRenderer
-import org.walktalkmeditate.pilgrim.widget.fogDark as widgetFogDark
-import org.walktalkmeditate.pilgrim.widget.fogLight as widgetFogLight
 
 /**
  * AF68 regression guard: the `fog` secondary-text token must clear a WCAG
@@ -66,13 +64,9 @@ class FogContrastTest {
     }
 
     @Test
-    fun `the off-palette fog copies stay in sync with the token`() {
-        // Glance can't read the Compose palette and the seal-share renderer is a
-        // standalone bitmap, so each keeps its own fog copy. Pin them to the
-        // palette so a future sync can't silently miss one.
-        assertEquals(PilgrimPaletteLight.fog.toArgb(), widgetFogLight.toArgb())
-        assertEquals(PilgrimPaletteDark.fog.toArgb(), widgetFogDark.toArgb())
-        // The seal share image always renders light → tracks the light fog.
+    fun `the off-palette fog copy stays in sync with the token`() {
+        // The seal-share renderer is a standalone bitmap and keeps its own fog copy. It always
+        // renders light, so it tracks the light fog.
         assertEquals(PilgrimPaletteLight.fog.toArgb(), GoshuinShareRenderer.FOG)
     }
 }

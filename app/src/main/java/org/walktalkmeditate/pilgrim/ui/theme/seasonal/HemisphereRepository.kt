@@ -11,9 +11,11 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import org.walktalkmeditate.pilgrim.location.LocationSource
@@ -39,6 +41,9 @@ import org.walktalkmeditate.pilgrim.location.LocationSource
  */
 interface HemisphereStore {
     val hemisphere: StateFlow<Hemisphere>
+
+    /** What is stored now. [hemisphere] begins in the north, and whoever only looks once would take that for the answer. */
+    suspend fun known(): Hemisphere = hemisphere.value
     suspend fun setOverride(hemisphere: Hemisphere)
 }
 
@@ -48,19 +53,7 @@ class HemisphereRepository @Inject constructor(
     private val locationSource: LocationSource,
     @HemisphereRepositoryScope private val scope: CoroutineScope,
 ) : HemisphereStore {
-    /**
-     * Current best-guess hemisphere. Backed by DataStore; emits
-     * [Hemisphere.Northern] as the initial value before the first
-     * DataStore read completes and whenever no override has been
-     * cached yet.
-     *
-     * `WhileSubscribed` (not Eagerly) matches [HomeViewModel]'s
-     * pattern: unit tests that don't subscribe don't keep a
-     * never-completing DataStore reader alive; DataStore failures
-     * can recover on the next subscription (an Eagerly collector
-     * that dies on a disk error wouldn't restart).
-     */
-    override val hemisphere: StateFlow<Hemisphere> =
+    private val stored: Flow<Hemisphere> =
         dataStore.data
             // Disk / serialization errors from DataStore land here. We
             // log + fall back to Northern instead of crashing the
@@ -78,11 +71,28 @@ class HemisphereRepository @Inject constructor(
                 }
             }
             .distinctUntilChanged()
+
+    /**
+     * Current best-guess hemisphere. Backed by DataStore; emits
+     * [Hemisphere.Northern] as the initial value before the first
+     * DataStore read completes and whenever no override has been
+     * cached yet.
+     *
+     * `WhileSubscribed` (not Eagerly) matches [HomeViewModel]'s
+     * pattern: unit tests that don't subscribe don't keep a
+     * never-completing DataStore reader alive; DataStore failures
+     * can recover on the next subscription (an Eagerly collector
+     * that dies on a disk error wouldn't restart).
+     */
+    override val hemisphere: StateFlow<Hemisphere> =
+        stored
             .stateIn(
                 scope = scope,
                 started = SharingStarted.WhileSubscribed(SUBSCRIBER_GRACE_MS),
                 initialValue = Hemisphere.Northern,
             )
+
+    override suspend fun known(): Hemisphere = stored.first()
 
     /**
      * Explicit user override. Persists; survives re-inference. No UI

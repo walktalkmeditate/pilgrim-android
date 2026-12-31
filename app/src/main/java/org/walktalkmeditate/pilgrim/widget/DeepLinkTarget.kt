@@ -18,6 +18,10 @@ sealed interface DeepLinkTarget {
     data class WalkSummary(val walkId: Long) : DeepLinkTarget
     data object Home : DeepLinkTarget
     data object ActiveWalk : DeepLinkTarget
+    data object Path : DeepLinkTarget
+
+    /** The walk a lantern floats for, by its uuid, opened on Path. */
+    data class Remembered(val walk: String) : DeepLinkTarget
 
     companion object {
         const val EXTRA_DEEP_LINK = "org.walktalkmeditate.pilgrim.widget.EXTRA_DEEP_LINK"
@@ -25,6 +29,9 @@ sealed interface DeepLinkTarget {
         const val DEEP_LINK_WALK_SUMMARY = "walk_summary"
         const val DEEP_LINK_HOME = "home"
         const val DEEP_LINK_ACTIVE_WALK = "active_walk"
+        const val EXTRA_WALK_UUID = "org.walktalkmeditate.pilgrim.widget.EXTRA_WALK_UUID"
+        const val DEEP_LINK_PATH = "path"
+        const val DEEP_LINK_REMEMBERED = "remembered"
 
         fun parse(intent: Intent?): DeepLinkTarget? {
             if (intent == null || carriesLinkData(intent)) return null
@@ -35,6 +42,8 @@ sealed interface DeepLinkTarget {
                 }
                 DEEP_LINK_HOME -> Home
                 DEEP_LINK_ACTIVE_WALK -> ActiveWalk
+                DEEP_LINK_PATH -> Path
+                DEEP_LINK_REMEMBERED -> intent.getStringExtra(EXTRA_WALK_UUID)?.let(::Remembered) ?: Path
                 else -> null
             }
         }

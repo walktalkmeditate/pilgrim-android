@@ -48,6 +48,9 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
     private var stretch = 1.0
     private var readings = 0
     private var isClosed = false
+
+    /** Nobody looks at the land. It may still be read and laid out, for the home screen, but no page of it is painted. */
+    private var isResting = false
     var roll: EmakiRoll? = null
         private set
 
@@ -162,10 +165,13 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
     }
 
     fun resume() {
+        isResting = false
         if (work == null) restart()
     }
 
+    /** Until [resume], whatever is opened or shown in between. */
     fun rest() {
+        isResting = true
         work?.cancel()
         work = null
     }
@@ -181,7 +187,7 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
 
     private fun restart() {
         work?.cancel()
-        work = if (shown == null) null else scope.launch { paint() }
+        work = if (shown == null || isResting) null else scope.launch { paint() }
     }
 
     private suspend fun paint() {

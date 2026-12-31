@@ -194,7 +194,7 @@ internal fun InkLife(
     unit: Float,
 ) {
     val below by produceState(InkShining.NONE, land, landTop) { value = withContext(Dispatchers.Default) { InkShining.of(land, landTop) } }
-    val here = remember(today) { InkShining.of(today) }
+    val above = remember(today) { InkShining.of(today) }
     val strengths = remember { DoubleArray(InkAir.entries.size) }
     val last = remember { doubleArrayOf(0.0) }
     Canvas(Modifier.fillMaxSize()) {
@@ -204,15 +204,9 @@ internal fun InkLife(
         val top = position()
         val height = size.height / unit.toDouble()
         val middle = top + height / 2
-        val isOnPath = today != null && middle < today.end
-        val isDark = paper != InkPaper.LIGHT || isOnPath && today.night > 0.5
-        val day = if (isOnPath) today.dayOfYear else today?.let { land?.day(it.up(middle)) }
-        // On Path the weather of the last walk goes before the season.
-        val air = when (today?.weather?.takeIf { isOnPath }) {
-            InkToday.Weather.RAIN -> InkAir.RAIN
-            InkToday.Weather.SNOW -> InkAir.SNOW
-            else -> day?.let { InkAir.of(it, isDark) }
-        }
+        val here = today?.takeIf { middle < it.end }
+        val isDark = here?.isDarkInAir ?: (paper != InkPaper.LIGHT)
+        val air = if (here != null) here.air else today?.let { land?.day(it.up(middle)) }?.let { InkAir.of(it, isDark) }
         val seconds = (time - last[0]).coerceIn(0.0, 0.2)
         last[0] = time
         fun x(x: Double) = (x * unit).toFloat()
@@ -222,7 +216,7 @@ internal fun InkLife(
             val age = (time - print.since) / InkPrints.SECONDS
             if (age in 0.0..1.0) drawPrint(Offset(x(print.x), y(print.y)), print.turn, unit, (if (isDark) 0.5f else 0.75f) * (1 - (age * age).toFloat()))
         }
-        for (shining in listOf(here, below)) {
+        for (shining in listOf(above, below)) {
             for (water in shining.waters) {
                 if (water.y < top - 200 || water.y > top + height + 200) continue
                 for (number in 0 until InkGlint.COUNT) {
@@ -248,7 +242,7 @@ internal fun InkLife(
             for (index in 0 until kind.count) {
                 val mote = kind.mote(index, time, top, height)
                 val alpha = (mote.alpha * now).toFloat() * strength
-                if (alpha > 0.01f) drawMote(kind, Offset(x(mote.x), y(mote.y)), (mote.size * unit * 2.4).toFloat(), mote.turn, isDark, alpha)
+                if (alpha > 0.01f) drawMote(kind, Offset(x(mote.x), y(mote.y)), (mote.size * unit * MOTE_POINT).toFloat(), mote.turn, isDark, alpha)
             }
         }
     }
@@ -269,7 +263,11 @@ private fun DrawScope.drawPrint(at: Offset, turn: Double, unit: Float, alpha: Fl
     drawOval(color, Offset(-1.2f * s, 1.6f * s), Size(2.4f * s, 2.2f * s), alpha)
 }
 
-private fun DrawScope.drawMote(kind: InkAir, at: Offset, size: Float, turn: Double, isDark: Boolean, alpha: Float) {
+/** So many thousandths of the page's width are one of the iPhone's points. */
+internal const val MOTE_POINT = 2.4
+
+/** [size] is how many pixels stand for one of the iPhone's points. */
+internal fun DrawScope.drawMote(kind: InkAir, at: Offset, size: Float, turn: Double, isDark: Boolean, alpha: Float) {
     when (kind) {
         InkAir.SNOW -> return drawLight(if (isDark) Color.White else Color(0.62f, 0.71f, 0.82f), at, 4.5f * size, alpha)
         InkAir.FIREFLIES -> return drawLight(Color(0.95f, 0.95f, 0.5f), at, 7f * size, alpha)

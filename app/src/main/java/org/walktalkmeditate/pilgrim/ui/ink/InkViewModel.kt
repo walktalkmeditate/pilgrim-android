@@ -24,7 +24,9 @@ import kotlinx.coroutines.withContext
 import org.walktalkmeditate.pilgrim.audio.VoicePlaybackController
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.ink.InkBranch
+import org.walktalkmeditate.pilgrim.core.ink.InkHomeKeeper
 import org.walktalkmeditate.pilgrim.data.WalkRepository
+import org.walktalkmeditate.pilgrim.data.appearance.AppearancePreferencesRepository
 import org.walktalkmeditate.pilgrim.data.collective.CollectiveRepository
 import org.walktalkmeditate.pilgrim.data.dao.WalkDao
 import org.walktalkmeditate.pilgrim.data.entity.Walk
@@ -51,6 +53,8 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
     unitsPreferences: UnitsPreferencesRepository,
     shares: CachedShareStore,
     collective: CollectiveRepository,
+    keeper: InkHomeKeeper,
+    appearance: AppearancePreferencesRepository,
     private val saved: SavedStateHandle,
 ) : ViewModel() {
     val journal = InkJournal(studio, viewModelScope)
@@ -98,6 +102,9 @@ internal class InkViewModel @Inject constructor(private val studio: EmakiStudio,
         journal.close()
         painted = null
     }
+
+    /** What the widget shows. */
+    val home = InkHomeWork(journal, path, keeper, appearance.appearanceMode, repository.observeActiveWalk().map { it != null })
 
     private var painted: Triple<InkBranch.Season, Boolean, InkBranchPicture>? = null
 

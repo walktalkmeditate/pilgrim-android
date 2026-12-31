@@ -10,6 +10,7 @@ import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -56,6 +57,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -63,12 +65,16 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import org.walktalkmeditate.pilgrim.R
+import org.walktalkmeditate.pilgrim.core.ink.InkBreath
 import org.walktalkmeditate.pilgrim.data.sounds.BreathRhythm
 import org.walktalkmeditate.pilgrim.data.sounds.LocalBreathRhythm
 import org.walktalkmeditate.pilgrim.data.sounds.isSittingFrom
 import org.walktalkmeditate.pilgrim.domain.WalkState
 import org.walktalkmeditate.pilgrim.ui.design.LocalReduceMotion
 import org.walktalkmeditate.pilgrim.ui.honor.WayMomentCopy
+import org.walktalkmeditate.pilgrim.ui.ink.InkSittingViewModel
+import org.walktalkmeditate.pilgrim.ui.ink.LocalIsInk
+import org.walktalkmeditate.pilgrim.ui.ink.breathe
 import org.walktalkmeditate.pilgrim.ui.theme.PilgrimSpacing
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimColors
 import org.walktalkmeditate.pilgrim.ui.theme.pilgrimType
@@ -183,6 +189,8 @@ fun MeditationScreen(
     // (screen rotation mid-session); `mutableIntStateOf` has a built-in
     // saver that handles the int-specialization correctly.
     var elapsedSeconds by rememberSaveable { mutableIntStateOf(0) }
+    // With Ink on they sit by one of their own waters, and no circle is drawn.
+    val place = if (LocalIsInk.current) hiltViewModel<InkSittingViewModel>().place else null
     // Breath cycle count: increments at the end of each exhale (matches
     // iOS `breathIn()` which bumps `breathCount` when phase transitions
     // from exhale/holdOut → inhale). Surfaced under the timer.
@@ -370,7 +378,9 @@ fun MeditationScreen(
     // captures the full set.
     val milestoneFlash = remember { Animatable(0f) }
     var highestFiredMilestone by rememberSaveable { mutableIntStateOf(-1) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(place) {
+        // With Ink on something comes down onto the water instead.
+        if (place != null) return@LaunchedEffect
         snapshotFlow { elapsedSeconds }
             .collect { seconds ->
                 val nextUnfired = MILESTONE_SECONDS_SORTED
@@ -450,9 +460,9 @@ fun MeditationScreen(
     // Key on `didEnd` too so the loop cancels on Done (matches
     // iOS `isActive = false` inside beginClosingCeremony, which halts
     // the breath cycle producer).
-    LaunchedEffect(breathRhythm.id, didEnd) {
+    LaunchedEffect(breathRhythm.id, didEnd, place) {
         rippleRings.clear()
-        if (didEnd) return@LaunchedEffect
+        if (didEnd || place != null) return@LaunchedEffect
         if (breathRhythm.isNone) return@LaunchedEffect
         val inhaleMs = (breathRhythm.inhaleSeconds * 1000L).toLong()
         val holdInMs = (breathRhythm.holdInSeconds * 1000L).toLong()
@@ -483,6 +493,14 @@ fun MeditationScreen(
         }
     }
 
+    // The one clock of a breath by the water: the moon, its ring and the count all follow it.
+    var breath by remember { mutableStateOf(InkBreath.STILL) }
+    val voiceSlowness by rememberUpdatedState(if (voicePlaying) VOICE_SLOWNESS else 1f)
+    LaunchedEffect(breathRhythm.id, didEnd, place) {
+        if (didEnd || place == null) return@LaunchedEffect
+        breathe(breathRhythm, slowness = { voiceSlowness.toDouble() }, onTurn = { breath = it }, onBreath = { breathCount += 1 })
+    }
+
     // iOS `suggestedSitting`: set only by a place card's "Sit?".
     // Done withdraws it at once, while the closing ceremony still fades the
     // labels out, so the caption keeps its last value until the screen goes.
@@ -507,6 +525,7 @@ fun MeditationScreen(
         closingPhase = closingPhase,
         closingPhrase = closingPhrase,
         milestoneFlash = milestoneFlash.value,
+        water = place?.let { sat -> MeditationWater(sat, breath, (navWalkState as? WalkState.Meditating)?.walk?.lastLocation?.let { it.latitude to it.longitude }) },
         rippleRings = rippleRings,
         soundscapeName = soundscapeName,
         soundscapeMuted = navWalkState.isSittingFrom(mutedSitting),
@@ -575,6 +594,9 @@ private const val CEREMONY_SUMMARY_DELAY_MS = 2_000L
 private const val CEREMONY_FADE_OUT_DELAY_MS = 5_000L
 private const val CEREMONY_TOTAL_MS = 6_500L
 
+/** iOS `breathSpeedMultiplier` while a voice-guide prompt narrates (`MeditationView.swift:656`). */
+private const val VOICE_SLOWNESS = 2f
+
 /**
  * Pure composable — takes explicit state + colors so tests and
  * previews don't need a `WalkViewModel` or `PilgrimTheme`. Matches
@@ -593,6 +615,8 @@ internal fun MeditationScreenContent(
     closingPhase: ClosingPhase = ClosingPhase.None,
     closingPhrase: String = "",
     milestoneFlash: Float = 0f,
+    // With Ink on. Without it the breathing circle is drawn.
+    water: MeditationWater? = null,
     rippleRings: List<RippleRing> = emptyList(),
     soundscapeName: String? = null,
     soundscapeMuted: Boolean = false,
@@ -635,6 +659,16 @@ internal fun MeditationScreenContent(
         animationSpec = ceremonySpec,
         label = "ceremony-fadeout-alpha",
     ).value
+    val words = SittingWords(
+        elapsedSeconds, breathCount.takeUnless { breathRhythm.isNone }, sittingCaption, soundscapeName, soundscapeMuted, onSoundscapeTap, onSoundscapeLongPress,
+    )
+    if (water != null) {
+        MeditationByTheWater(
+            water, words, voicePlaying, ceremonyActive, closingPhrase, labelsAlpha = breathingAlpha, summaryAlpha, fadeOverlayAlpha, enabled, onDone,
+            onCircleLongPress,
+        )
+        return
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -698,7 +732,7 @@ internal fun MeditationScreenContent(
                         milestoneFlash = milestoneFlash,
                         // iOS parity MeditationView.swift:656: 2.0x
                         // slowdown while voice-guide prompt narrates.
-                        breathSpeedMultiplier = if (voicePlaying) 2.0f else 1.0f,
+                        breathSpeedMultiplier = if (voicePlaying) VOICE_SLOWNESS else 1.0f,
                         modifier = if (onCircleLongPress != null) {
                             Modifier
                                 .pointerInput(Unit) {
@@ -732,94 +766,13 @@ internal fun MeditationScreenContent(
             // Closing summary replaces the regular labels during the
             // Summary + FadeOut phases. Cross-fades over 1.5s.
             if (summaryAlpha > 0f) {
-                Column(
-                    modifier = Modifier
-                        .padding(top = PilgrimSpacing.big)
-                        .graphicsLayer { alpha = summaryAlpha },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Text(
-                        text = formatTimer(elapsedSeconds),
-                        style = pilgrimType.displayMedium,
-                        color = pilgrimColors.ink,
-                    )
-                    if (closingPhrase.isNotEmpty()) {
-                        Text(
-                            text = closingPhrase,
-                            style = pilgrimType.body,
-                            color = pilgrimColors.fog,
-                        )
-                    }
-                }
+                ClosingSummary(
+                    elapsedSeconds, closingPhrase, timeColor = pilgrimColors.ink, phraseColor = pilgrimColors.fog,
+                    Modifier.padding(top = PilgrimSpacing.big).graphicsLayer { alpha = summaryAlpha },
+                )
             } else {
-                Column(
-                    modifier = Modifier
-                        .padding(top = 16.dp)
-                        .graphicsLayer { alpha = breathingAlpha },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    if (!breathRhythm.isNone) {
-                        val breathCountDescription = pluralStringResource(
-                            R.plurals.meditation_breaths, breathCount, breathCount,
-                        )
-                        Text(
-                            text = "$breathCount",
-                            modifier = Modifier.semantics {
-                                contentDescription = breathCountDescription
-                            },
-                            style = pilgrimType.caption,
-                            color = pilgrimColors.fog.copy(alpha = 0.4f),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                    }
-                    Text(
-                        text = formatTimer(elapsedSeconds),
-                        style = pilgrimType.statValue,
-                        color = pilgrimColors.fog,
-                    )
-                    if (sittingCaption != null) {
-                        Spacer(Modifier.height(6.dp))
-                        SittingCaption(sittingCaption)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    val labelText = when {
-                        soundscapeName != null && soundscapeMuted ->
-                            stringResource(R.string.meditation_soundscape_paused)
-                        soundscapeName != null ->
-                            stringResource(R.string.meditation_soundscape_playing, soundscapeName)
-                        else -> stringResource(R.string.meditation_soundscape_silence)
-                    }
-                    val labelAlpha = when {
-                        soundscapeName != null && soundscapeMuted -> 0.2f
-                        soundscapeName != null -> 0.35f
-                        else -> 0.25f
-                    }
-                    Text(
-                        text = labelText,
-                        style = pilgrimType.caption,
-                        color = pilgrimColors.fog.copy(alpha = labelAlpha),
-                        modifier = Modifier
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onTap = { onSoundscapeTap() },
-                                    onLongPress = { onSoundscapeLongPress() },
-                                )
-                            }
-                            // The pointerInput tap + long-press are invisible to
-                            // TalkBack — expose tap as a button action and the
-                            // long-press options as a custom action (AF47).
-                            .semantics {
-                                role = Role.Button
-                                onClick { onSoundscapeTap(); true }
-                                customActions = listOf(
-                                    CustomAccessibilityAction(optionsActionLabel) {
-                                        onSoundscapeLongPress(); true
-                                    },
-                                )
-                            },
-                    )
-                }
+                val fog = pilgrimColors.fog
+                SittingLabels(words, { fog.copy(alpha = it) }, Modifier.padding(top = 16.dp).graphicsLayer { alpha = breathingAlpha })
             }
             Spacer(Modifier.weight(1f))
         }
@@ -837,37 +790,134 @@ internal fun MeditationScreenContent(
         // the user perceived the meditation as "still running" because
         // the action surface stayed on screen.
         if (!ceremonyActive) {
-            OutlinedButton(
-                onClick = onDone,
-                enabled = enabled,
-                shape = RoundedCornerShape(DONE_BUTTON_CORNER_DP.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = pilgrimColors.fog,
-                ),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = PilgrimSpacing.big),
-            ) {
-                Text(
-                    text = stringResource(R.string.meditation_done),
-                    style = pilgrimType.button,
-                )
-            }
+            DoneButton(
+                enabled, onDone, pilgrimColors.fog, ButtonDefaults.outlinedButtonBorder(enabled),
+                Modifier.align(Alignment.BottomCenter).padding(bottom = PilgrimSpacing.big),
+            )
         }
     }
 }
 
-/**
- * iOS `sittingCaption(_:)` (parity spec E §12): what the card said of its
- * sitting, never a countdown. TalkBack reads it as shown.
- */
+/** What stands under the breath. [breathCount] is null where nothing is counted. */
+internal class SittingWords(
+    val elapsedSeconds: Int,
+    val breathCount: Int?,
+    val sittingCaption: String?,
+    val soundscapeName: String?,
+    val soundscapeMuted: Boolean,
+    val onSoundscapeTap: () -> Unit,
+    val onSoundscapeLongPress: () -> Unit,
+)
+
+/** [faint] makes the color of each line from how strong it is. */
 @Composable
-private fun SittingCaption(text: String) {
-    Text(
-        text = text,
-        style = pilgrimType.caption,
-        color = pilgrimColors.fog.copy(alpha = 0.4f),
-    )
+internal fun SittingLabels(words: SittingWords, faint: (Float) -> Color, modifier: Modifier, gap: Dp = 8.dp, lastGap: Dp = 8.dp) {
+    val optionsActionLabel = stringResource(R.string.meditation_options_action)
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        if (words.breathCount != null) {
+            val breathCountDescription = pluralStringResource(
+                R.plurals.meditation_breaths, words.breathCount, words.breathCount,
+            )
+            Text(
+                text = "${words.breathCount}",
+                modifier = Modifier.semantics {
+                    contentDescription = breathCountDescription
+                },
+                style = pilgrimType.caption,
+                color = faint(0.4f),
+            )
+            Spacer(Modifier.height(gap))
+        }
+        Text(
+            text = formatTimer(words.elapsedSeconds),
+            style = pilgrimType.statValue,
+            color = faint(1f),
+        )
+        // iOS `sittingCaption(_:)` (parity spec E §12): what the card said of
+        // its sitting, never a countdown. TalkBack reads it as shown.
+        if (words.sittingCaption != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(text = words.sittingCaption, style = pilgrimType.caption, color = faint(0.4f))
+        }
+        Spacer(Modifier.height(lastGap))
+        val labelText = when {
+            words.soundscapeName != null && words.soundscapeMuted ->
+                stringResource(R.string.meditation_soundscape_paused)
+            words.soundscapeName != null ->
+                stringResource(R.string.meditation_soundscape_playing, words.soundscapeName)
+            else -> stringResource(R.string.meditation_soundscape_silence)
+        }
+        val labelAlpha = when {
+            words.soundscapeName != null && words.soundscapeMuted -> 0.2f
+            words.soundscapeName != null -> 0.35f
+            else -> 0.25f
+        }
+        Text(
+            text = labelText,
+            style = pilgrimType.caption,
+            color = faint(labelAlpha),
+            modifier = Modifier
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { words.onSoundscapeTap() },
+                        onLongPress = { words.onSoundscapeLongPress() },
+                    )
+                }
+                // The pointerInput tap + long-press are invisible to
+                // TalkBack — expose tap as a button action and the
+                // long-press options as a custom action (AF47).
+                .semantics {
+                    role = Role.Button
+                    onClick { words.onSoundscapeTap(); true }
+                    customActions = listOf(
+                        CustomAccessibilityAction(optionsActionLabel) {
+                            words.onSoundscapeLongPress(); true
+                        },
+                    )
+                },
+        )
+    }
+}
+
+@Composable
+internal fun ClosingSummary(elapsedSeconds: Int, closingPhrase: String, timeColor: Color, phraseColor: Color, modifier: Modifier) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            text = formatTimer(elapsedSeconds),
+            style = pilgrimType.displayMedium,
+            color = timeColor,
+        )
+        if (closingPhrase.isNotEmpty()) {
+            Text(
+                text = closingPhrase,
+                style = pilgrimType.body,
+                color = phraseColor,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun DoneButton(enabled: Boolean, onDone: () -> Unit, color: Color, border: BorderStroke, modifier: Modifier) {
+    OutlinedButton(
+        onClick = onDone,
+        enabled = enabled,
+        shape = RoundedCornerShape(DONE_BUTTON_CORNER_DP.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            contentColor = color,
+        ),
+        border = border,
+        modifier = modifier,
+    ) {
+        Text(
+            text = stringResource(R.string.meditation_done),
+            style = pilgrimType.button,
+        )
+    }
 }
 
 private fun formatTimer(elapsedSeconds: Int): String {

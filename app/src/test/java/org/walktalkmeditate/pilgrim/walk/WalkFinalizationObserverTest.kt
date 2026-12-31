@@ -54,7 +54,6 @@ import org.walktalkmeditate.pilgrim.domain.WalkEventType
 import org.walktalkmeditate.pilgrim.domain.WalkState
 import org.walktalkmeditate.pilgrim.location.FakeLocationSource
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.HemisphereRepository
-import org.walktalkmeditate.pilgrim.widget.WidgetRefreshScheduler
 
 /**
  * Tests the post-finish side-effect bundle that Stage 9-B moved out of
@@ -84,7 +83,6 @@ class WalkFinalizationObserverTest {
     private lateinit var contributionLedgerStore: DataStore<Preferences>
     private lateinit var contributionLedger: ContributionLedger
     private lateinit var collectiveRepository: CollectiveRepository
-    private lateinit var widgetRefreshScheduler: CountingWidgetRefreshScheduler
     private lateinit var walkMetricsCache: RecordingWalkMetricsCache
     private lateinit var skipState: org.walktalkmeditate.pilgrim.core.threads.FakeAutoTranscriptionSkipState
     private lateinit var stateFlow: MutableStateFlow<WalkState>
@@ -133,7 +131,6 @@ class WalkFinalizationObserverTest {
             milestoneChecker = NoopMilestoneChecker,
             contributionLedger = contributionLedger,
         )
-        widgetRefreshScheduler = CountingWidgetRefreshScheduler()
         walkMetricsCache = RecordingWalkMetricsCache()
         skipState = org.walktalkmeditate.pilgrim.core.threads.FakeAutoTranscriptionSkipState()
 
@@ -148,7 +145,6 @@ class WalkFinalizationObserverTest {
             transcriptionScheduler = transcriptionScheduler,
             hemisphereRepository = hemisphereRepo,
             collectiveRepository = collectiveRepository,
-            widgetRefreshScheduler = widgetRefreshScheduler,
             voicePreferences = FakeVoicePreferencesRepository(initialAutoTranscribe = true),
             walkMetricsCache = walkMetricsCache,
             autoTranscriptionSkipState = skipState,
@@ -211,12 +207,12 @@ class WalkFinalizationObserverTest {
         // test, so nothing can launch. A brief settle guards against an
         // erroneous spurious launch.
         Thread.sleep(SETTLE_MS)
-        assertEquals(0, widgetRefreshScheduler.callCount)
+        assertEquals(0, walkMetricsCache.computedWalkIds.size)
         assertEquals(0, transcriptionScheduler.scheduledWalkIds.size)
     }
 
     @Test
-    fun `Active to Finished transition fires all four side-effects`() = runBlocking {
+    fun `Active to Finished transition fires all side-effects`() = runBlocking {
         val walkId = repository.startWalk(startTimestamp = 0L, intention = null).id
         insertRecording(walkId)
         stateFlow.value = WalkState.Active(WalkAccumulator(walkId = walkId, startedAt = 0L))
@@ -231,10 +227,10 @@ class WalkFinalizationObserverTest {
         )
         awaitUntil {
             transcriptionScheduler.scheduledWalkIds.isNotEmpty() &&
-                widgetRefreshScheduler.callCount >= 1
+                walkMetricsCache.computedWalkIds.size >= 1
         }
         assertEquals(listOf(walkId), transcriptionScheduler.scheduledWalkIds)
-        assertEquals(1, widgetRefreshScheduler.callCount)
+        assertEquals(1, walkMetricsCache.computedWalkIds.size)
     }
 
     @Test
@@ -253,7 +249,7 @@ class WalkFinalizationObserverTest {
         // dedup-by-walkId guard.
         stateFlow.value = active
         stateFlow.value = finished
-        awaitUntil { widgetRefreshScheduler.callCount >= 1 }
+        awaitUntil { walkMetricsCache.computedWalkIds.size >= 1 }
         // Settle so a (buggy) second fire would have landed before we
         // assert the dedup-by-walkId guard held it to exactly one.
         Thread.sleep(SETTLE_MS)
@@ -263,9 +259,9 @@ class WalkFinalizationObserverTest {
             transcriptionScheduler.scheduledWalkIds,
         )
         assertEquals(
-            "widget refresh enqueued exactly once per walkId",
+            "metrics computed exactly once per walkId",
             1,
-            widgetRefreshScheduler.callCount,
+            walkMetricsCache.computedWalkIds.size,
         )
     }
 
@@ -365,7 +361,6 @@ class WalkFinalizationObserverTest {
             transcriptionScheduler = transcriptionScheduler,
             hemisphereRepository = hemisphereRepo,
             collectiveRepository = collectiveRepository,
-            widgetRefreshScheduler = widgetRefreshScheduler,
             voicePreferences = FakeVoicePreferencesRepository(initialAutoTranscribe = true),
             walkMetricsCache = walkMetricsCache,
             autoTranscriptionSkipState = skipState,
@@ -408,11 +403,9 @@ class WalkFinalizationObserverTest {
             endedAt = 5_000L,
         )
         awaitUntil {
-            walkMetricsCache.computedWalkIds.isNotEmpty() &&
-                widgetRefreshScheduler.callCount >= 1
+            walkMetricsCache.computedWalkIds.isNotEmpty()
         }
         assertEquals(listOf(walkId), walkMetricsCache.computedWalkIds)
-        assertEquals(1, widgetRefreshScheduler.callCount)
     }
 
     @Test
@@ -438,7 +431,6 @@ class WalkFinalizationObserverTest {
             transcriptionScheduler = transcriptionScheduler,
             hemisphereRepository = hemisphereRepo,
             collectiveRepository = collectiveRepository,
-            widgetRefreshScheduler = widgetRefreshScheduler,
             voicePreferences = FakeVoicePreferencesRepository(initialAutoTranscribe = true),
             walkMetricsCache = throwingCache,
             autoTranscriptionSkipState = skipState,
@@ -450,20 +442,9 @@ class WalkFinalizationObserverTest {
             WalkAccumulator(walkId = walkId, startedAt = 0L, distanceMeters = 100.0),
             endedAt = 1_000L,
         )
-        awaitUntil { throwingCache.invocationCount >= 1 && widgetRefreshScheduler.callCount >= 1 }
-        // The cache was invoked (and threw), but the rest of the
-        // bundle still ran — widget refresh fires AFTER the cache hook
-        // would have completed in the no-throw case, but it's BEFORE
-        // the cache in production order. Either way: a cache throw
-        // must not have toppled the launched coroutine.
+        awaitUntil { throwingCache.invocationCount >= 1 }
+        // No exception escaped to the caller, or this would have crashed.
         assertEquals(1, throwingCache.invocationCount)
-        // No exception escaped to the caller (we got here without a
-        // crash); also confirm the side-effect bundle finished — the
-        // widget scheduler ran before the cache hook.
-        assertTrue(
-            "widget refresh ran before cache hook (production order)",
-            widgetRefreshScheduler.callCount >= 1,
-        )
     }
 
     /** A walk of 1.11 km with 3 minutes of meditation and 2 of talk, finished while nothing here watched. */
@@ -497,7 +478,6 @@ class WalkFinalizationObserverTest {
         observer.finalizeIfMissed(walk.id).join()
 
         assertEquals(listOf(walk.id), transcriptionScheduler.scheduledWalkIds)
-        assertEquals(1, widgetRefreshScheduler.callCount)
         assertEquals(listOf(walk.id), walkMetricsCache.computedWalkIds)
         val posted = fakeCollectiveService.recordedPosts.single()
         assertEquals(1.11, posted.distanceKm, 0.01)
@@ -512,11 +492,11 @@ class WalkFinalizationObserverTest {
         val walk = finishWalkUnseen()
         stateFlow.value = WalkState.Active(WalkAccumulator(walkId = walk.id, startedAt = 0L))
         stateFlow.value = WalkState.Finished(WalkAccumulator(walkId = walk.id, startedAt = 0L), endedAt = 900_000L)
-        awaitUntil { widgetRefreshScheduler.callCount >= 1 }
+        awaitUntil { walkMetricsCache.computedWalkIds.size >= 1 }
 
         observer.finalizeIfMissed(walk.id).join()
 
-        assertEquals(1, widgetRefreshScheduler.callCount)
+        assertEquals(1, walkMetricsCache.computedWalkIds.size)
         assertEquals(1, fakeCollectiveService.recordedPosts.size)
     }
 
@@ -526,7 +506,7 @@ class WalkFinalizationObserverTest {
 
         observer.finalizeIfMissed(walk.id).join()
 
-        assertEquals(0, widgetRefreshScheduler.callCount)
+        assertEquals(0, walkMetricsCache.computedWalkIds.size)
     }
 
     @Test
@@ -538,17 +518,17 @@ class WalkFinalizationObserverTest {
             WalkAccumulator(walkId = walkId, startedAt = 0L, distanceMeters = 100.0),
             endedAt = 1_000L,
         )
-        // Wait for the firing side-effect (widget refresh), proving
+        // Wait for the firing side-effect (the metrics, last of all), proving
         // runFinalize ran; the collective POST is separately gated by
         // opt-in. Settle so a (buggy) POST would have landed too.
-        awaitUntil { widgetRefreshScheduler.callCount >= 1 }
+        awaitUntil { walkMetricsCache.computedWalkIds.size >= 1 }
         Thread.sleep(SETTLE_MS)
         assertTrue(
             "collective should not POST when opt-in OFF; recorded=${fakeCollectiveService.recordedPosts}",
             fakeCollectiveService.recordedPosts.isEmpty(),
         )
         // The other side-effects still fire.
-        assertEquals(1, widgetRefreshScheduler.callCount)
+        assertEquals(1, walkMetricsCache.computedWalkIds.size)
     }
 
     private companion object {
@@ -572,14 +552,6 @@ class WalkFinalizationObserverTest {
         // a genuine wedge. Do not tidy it back down.
         const val COLLECTOR_SUBSCRIBE_TIMEOUT_MS = 30_000L
     }
-}
-
-private class CountingWidgetRefreshScheduler : WidgetRefreshScheduler {
-    @Volatile var callCount: Int = 0
-    override fun scheduleRefresh() {
-        callCount += 1
-    }
-    override fun scheduleMidnightRefresh() = Unit
 }
 
 private class RecordingWalkMetricsCache : WalkMetricsCaching {

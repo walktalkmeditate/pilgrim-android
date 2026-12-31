@@ -181,4 +181,19 @@ class InkTodayTest {
     }
 
     private companion object { const val MOON = 334 }
+
+    /** They have the color of the day's sky, and a dark one at the edge looked like a bite out of the moon. */
+    @Test
+    fun `by day the moon has only a hint of its patches`() {
+        assertEquals(0.04, moonPatches(night = 0.0), 1e-9)
+        assertEquals(0.085, moonPatches(night = 1.0), 1e-9)
+        fun darkest(elevation: Double): Double {
+            val today = today(EmakiWalks.moon(MOON, 1)).copy(sunElevation = elevation, moon = InkToday.Moon(lit = 1.0, isRightSide = true))
+            val image = checkNotNull(InkPainter.paint(today, 0))
+            val reach = (today.moonRadius * 0.6).toInt()
+            val reds = (-reach..reach step 3).flatMap { x -> (-reach..reach step 3).map { y -> Color.red(image.getPixel(today.moonX.toInt() + x, today.moonY.toInt() + y)) } }.sorted()
+            return reds[reds.size / 50].toDouble()
+        }
+        assertTrue(darkest(40.0) > darkest(-22.0) + 5)
+    }
 }

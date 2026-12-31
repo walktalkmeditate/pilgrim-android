@@ -317,7 +317,27 @@
         <item quantity="one">A year ago today</item>
         <item quantity="other">%1$d years ago today</item>
     </plurals>
+    <string name="ink_water">The moon on the water</string>
+    <!-- %1$s is the date of the walk around that water, such as October 12 -->
+    <string name="ink_by_the_water">By the water of %1$s</string>
     <string name="ink_open_walk">Open the walk</string>
+    <string name="ink_home_title">Path on your home screen</string>
+    <string name="ink_home_about">The same land, under tonight\'s moon. The walker comes down the trail as your day passes.</string>
+    <string name="ink_home_add">Add to home screen</string>
+    <string name="ink_wall_choose">Path as your wallpaper</string>
+    <!-- Among the live wallpapers of the phone -->
+    <string name="ink_wall_label">Path</string>
+    <string name="ink_wall_description">Your own painted land behind the icons, by the hour and under tonight\'s moon</string>
+    <string name="ink_home_step_hold">Hold an empty place on your home screen</string>
+    <string name="ink_home_step_widgets">Tap Widgets, then Pilgrim</string>
+    <string name="ink_home_step_choose">Hold the widget and set it down where you like. You can make it larger afterward</string>
+    <!-- What TalkBack says for the widget. %1$s is one of the three below. -->
+    <string name="ink_home_words">Path. %1$s</string>
+    <string name="ink_home_words_lantern">Path. %1$s. A lantern floats for a walk on this day in another year</string>
+    <string name="ink_home_away">Out walking with you</string>
+    <string name="ink_home_sitting">The walker sits by the water</string>
+    <string name="ink_home_walking">The walker is on the trail</string>
+    <string name="ink_home_open_lantern">A walk on this day in another year</string>
     <string name="ink_year_picture">The year %1$d as one picture. %2$s. %3$s, one above the other, on one trail</string>
     <plurals name="ink_moons">
         <item quantity="one">One moon</item>
@@ -613,18 +633,7 @@
 
     <!-- Stage 9-A: Glance widget strings. -->
     <string name="widget_display_name">Pilgrim</string>
-    <string name="widget_description">A quiet mantra for your walk.</string>
-    <string name="widget_relative_today">Today</string>
-    <string name="widget_relative_yesterday">Yesterday</string>
-    <string name="widget_relative_n_days_ago">%1$d days ago</string>
-    <!-- Stage 9-A: TalkBack content descriptions for the widget. -->
-    <string name="widget_a11y_last_walk">Last walk: %1$s, %2$s, %3$s. Tap to open walk summary.</string>
-    <string name="widget_a11y_mantra">Pilgrim mantra. Tap to open the app.</string>
-    <!-- TRANSLATORS: 10 short walking-meditation phrases joined by `|`.
-         Translate the contemplative tone, keep the count, keep the
-         delimiter. Used in the home-screen widget when the user has not
-         yet completed any walks (one phrase per day, indexed by day-of-year). -->
-    <string name="widget_mantras">Walk well.|Every step is enough.|Begin where you are.|Slow is a speed.|Breathe with your feet.|Presence, step by step.|The path is the way.|Nowhere to arrive.|Solvitur ambulando.|One step is plenty.</string>
+    <string name="widget_description">The walker on the trail, under tonight\'s moon. With Ink on, the land is your own.</string>
 
     <!-- Stage 8-B: collective counter -->
     <string name="collective_opt_in_label">Walk with the collective</string>

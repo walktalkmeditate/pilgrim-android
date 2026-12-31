@@ -26,9 +26,7 @@ import org.walktalkmeditate.pilgrim.honor.HonorLinkRouter
 import org.walktalkmeditate.pilgrim.ui.navigation.Routes
 import org.walktalkmeditate.pilgrim.ui.navigation.honorLinkScreen
 import org.walktalkmeditate.pilgrim.widget.DeepLinkTarget
-import org.walktalkmeditate.pilgrim.widget.WidgetState
 import org.walktalkmeditate.pilgrim.widget.asGlanceClick
-import org.walktalkmeditate.pilgrim.widget.widgetClickIntent
 
 /**
  * How MainActivity takes each intent it is handed (Phase 21 U27): the
@@ -64,7 +62,7 @@ class MainActivityIntentsTest {
 
     @Test
     fun `a Last Walk widget tap opens its summary, with the release flag on`() = runTest(dispatcher) {
-        val tap = widgetClickIntent(context, lastWalk(42L)).asGlanceClick()
+        val tap = lastWalkTap(42L)
 
         val received = receiveIntent(tap, restored = false, links = router(honorEnabled = true))
 
@@ -75,7 +73,7 @@ class MainActivityIntentsTest {
 
     @Test
     fun `a Last Walk widget tap opens its summary, with the release flag off`() = runTest(dispatcher) {
-        val tap = widgetClickIntent(context, lastWalk(42L)).asGlanceClick()
+        val tap = lastWalkTap(42L)
 
         val received = receiveIntent(tap, restored = false, links = router(honorEnabled = false))
 
@@ -85,7 +83,7 @@ class MainActivityIntentsTest {
     @Test
     fun `an Empty widget tap opens the Journal, with the flag on and off`() = runTest(dispatcher) {
         listOf(true, false).forEach { honorEnabled ->
-            val tap = widgetClickIntent(context, WidgetState.Empty).asGlanceClick()
+            val tap = emptyTap()
 
             assertEquals(DeepLinkTarget.Home, receiveIntent(tap, restored = false, links = router(honorEnabled)).deepLink)
         }
@@ -93,7 +91,7 @@ class MainActivityIntentsTest {
 
     @Test
     fun `a widget tap is never moved to another task`() {
-        val tap = widgetClickIntent(context, lastWalk(42L)).asGlanceClick()
+        val tap = lastWalkTap(42L)
 
         assertFalse(movesToOwnTask(tap, isTaskRoot = false, honorEnabled = true))
     }
@@ -175,8 +173,11 @@ class MainActivityIntentsTest {
     private fun Intent.withWidgetExtras() = putExtra(DeepLinkTarget.EXTRA_DEEP_LINK, DeepLinkTarget.DEEP_LINK_WALK_SUMMARY)
         .putExtra(DeepLinkTarget.EXTRA_WALK_ID, 42L)
 
-    private fun lastWalk(walkId: Long) =
-        WidgetState.LastWalk(walkId = walkId, endTimestampMs = 0L, distanceMeters = 1_000.0, activeDurationMs = 600_000L)
+    /** A tap on the widget of a version before 2.3, which stays in place until it is drawn again. */
+    private fun lastWalkTap(walkId: Long) = Intent().putExtra(DeepLinkTarget.EXTRA_DEEP_LINK, DeepLinkTarget.DEEP_LINK_WALK_SUMMARY)
+        .putExtra(DeepLinkTarget.EXTRA_WALK_ID, walkId).asGlanceClick()
+
+    private fun emptyTap() = Intent().putExtra(DeepLinkTarget.EXTRA_DEEP_LINK, DeepLinkTarget.DEEP_LINK_HOME).asGlanceClick()
 
     private companion object {
         const val ID = "Qoi4YmPHLN"

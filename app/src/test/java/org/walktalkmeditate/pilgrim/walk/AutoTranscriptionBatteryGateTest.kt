@@ -50,7 +50,6 @@ import org.walktalkmeditate.pilgrim.domain.WalkAccumulator
 import org.walktalkmeditate.pilgrim.domain.WalkState
 import org.walktalkmeditate.pilgrim.location.FakeLocationSource
 import org.walktalkmeditate.pilgrim.ui.theme.seasonal.HemisphereRepository
-import org.walktalkmeditate.pilgrim.widget.WidgetRefreshScheduler
 
 /**
  * U6: the auto-transcription enqueue-site gate added to
@@ -78,7 +77,6 @@ class AutoTranscriptionBatteryGateTest {
     private lateinit var collectiveScope: CoroutineScope
     private lateinit var fakeCollectiveService: FakeCollectiveCounterServiceForBatteryGate
     private lateinit var collectiveRepository: CollectiveRepository
-    private lateinit var widgetRefreshScheduler: NoopWidgetRefreshSchedulerForBatteryGate
     private lateinit var skipState: FakeAutoTranscriptionSkipState
     private lateinit var stateFlow: MutableStateFlow<WalkState>
     private lateinit var observerScope: CoroutineScope
@@ -125,7 +123,6 @@ class AutoTranscriptionBatteryGateTest {
             milestoneChecker = NoopMilestoneCheckerForBatteryGate,
             contributionLedger = ContributionLedger(FakePreferencesDataStore(), collectiveJson),
         )
-        widgetRefreshScheduler = NoopWidgetRefreshSchedulerForBatteryGate()
         skipState = FakeAutoTranscriptionSkipState()
 
         stateFlow = MutableStateFlow(WalkState.Idle)
@@ -182,7 +179,6 @@ class AutoTranscriptionBatteryGateTest {
             transcriptionScheduler = transcriptionScheduler,
             hemisphereRepository = hemisphereRepo,
             collectiveRepository = collectiveRepository,
-            widgetRefreshScheduler = widgetRefreshScheduler,
             voicePreferences = FakeVoicePreferencesRepository(initialAutoTranscribe = autoTranscribe),
             walkMetricsCache = NoopWalkMetricsCacheForBatteryGate,
             autoTranscriptionSkipState = skipState,
@@ -288,11 +284,6 @@ class AutoTranscriptionBatteryGateTest {
         const val WAIT_FOR_GRACE_MS = 3_000L
         const val COLLECTOR_ATTACH_WAIT_MS = 300L
     }
-}
-
-private class NoopWidgetRefreshSchedulerForBatteryGate : WidgetRefreshScheduler {
-    override fun scheduleRefresh() = Unit
-    override fun scheduleMidnightRefresh() = Unit
 }
 
 private object NoopWalkMetricsCacheForBatteryGate : WalkMetricsCaching {
