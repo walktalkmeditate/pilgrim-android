@@ -89,6 +89,58 @@ class InkJournalTest {
         }
     }
 
+    /** Their colors are still known, and every visit once painted the flowers, saw that they were gone, and painted again. */
+    @Test
+    fun `photos that are gone are not painted and taken away again`() {
+        fakes.shelf.keep(mapOf("gone" to listOf(listOf(200.0, 80.0, 90.0), listOf(250.0, 220.0, 60.0))), fakes.shelf.edition)
+        fakes.walks = fakes.walks.mapIndexed { index, walk -> if (index == fakes.walks.size - 2) walk.copy(photos = listOf("gone")) else walk }
+        test { journal ->
+            assertEquals(null, journal.state.value.land?.places?.dropLast(1)?.last()?.trace)
+            journal.show(journal.count - 1 until journal.count)
+            until { files.size == journal.count }
+            repeat(2) {
+                journal.open(now)
+                assertEquals(3, journal.pages.size)
+                delay(150)
+            }
+            assertEquals("each only once", journal.count, fakes.pages.size)
+        }
+    }
+
+    /** Nobody waits in front of an empty page because one walk was added. */
+    @Test
+    fun `the page before stays until the new one is painted`() = test { journal ->
+        val last = journal.count - 1
+        journal.show(last..last)
+        until { files.size == last + 1 }
+        val before = checkNotNull(journal.state.value.images[last])
+        fakes.whilePainting = { Thread.sleep(100) }
+        fakes.walks += EmakiWalks.walk(EmakiWalks.day(12.0, 334)) { copy(line = EmakiWalks.loop) }
+        journal.open(now)
+        assertTrue(journal.state.value.images[last] === before)
+        until { journal.state.value.images[last].let { it != null && it !== before } }
+    }
+
+    @Test
+    fun `after another start the page before is there first`() {
+        var last = 0
+        test { journal ->
+            last = journal.count - 1
+            journal.show(last..last)
+            until { files.size == last + 1 }
+        }
+        val painted = fakes.pages.size
+        fakes.walks += EmakiWalks.walk(EmakiWalks.day(12.0, 334)) { copy(line = EmakiWalks.loop) }
+        fakes.whilePainting = { Thread.sleep(300) }
+        test { journal ->
+            journal.show(last..last)
+            until { journal.pages.containsAll(listOf(last, last - 1)) }
+            assertTrue("before any of them is painted", fakes.pages.size <= painted + 1)
+            val old = journal.state.value.images[last]
+            until { journal.state.value.images[last] !== old }
+        }
+    }
+
     /** Hundreds of photos take a while, and nobody may wait for them. What was seen is kept when the Journal is left. */
     @Test
     fun `photos are looked at a few at a time and remembered`() = runBlocking {
