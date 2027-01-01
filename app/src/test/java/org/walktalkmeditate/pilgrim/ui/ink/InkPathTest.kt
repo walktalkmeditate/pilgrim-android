@@ -210,4 +210,63 @@ class InkPathTest {
         path.resume()
         until { path.state.value.shown?.water?.km == 30.0 }
     }
+
+    // When the app starts again
+
+    /** The path has painted once, and then everything is new but the shelf. */
+    private fun startedAgain(work: suspend (InkPath, InkJournal) -> Unit) {
+        opened { until { fakes.shelf.today(InkPaper.LIGHT) != null } }
+        test(work)
+    }
+
+    @Test
+    fun `the last painting is there before the walks are read`() = startedAgain { path, journal ->
+        val before = fakes.windows.size
+        until { path.state.value.shown != null }
+        assertEquals(InkJournal.Phase.OPENING, journal.state.value.phase)
+        assertEquals(2, path.state.value.images[WalkMode.Wander]?.size)
+        assertTrue(path.state.value.isRecalled)
+        assertEquals(1, path.state.value.here.size)
+        assertEquals(before, fakes.windows.size)
+    }
+
+    @Test
+    fun `what is still true is not painted again`() = startedAgain { path, journal ->
+        until { path.state.value.shown != null }
+        val before = fakes.windows.size
+        journal.open(now)
+        until { path.state.value.images.size == 3 }
+        assertEquals(listOf(WalkMode.Honor, WalkMode.Honor, WalkMode.Seek, WalkMode.Seek), fakes.windows.drop(before).map { it.first.mode })
+        assertFalse(path.state.value.isRecalled)
+    }
+
+    @Test
+    fun `another hour comes up through the last painting`() = startedAgain { path, journal ->
+        until { path.state.value.shown != null }
+        val old = path.state.value.shown?.sunElevation
+        now = now.plusSeconds(8 * 3600)
+        journal.open(now)
+        until { path.state.value.images.size == 3 }
+        assertNotEquals(old, path.state.value.shown?.sunElevation)
+        assertEquals(path.state.value.today?.sunElevation, path.state.value.shown?.sunElevation)
+    }
+
+    @Test
+    fun `a painting for another screen or paper is not shown`() = startedAgain { path, journal ->
+        journal.use(InkPaper.DARK)
+        path.fit(InkToday.Room(1000.0, 1700.0, 60.0))
+        delay(300)
+        assertNull(path.state.value.shown)
+    }
+
+    /** It may show the water of the walk that is gone. */
+    @Test
+    fun `a forgotten walk is not there when the app starts again`() {
+        opened {
+            until { fakes.shelf.today(InkPaper.LIGHT) != null }
+            fakes.fails = true
+            fakes.shelf.forget(listOf(now))
+        }
+        assertNull(fakes.shelf.today(InkPaper.LIGHT))
+    }
 }

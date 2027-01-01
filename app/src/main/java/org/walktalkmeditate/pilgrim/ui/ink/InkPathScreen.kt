@@ -170,9 +170,9 @@ internal fun InkPathPainting(state: InkPath.State, position: () -> Double, unit:
         if (windows === drawn) return@LaunchedEffect
         drawn = windows
         before = shown
-        come.snapTo(0f)
+        come.snapTo(if (state.isRecalled) 1f else 0f)
         shown = windows.map { it.asImageBitmap() }
-        come.animateTo(1f, tween(if (isStill) 200 else 600))
+        if (!state.isRecalled) come.animateTo(1f, tween(if (isStill) 200 else 600))
         before = emptyList()
     }
     Canvas(Modifier.fillMaxSize()) {
@@ -213,7 +213,7 @@ internal fun InkWalkerView(state: InkPath.State, land: InkLand?, way: InkWay, st
             val there = feet - 66
             val beside = (inkTrail(there, today, land) + 70 * (1 - company)) * unit
             val picture = if (steps.picture in 1..InkWalker.STEPS) 1 + (steps.picture + 2) % InkWalker.STEPS else steps.picture
-            drawFigure(below[picture], Offset(beside.toFloat(), ((there - at) * unit).toFloat()), 112 * unit, steps.isTurned, 1f, company.toFloat())
+            drawFigure(below.getOrElse(picture) { below[0] }, Offset(beside.toFloat(), ((there - at) * unit).toFloat()), 112 * unit, steps.isTurned, 1f, company.toFloat())
         }
         val isWalking = steps.picture in 1..InkWalker.STEPS
         val breath = if (isWalking || beat.strength == 0.0) 1f else 1 + 0.007f * sin(beat.time * 1.1).toFloat()

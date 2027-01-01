@@ -11,6 +11,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.serialization.Serializable
 import org.walktalkmeditate.pilgrim.core.celestial.MoonCalc
 import org.walktalkmeditate.pilgrim.core.celestial.SolarHorizon
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiAlmanac
@@ -41,6 +42,7 @@ import org.walktalkmeditate.pilgrim.ui.theme.seasonal.Hemisphere
  * @property marks what its last walks left, at most two, the newest first.
  * @property landHeight how high the land is, and [passes] where its trail goes beside the last moons.
  */
+@Serializable
 internal data class InkToday(
     val paper: InkPaper,
     val mode: WalkMode,
@@ -80,14 +82,17 @@ internal data class InkToday(
      * @property moon where the middle of the moon is, for a page with another sky than the screen has.
      * @property hasChoices whether the trail goes into mist below, so that the choices can be read.
      */
+    @Serializable
     data class Room(val stand: Double, val foot: Double, val clock: Double, val moon: Double? = null, val hasChoices: Boolean = true)
 
     /**
      * @property lit how much of it is lit, from 0 to 1.
      * @property isHidden where another moon is already in the picture.
      */
+    @Serializable
     data class Moon(val lit: Double, val isRightSide: Boolean, val isHidden: Boolean = false)
 
+    @Serializable
     data class Mark(val trace: InkTrace, val seed: Int)
 
     /** On a short screen the land lies closer to the walker, or there would be no sky. */

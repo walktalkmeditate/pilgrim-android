@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Log
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -23,6 +25,8 @@ import org.walktalkmeditate.pilgrim.core.ink.InkHomeScene
 import org.walktalkmeditate.pilgrim.core.ink.InkHomeShelf
 import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPainter
+import org.walktalkmeditate.pilgrim.core.ink.InkPaper
+import org.walktalkmeditate.pilgrim.core.ink.InkToday
 import org.walktalkmeditate.pilgrim.core.threads.LunationCalendar
 
 /**
@@ -123,6 +127,51 @@ class EmakiShelf internal constructor(
             val number = parts.first().toIntOrNull() ?: continue
             if (parts.size == 3 && isGone(number, parts[1])) remove(File(pagesFolder, name))
         }
+    }
+
+    // Path
+
+    /**
+     * Path's last painting on one paper.
+     *
+     * @property walker standing, by the light of Path.
+     */
+    internal class Today(val today: InkToday, val windows: List<Bitmap>, val walker: Bitmap)
+
+    /** With the pages, because it shows the same walks and must go when they go. */
+    private fun todayFile(paper: InkPaper) = File(pagesFolder, "today_${paper.name}")
+
+    internal fun today(paper: InkPaper): Today? = try {
+        DataInputStream(todayFile(paper).readBytes().inputStream()).use { file ->
+            fun part() = ByteArray(file.readInt()).also(file::readFully)
+            fun picture() = part().let { BitmapFactory.decodeByteArray(it, 0, it.size) } ?: throw IOException("Not a picture")
+            if (file.readInt() != InkPainter.BRUSH) return null
+            val today = Json.decodeFromString(InkToday.serializer(), part().decodeToString())
+            Today(today, walker = picture(), windows = List(file.readInt()) { picture() })
+        }
+    } catch (_: IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: OutOfMemoryError) {
+        null
+    }
+
+    /** In one file, so that none of it can be from another hour. */
+    internal fun keep(today: Today, edition: Int) {
+        val out = ByteArrayOutputStream()
+        val file = DataOutputStream(out)
+        fun put(part: ByteArray) {
+            file.writeInt(part.size)
+            file.write(part)
+        }
+        file.writeInt(InkPainter.BRUSH)
+        put(Json.encodeToString(InkToday.serializer(), today.today).toByteArray())
+        // The walker has nothing around them, and the last window ends in nothing.
+        put(encoded(today.walker) ?: return)
+        file.writeInt(today.windows.size)
+        for (window in today.windows) put(encoded(window) ?: return)
+        write(out.toByteArray(), todayFile(today.today.paper), edition)
     }
 
     // Photo colors
