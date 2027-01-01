@@ -191,6 +191,34 @@ class EmakiShelf internal constructor(
         write(Json.encodeToString(colorsFormat, colors).toByteArray(), colorsFile, edition)
     }
 
+    // Routes
+
+    private val routesFile = File(folder, "routes")
+
+    /** What the paintings need of each route, by walk. Without it every start would read every point of every walk. */
+    internal fun routes(): Map<String, EmakiWalk> = try {
+        DataInputStream(routesFile.readBytes().inputStream()).use { file ->
+            if (file.readInt() != EmakiLine.VERSION) return emptyMap()
+            List(file.readInt()) { EmakiRoutes.read(file) }.associateBy { it.id }
+        }
+    } catch (_: IOException) {
+        emptyMap()
+    } catch (_: RuntimeException) {
+        // A broken file may promise anything.
+        emptyMap()
+    } catch (_: OutOfMemoryError) {
+        emptyMap()
+    }
+
+    internal fun keep(routes: Collection<EmakiWalk>, edition: Int) {
+        val out = ByteArrayOutputStream()
+        val file = DataOutputStream(out)
+        file.writeInt(EmakiLine.VERSION)
+        file.writeInt(routes.size)
+        routes.forEach { EmakiRoutes.write(it, file) }
+        write(out.toByteArray(), routesFile, edition)
+    }
+
     // Pictures to share
 
     /** Where a picture waits for the share sheet, so that it is forgotten with the others. Null when it could not be written. */
@@ -257,6 +285,7 @@ class EmakiShelf internal constructor(
             }
             remove(File(folder, SHARED))
             remove(File(folder, FILMS))
+            remove(routesFile)
             // One page can show walks of several moons, and without a walk the land above it lies elsewhere.
             remove(pagesFolder)
             home?.forget()

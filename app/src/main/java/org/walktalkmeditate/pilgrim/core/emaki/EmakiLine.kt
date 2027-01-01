@@ -35,6 +35,9 @@ internal data class EmakiLine(
     companion object {
         const val STEPS = 160
 
+        /** Raise this with any change to what a route becomes. Those that were kept are then read from the database again. */
+        const val VERSION = 1
+
         /** Null under 20 points or 100 meters. */
         fun of(recorded: List<EmakiFix>): EmakiLine? {
             val fixes = recorded.filter { it.isReal }

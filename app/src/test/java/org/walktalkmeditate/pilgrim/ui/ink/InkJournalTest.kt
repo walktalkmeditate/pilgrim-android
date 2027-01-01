@@ -253,6 +253,21 @@ class InkJournalTest {
         assertEquals(all.size, journal.state.value.land?.places?.size)
     }
 
+    /** At a start the walks are asked for more than once, and nobody may wait for the last answer. */
+    @Test
+    fun `the first answer is shown already`() = test { journal ->
+        val before = journal.state.value.land
+        fakes.walks += EmakiWalks.walk(EmakiWalks.day(12.0, 334)) { copy(line = EmakiWalks.loop) }
+        fakes.readingTimes = mapOf(3 to 1_000L)
+        coroutineScope {
+            val first = launch { journal.open(now) }
+            val second = launch { journal.open(now) }
+            until { journal.state.value.land != before }
+            assertTrue("the second is still on its way", second.isActive)
+            first.join()
+        }
+    }
+
     /** A page shows the shapes of routes, so none may stay behind. */
     @Test
     fun `a released walk takes every page with it`() = test { journal ->

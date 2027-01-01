@@ -110,4 +110,36 @@ class EmakiShelfTest {
         assertEquals(ledger, shelf.ledger())
         assertNotNull(shelf.share(byteArrayOf(1), "Cold Moon", shelf.edition))
     }
+
+    // Routes
+
+    @Test
+    fun `routes come back as they were`() {
+        val walks = listOf(EmakiWalks.loop, EmakiWalks.line, null).mapIndexed { day, line ->
+            EmakiWalks.walk(EmakiWalks.day(day + 3.0, 330)) { copy(line = line, km = 4.2, climb = 12.345678, latitude = 40.123456789, longitude = -0.1) }
+        }
+        shelf.keep(walks, shelf.edition)
+        val routes = shelf.routes()
+        fun EmakiWalk.kept() = listOf(id, start, end, km, climb, latitude, longitude, line)
+        assertEquals(walks.map { it.kept() }, walks.map { routes.getValue(it.id).kept() })
+    }
+
+    @Test
+    fun `routes are gone with the walk`() {
+        val walk = EmakiWalks.walk(EmakiWalks.day(3.0, 330)) { copy(line = EmakiWalks.loop) }
+        val before = shelf.edition
+        shelf.keep(listOf(walk), before)
+        shelf.forget(listOf(walk.start))
+        assertEquals(emptyMap<String, EmakiWalk>(), shelf.routes())
+        shelf.keep(listOf(walk), before)
+        assertEquals("nor may a reading from before bring it back", emptyMap<String, EmakiWalk>(), shelf.routes())
+    }
+
+    @Test
+    fun `routes that are broken are read again`() {
+        shelf.keep(listOf(EmakiWalks.walk(EmakiWalks.day(3.0, 330)) { copy(line = EmakiWalks.loop) }), shelf.edition)
+        val file = File(shelf.folder, "routes")
+        file.writeBytes(file.readBytes().copyOf(900))
+        assertEquals(emptyMap<String, EmakiWalk>(), shelf.routes())
+    }
 }

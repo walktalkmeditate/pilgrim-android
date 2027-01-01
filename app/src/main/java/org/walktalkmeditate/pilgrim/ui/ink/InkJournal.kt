@@ -46,7 +46,9 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
     val state: StateFlow<State> = mutable.asStateFlow()
 
     private var stretch = 1.0
+    /** How often the walks were asked for, and the latest of those whose answer is shown. */
     private var readings = 0
+    private var answered = 0
     private var isClosed = false
 
     /** Nobody looks at the land. It may still be read and laid out, for the home screen, but no page of it is painted. */
@@ -86,6 +88,7 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         isClosed = true
         rest()
         readings += 1
+        answered = readings
         shown = null
         roll = null
         mutable.update { State(paper = it.paper) }
@@ -98,8 +101,9 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         try {
             val roll = studio.open(now)
             val known = if (hasColors) colors else studio.knownColors()
-            // Another reading began after this one and knows more, even when it finished first.
-            if (reading == readings) {
+            // A reading that began later knows more, even when it finished first. Nobody waits for one that is still on its way.
+            if (reading > answered) {
+                answered = reading
                 if (!hasColors) colors = known
                 hasColors = true
                 photosFrom = 0
@@ -115,7 +119,7 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
     }
 
     private suspend fun layOut(roll: EmakiRoll) {
-        val reading = readings
+        val reading = answered
         val before = state.value
         val colors = colors
         val (land, kept) = withContext(Dispatchers.Default) {
@@ -129,7 +133,7 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
             }.toMap()
         }
         // Laid out on another thread, and a newer reading may be there by now.
-        if (reading != readings) return
+        if (reading != answered) return
         this.roll = roll
         mutable.update { now ->
             now.copy(
