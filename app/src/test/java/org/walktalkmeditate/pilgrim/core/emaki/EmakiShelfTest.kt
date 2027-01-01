@@ -135,6 +135,20 @@ class EmakiShelfTest {
         assertEquals("nor may a reading from before bring it back", emptyMap<String, EmakiWalk>(), shelf.routes())
     }
 
+    /** A reading may be on its way while the walk goes. */
+    @Test
+    fun `routes are not kept while a walk goes`() {
+        val walks = listOf(EmakiWalks.walk(EmakiWalks.day(3.0, 330)) { copy(line = EmakiWalks.loop) })
+        shelf.keep(walks, shelf.edition)
+        shelf.willForget()
+        assertEquals(0, shelf.routes().size)
+        shelf.keep(walks, shelf.edition)
+        assertEquals(0, shelf.routes().size)
+        shelf.forget(emptyList())
+        shelf.keep(walks, shelf.edition)
+        assertEquals("no walk went after all", 1, shelf.routes().size)
+    }
+
     @Test
     fun `routes that are broken are read again`() {
         shelf.keep(listOf(EmakiWalks.walk(EmakiWalks.day(3.0, 330)) { copy(line = EmakiWalks.loop) }), shelf.edition)

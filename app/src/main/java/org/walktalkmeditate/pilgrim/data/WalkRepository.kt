@@ -384,6 +384,7 @@ open class WalkRepository @Inject constructor(
             val walk = walkDao.getById(walkId) ?: return@withTransaction null
             val recordingUuids = voiceRecordingDao.getForWalk(walkId).map { it.uuid }
             val photos = walkPhotoDao.getForWalk(walkId).map { it.photoUri }
+            if (walk.endTimestamp != null) prepareToForget()
             walkDao.deleteById(walkId)
             Triple(walk, recordingUuids, photos)
         } ?: return
@@ -421,6 +422,12 @@ open class WalkRepository @Inject constructor(
         walkPhotoDao.deleteByWalkId(walkId)
         database.seekDao().deleteSession(walkId)
         if (!keepLiveHonorRows) database.honorDao().deleteLiveRows(walkId)
+    }
+
+    /** Call it before the shape of a walk leaves the database, and [forgetPaintings] after the commit, also when nothing came of it. */
+    suspend fun prepareToForget() {
+        val shelf = emakiShelf ?: return
+        withContext(Dispatchers.IO) { shelf.willForget() }
     }
 
     /**

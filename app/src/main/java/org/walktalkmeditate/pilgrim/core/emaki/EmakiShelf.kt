@@ -49,6 +49,7 @@ class EmakiShelf internal constructor(
     @Volatile
     private var forgettings = 0
     private val forgetting = MutableStateFlow(0)
+    private var isForgetting = false
 
     /** Goes up whenever something is forgotten. Work begun in an earlier edition may still hold it, so it is not kept. */
     internal val edition: Int get() = forgettings
@@ -216,7 +217,9 @@ class EmakiShelf internal constructor(
         file.writeInt(EmakiLine.VERSION)
         file.writeInt(routes.size)
         routes.forEach { EmakiRoutes.write(it, file) }
-        write(out.toByteArray(), routesFile, edition)
+        synchronized(lock) {
+            if (!isForgetting) write(out.toByteArray(), routesFile, edition)
+        }
     }
 
     // Pictures to share
@@ -268,13 +271,27 @@ class EmakiShelf internal constructor(
     // Forgetting
 
     /**
+     * Call it before walks go from the database. Should the app end before
+     * [forget], their routes would be back at the next start, and no reading
+     * that is still on its way may keep them again. At worst all are read
+     * once more.
+     */
+    fun willForget() {
+        synchronized(lock) {
+            isForgetting = true
+            remove(routesFile)
+        }
+    }
+
+    /**
      * Call it once the database no longer has what these walks held, and an
      * archived walk is marked as such. [dates] are when they began, and
      * [photos] those that went with them.
      */
     fun forget(dates: Collection<Instant>, photos: Set<String> = emptySet()) {
-        if (dates.isEmpty()) return
         synchronized(lock) {
+            isForgetting = false
+            if (dates.isEmpty()) return
             forgettings += 1
             removePictures(dates.mapTo(HashSet()) { LunationCalendar.lunationContaining(it).index })
             val before = colors()

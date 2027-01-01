@@ -115,6 +115,7 @@ class PilgrimPackageImporter @Inject constructor(
             val readResult = readWalks(tempDir)
             val archivedEntries = manifest.archived ?: emptyList()
             val isTended = manifest.isTended
+            walkRepository.prepareToForget()
             val insertResult = insertWalks(readResult.walks, overwriteByUuid = isTended, changed)
             val archivedCount = if (archivedEntries.isNotEmpty()) {
                 applyArchivedEntries(archivedEntries, changed)
