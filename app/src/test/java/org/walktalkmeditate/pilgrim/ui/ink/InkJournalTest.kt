@@ -139,6 +139,36 @@ class InkJournalTest {
         }
     }
 
+    /** The moon before gets its sky then, and the trail goes around it. */
+    @Test
+    fun `a page whose trail bends is not shown`() = test { journal ->
+        val land = checkNotNull(journal.state.value.land)
+        val page = (land.places.last().up / InkPage.HEIGHT).toInt()
+        journal.show(page..page)
+        until { page in journal.pages }
+        fakes.whilePainting = { Thread.sleep(300) }
+        fakes.walks += EmakiWalks.walk(EmakiWalks.day(3.0, 335)) { copy(line = EmakiWalks.loop) }
+        journal.open(EmakiWalks.day(4.0, 335))
+        val now = checkNotNull(journal.state.value.land)
+        val bent = (0 until land.pageCount).filter { now.page(it, InkPaper.LIGHT).passes != land.page(it, InkPaper.LIGHT).passes }
+        assertTrue(bent.isNotEmpty())
+        assertEquals(emptyList<Int>(), bent.filter { it in journal.pages })
+    }
+
+    @Test
+    fun `the page that is seen is painted again first`() = test { journal ->
+        val last = journal.count - 1
+        journal.show(last..last)
+        until { files.size == last + 1 }
+        val painted = fakes.pages.size
+        fakes.walks += (16..19).map { day -> EmakiWalks.walk(EmakiWalks.day(day.toDouble(), 334)) { copy(line = EmakiWalks.loop) } }
+        journal.open(now)
+        assertTrue(journal.count > last + 1)
+        assertTrue("as it was", last in journal.pages)
+        until { fakes.pages.size > painted }
+        assertEquals(last, fakes.pages[painted])
+    }
+
     @Test
     fun `larger words take every page away`() = test { journal ->
         val last = journal.count - 1

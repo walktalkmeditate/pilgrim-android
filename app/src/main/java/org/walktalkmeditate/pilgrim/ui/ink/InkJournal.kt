@@ -213,9 +213,10 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         val later = (0 until land.pageCount).toMutableList()
         val failed = mutableSetOf<Int>()
         while (true) {
-            // Bare paper first, and then what is only not new.
-            val due = wanted().filter { it !in failed }
-            val number = due.firstOrNull { it !in state.value.images } ?: due.firstOrNull { it in old }
+            // What is on the screen first, and there and elsewhere bare paper before what is only not new.
+            val due = wanted().filter { it !in failed && (it !in state.value.images || it in old) }
+            val inView = due.filter { number -> shown?.let { number in it } == true }
+            val number = inView.firstOrNull { it !in state.value.images } ?: inView.firstOrNull() ?: due.firstOrNull { it !in state.value.images } ?: due.firstOrNull()
             if (number != null) {
                 val image = studio.image(land.page(number, paper), edition)
                 if (image == null) {

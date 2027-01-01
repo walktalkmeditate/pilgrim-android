@@ -157,7 +157,7 @@ internal data class InkPage(
 
     /** Whether everything that was on this page is still in its place. Something may have come, and it may look different. */
     fun holds(before: InkPage): Boolean =
-        before.door?.up == door?.up && dots.containsAll(before.dots) &&
+        before.passes == passes && before.door?.up == door?.up && dots.containsAll(before.dots) &&
             before.skies.all { sky -> skies.any { it.moon == sky.moon && it.top == sky.top } } &&
             before.waters.all { water -> waters.any { it.x == water.x && it.up == water.up && it.walk.route == water.walk.route } }
 
