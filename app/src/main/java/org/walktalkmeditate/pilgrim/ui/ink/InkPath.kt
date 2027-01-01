@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiShelf
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
 import org.walktalkmeditate.pilgrim.core.ink.InkRemembered
@@ -52,6 +53,8 @@ internal class InkPath(
         /** A walk on this day in another year, and the lantern for it. */
         val remembered: InkRemembered? = null,
         val lantern: Bitmap? = null,
+        /** The painting is from before the app started, and nothing was on the screen that it could come up through. */
+        val isRecalled: Boolean = false,
     )
 
     private val mutable = MutableStateFlow(State(mode = first, quote = quote(first)))
@@ -63,6 +66,7 @@ internal class InkPath(
     private var isResting = false
     private var painted: InkToday? = null
     private var figures: Pair<InkPaper, Boolean>? = null
+    private var recalled: Pair<InkPaper, InkToday.Room>? = null
     private var work: Job? = null
     private var lastElsewhere: Instant? = null
     private var lastOwn: Instant? = null
@@ -96,7 +100,7 @@ internal class InkPath(
     /** Paper, until there is a painting again. */
     private fun wipe() {
         painted = null
-        mutable.update { it.copy(images = emptyMap(), shown = null) }
+        mutable.update { it.copy(images = emptyMap(), shown = null, isRecalled = false) }
     }
 
     fun fit(room: InkToday.Room) {
@@ -116,6 +120,7 @@ internal class InkPath(
             wipe()
         }
         paper = land.paper
+        recall(land.paper, room)
         // A walk is gone, and these are the walks from before.
         if (journal.roll?.edition?.let { it != studio.shelf.edition } == true) return
         // While the walks are being read nobody knows yet where the trail goes on below.
@@ -130,6 +135,30 @@ internal class InkPath(
         if (isSame && (work != null || state.value.images.size == WalkMode.entries.size && !isLanternDue)) return
         if (isResting) return
         paint(today, isSame)
+    }
+
+    /**
+     * Until the walks are read and today is painted, what Path showed last.
+     * Without it every start of the app begins with bare paper.
+     */
+    private fun recall(paper: InkPaper, room: InkToday.Room) {
+        if (state.value.shown != null || recalled == paper to room) return
+        recalled = paper to room
+        val edition = studio.shelf.edition
+        scope.launch {
+            val last = studio.today(paper) ?: return@launch
+            val isWanted = !isClosed && state.value.shown == null && paper == this@InkPath.paper && edition == studio.shelf.edition
+            if (!isWanted || last.today.room != this@InkPath.room || last.today.mode != state.value.mode) return@launch
+            // Today may be on its way already, and it then comes up through this one.
+            if (work == null) painted = last.today
+            mutable.update {
+                it.copy(
+                    images = mapOf(it.mode to last.windows), shown = last.today, isRecalled = true,
+                    here = it.here.ifEmpty { listOf(last.walker) }, below = it.below.ifEmpty { listOf(last.walker) },
+                )
+            }
+            refresh()
+        }
     }
 
     /**
@@ -178,6 +207,7 @@ internal class InkPath(
         stop()
         wipe()
         figures = null
+        recalled = null
         mutable.update { it.copy(here = emptyList(), below = emptyList(), lantern = null, remembered = null) }
     }
 
@@ -188,6 +218,7 @@ internal class InkPath(
     private fun paint(today: InkToday, isSame: Boolean) {
         work?.cancel()
         painted = today
+        val edition = studio.shelf.edition
         work = scope.launch {
             paintWalker(today)
             // What is chosen first, and the others for when they are.
@@ -199,8 +230,11 @@ internal class InkPath(
                     painted = null
                     break
                 }
-                mutable.update { it.copy(images = it.images + (mode to windows.filterNotNull())) }
+                mutable.update { it.copy(images = it.images + (mode to windows.filterNotNull()), isRecalled = false) }
                 if (mode == state.value.mode) look()
+                // The app always begins with this choice.
+                val walker = state.value.here.firstOrNull()
+                if (mode == WalkMode.Wander && walker != null) studio.keep(EmakiShelf.Today(today.copy(mode = mode), windows.filterNotNull(), walker), edition)
             }
             if (state.value.remembered != null && state.value.lantern == null) {
                 val lantern = studio.lantern(today.isDarkBelow)

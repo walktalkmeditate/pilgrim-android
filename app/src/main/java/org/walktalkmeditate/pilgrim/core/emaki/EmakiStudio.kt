@@ -161,7 +161,8 @@ internal class EmakiStudio(
 
     /**
      * One window of Path. Null when it is no longer wanted, or there is no
-     * memory for it. It is not kept: in an hour the light is another.
+     * memory for it. Only the first of them are kept, for the next
+     * start of the app.
      */
     suspend fun image(today: InkToday, window: Int): Bitmap? = atWork { isWanted ->
         try {
@@ -170,6 +171,13 @@ internal class EmakiStudio(
             null
         }
     }
+
+    suspend fun keep(today: EmakiShelf.Today, edition: Int) {
+        atWork { shelf.keep(today, edition) }
+    }
+
+    /** See [EmakiShelf.today]. Waits for no painting. */
+    suspend fun today(paper: InkPaper): EmakiShelf.Today? = withContext(dispatcher) { shelf.today(paper) }
 
     /**
      * Where somebody sits during a walk. With [figures] the one thing the
