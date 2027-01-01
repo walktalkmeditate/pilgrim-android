@@ -97,19 +97,12 @@ class EmakiShelf internal constructor(
     internal fun hasPage(page: InkPage, key: String): Boolean = file(page, key).exists()
 
     internal fun image(page: InkPage, key: String): Bitmap? {
-        return picture(file(page, key))
-    }
-
-    /** As it was painted last, on the same paper. A walk that was forgotten is on none of them. */
-    internal fun lastImage(page: InkPage): Bitmap? {
-        val start = file(page, "").name
-        return pagesFolder.list().orEmpty().firstOrNull { it.startsWith(start) }?.let { picture(File(pagesFolder, it)) }
-    }
-
-    private fun picture(file: File): Bitmap? = try {
-        if (file.exists()) BitmapFactory.decodeFile(file.path) else null
-    } catch (_: OutOfMemoryError) {
-        null
+        val file = file(page, key)
+        return try {
+            if (file.exists()) BitmapFactory.decodeFile(file.path) else null
+        } catch (_: OutOfMemoryError) {
+            null
+        }
     }
 
     /**

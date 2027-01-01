@@ -144,16 +144,6 @@ internal class EmakiStudio(
         image.takeIf { edition == shelf.edition }
     }
 
-    /** @property isCurrent whether nothing has changed on the page since it was painted. */
-    class Last(val image: Bitmap, val isCurrent: Boolean)
-
-    /** What the page looked like when it was painted last, whatever has changed since. Null when it never was. */
-    suspend fun lastImage(page: InkPage, edition: Int): Last? = atWork {
-        val key = EmakiShelf.key(page)?.takeIf { edition == shelf.edition } ?: return@atWork null
-        val current = shelf.image(page, key)
-        (current ?: shelf.lastImage(page))?.takeIf { edition == shelf.edition }?.let { Last(it, isCurrent = current != null) }
-    }
-
     /** The colors of photos that were looked at before and can still be seen. */
     suspend fun knownColors(): Map<String, List<List<Double>>> =
         atWork { shelf.colors().filterKeys { sources.presence(it) == EmakiPhotos.Presence.HERE } }.orEmpty()

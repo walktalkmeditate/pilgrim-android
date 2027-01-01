@@ -27,6 +27,7 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudioFakes
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
 import org.walktalkmeditate.pilgrim.core.emaki.archived
+import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
 import org.walktalkmeditate.pilgrim.core.ink.InkTrace
 
@@ -121,24 +122,33 @@ class InkJournalTest {
         until { journal.state.value.images[last].let { it != null && it !== before } }
     }
 
+    /** Little land lies lower with every walk, and the water would be under the words of another. */
     @Test
-    fun `after another start the page before is there first`() {
-        var last = 0
+    fun `a page on which something moved is not shown`() {
+        fakes.walks = EmakiWalks.moon(334, 2) { copy(line = EmakiWalks.loop) }
         test { journal ->
-            last = journal.count - 1
-            journal.show(last..last)
-            until { files.size == last + 1 }
+            val before = checkNotNull(journal.state.value.land).places.first().up
+            val page = (before / InkPage.HEIGHT).toInt()
+            journal.show(page..page)
+            until { page in journal.pages }
+            journal.rest()
+            fakes.walks += EmakiWalks.walk(EmakiWalks.day(19.0, 334)) { copy(line = EmakiWalks.loop) }
+            journal.open(now)
+            assertTrue(journal.state.value.land?.places?.first()?.up != before)
+            assertTrue(page !in journal.pages)
         }
-        val painted = fakes.pages.size
-        fakes.walks += EmakiWalks.walk(EmakiWalks.day(12.0, 334)) { copy(line = EmakiWalks.loop) }
+    }
+
+    @Test
+    fun `larger words take every page away`() = test { journal ->
+        val last = journal.count - 1
+        journal.show(last..last)
+        until { journal.pages.size == 3 }
         fakes.whilePainting = { Thread.sleep(300) }
-        test { journal ->
-            journal.show(last..last)
-            until { journal.pages.containsAll(listOf(last, last - 1)) }
-            assertTrue("before any of them is painted", fakes.pages.size <= painted + 1)
-            val old = journal.state.value.images[last]
-            until { journal.state.value.images[last] !== old }
-        }
+        journal.use(InkPaper.LIGHT, stretch = 1.5)
+        assertEquals(emptySet<Int>(), journal.pages)
+        delay(100)
+        assertEquals("nor do they come back from the shelf", emptySet<Int>(), journal.pages)
     }
 
     /** Hundreds of photos take a while, and nobody may wait for them. What was seen is kept when the Journal is left. */

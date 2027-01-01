@@ -118,24 +118,26 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         val reading = readings
         val before = state.value
         val colors = colors
-        val (land, changed) = withContext(Dispatchers.Default) {
+        val (land, kept) = withContext(Dispatchers.Default) {
             val land = InkLand.of(roll.book, stretch, roll.shared, colors)
-            land to before.images.keys.filterTo(HashSet()) { number ->
-                before.land == null || number >= min(before.land.pageCount, land.pageCount) ||
-                    before.land.page(number, before.paper) != land.page(number, before.paper)
-            }
+            // A page on which nothing moved is nearly right until it is painted again. The others would have water under the wrong words.
+            land to before.images.keys.mapNotNull { number ->
+                if (before.land == null || number >= min(before.land.pageCount, land.pageCount)) return@mapNotNull null
+                val was = before.land.page(number, before.paper)
+                val page = land.page(number, before.paper)
+                if (page == was) number to false else if (page.holds(was)) number to true else null
+            }.toMap()
         }
         // Laid out on another thread, and a newer reading may be there by now.
         if (reading != readings) return
         this.roll = roll
-        // A new walk moves nothing below it, so the pages from before are nearly right until they are painted again.
         mutable.update { now ->
             now.copy(
                 phase = if (land.places.isEmpty()) Phase.EMPTY else Phase.OPEN, land = land, edition = roll.edition,
-                images = if (now.paper == before.paper) now.images.filterKeys { it in before.images && it < land.pageCount } else emptyMap(),
+                images = if (now.paper == before.paper) now.images.filterKeys { it in kept } else emptyMap(),
             )
         }
-        old = (old + changed).intersect(state.value.images.keys)
+        old = state.value.images.keys.filterTo(HashSet()) { it in old || kept[it] == true }
         withContext(Dispatchers.IO) { studio.shelf.removePages(from = land.pageCount) }
         restart()
     }
@@ -173,6 +175,7 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         shown = pages
         val near = wanted().toSet()
         mutable.update { state -> state.copy(images = state.images.filterKeys { it in near }) }
+        old = old intersect near
         if (work == null) restart()
     }
 
@@ -209,17 +212,11 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         // Oldest last, because the Journal opens at the newest.
         val later = (0 until land.pageCount).toMutableList()
         val failed = mutableSetOf<Int>()
-        val asked = mutableSetOf<Int>()
         while (true) {
-            val bare = wanted().firstOrNull { it !in state.value.images && it !in asked }
-            val number = wanted().firstOrNull { (it !in state.value.images || it in old) && it !in failed }
-            if (bare != null) {
-                asked += bare
-                val last = studio.lastImage(land.page(bare, paper), edition)
-                if (last == null || bare !in wanted()) continue
-                mutable.update { it.copy(images = it.images + (bare to last.image)) }
-                if (last.isCurrent) old -= bare else old += bare
-            } else if (number != null) {
+            // Bare paper first, and then what is only not new.
+            val due = wanted().filter { it !in failed }
+            val number = due.firstOrNull { it !in state.value.images } ?: due.firstOrNull { it in old }
+            if (number != null) {
                 val image = studio.image(land.page(number, paper), edition)
                 if (image == null) {
                     failed += number
