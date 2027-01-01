@@ -46,7 +46,9 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
     val state: StateFlow<State> = mutable.asStateFlow()
 
     private var stretch = 1.0
+    /** How often the walks were asked for, and the latest of those whose answer is shown. */
     private var readings = 0
+    private var answered = 0
     private var isClosed = false
 
     /** Nobody looks at the land. It may still be read and laid out, for the home screen, but no page of it is painted. */
@@ -57,8 +59,12 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
     /** Two colors for the photos whose flowers grow on the land, the walk whose photos come next, and those seen on the way. */
     var colors: Map<String, List<List<Double>>> = emptyMap()
         private set
+    private var hasColors = false
     private var photosFrom: Int? = 0
     private var seen: Map<String, List<List<Double>>> = emptyMap()
+
+    /** Pages that show what the land was before. They stay until they are painted again, so that nobody looks at bare paper. */
+    private var old: Set<Int> = emptySet()
 
     /** Null until the screen has said what it shows. Before that the wrong end of the land would be painted first. */
     private var shown: IntRange? = null
@@ -70,6 +76,8 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
             studio.shelf.forgotten.drop(1).collect {
                 mutable.update { it.copy(images = emptyMap()) }
                 colors = emptyMap()
+                hasColors = false
+                old = emptySet()
                 if (!isClosed) open()
             }
         }
@@ -80,6 +88,7 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         isClosed = true
         rest()
         readings += 1
+        answered = readings
         shown = null
         roll = null
         mutable.update { State(paper = it.paper) }
@@ -91,9 +100,12 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         val reading = readings
         try {
             val roll = studio.open(now)
-            // Another reading began after this one and knows more, even when it finished first.
-            if (reading == readings) {
-                if (colors.isEmpty()) colors = roll.colors
+            val known = if (hasColors) colors else studio.knownColors()
+            // A reading that began later knows more, even when it finished first. Nobody waits for one that is still on its way.
+            if (reading > answered) {
+                answered = reading
+                if (!hasColors) colors = known
+                hasColors = true
                 photosFrom = 0
                 seen = emptyMap()
                 layOut(roll)
@@ -107,26 +119,29 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
     }
 
     private suspend fun layOut(roll: EmakiRoll) {
-        val reading = readings
-        val old = state.value
+        val reading = answered
+        val before = state.value
         val colors = colors
-        val (land, same) = withContext(Dispatchers.Default) {
+        val (land, kept) = withContext(Dispatchers.Default) {
             val land = InkLand.of(roll.book, stretch, roll.shared, colors)
-            // Pages that look the same stay on screen while the new ones are painted.
-            land to old.images.filterKeys { number ->
-                old.land != null && number < min(old.land.pageCount, land.pageCount) &&
-                    old.land.page(number, old.paper) == land.page(number, old.paper)
-            }
+            // A page on which nothing moved is nearly right until it is painted again. The others would have water under the wrong words.
+            land to before.images.keys.mapNotNull { number ->
+                if (before.land == null || number >= min(before.land.pageCount, land.pageCount)) return@mapNotNull null
+                val was = before.land.page(number, before.paper)
+                val page = land.page(number, before.paper)
+                if (page == was) number to false else if (page.holds(was)) number to true else null
+            }.toMap()
         }
         // Laid out on another thread, and a newer reading may be there by now.
-        if (reading != readings) return
+        if (reading != answered) return
         this.roll = roll
-        mutable.update {
-            it.copy(
+        mutable.update { now ->
+            now.copy(
                 phase = if (land.places.isEmpty()) Phase.EMPTY else Phase.OPEN, land = land, edition = roll.edition,
-                images = if (it.paper == old.paper) same else emptyMap(),
+                images = if (now.paper == before.paper) now.images.filterKeys { it in kept } else emptyMap(),
             )
         }
+        old = state.value.images.keys.filterTo(HashSet()) { it in old || kept[it] == true }
         withContext(Dispatchers.IO) { studio.shelf.removePages(from = land.pageCount) }
         restart()
     }
@@ -138,6 +153,9 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         }
         if (stretch != this.stretch) {
             this.stretch = stretch
+            // Everything lies elsewhere now.
+            work?.cancel()
+            mutable.update { it.copy(images = emptyMap()) }
             val roll = roll ?: return
             scope.launch { layOut(roll) }
         }
@@ -161,6 +179,7 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         shown = pages
         val near = wanted().toSet()
         mutable.update { state -> state.copy(images = state.images.filterKeys { it in near }) }
+        old = old intersect near
         if (work == null) restart()
     }
 
@@ -198,11 +217,18 @@ internal class InkJournal(private val studio: EmakiStudio, private val scope: Co
         val later = (0 until land.pageCount).toMutableList()
         val failed = mutableSetOf<Int>()
         while (true) {
-            val number = wanted().firstOrNull { it !in state.value.images && it !in failed }
+            // What is on the screen first, and there and elsewhere bare paper before what is only not new.
+            val due = wanted().filter { it !in failed && (it !in state.value.images || it in old) }
+            val inView = due.filter { number -> shown?.let { number in it } == true }
+            val number = inView.firstOrNull { it !in state.value.images } ?: inView.firstOrNull() ?: due.firstOrNull { it !in state.value.images } ?: due.firstOrNull()
             if (number != null) {
                 val image = studio.image(land.page(number, paper), edition)
-                if (image == null) failed += number
-                else if (number in wanted()) mutable.update { it.copy(images = it.images + (number to image)) }
+                if (image == null) {
+                    failed += number
+                } else if (number in wanted()) {
+                    mutable.update { it.copy(images = it.images + (number to image)) }
+                    old -= number
+                }
             } else if (photosFrom != null) {
                 // Whoever opens the Journal sees the land first, and then the flowers come up.
                 val roll = roll ?: return

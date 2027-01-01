@@ -69,8 +69,11 @@ internal class EmakiStudio(
 
     private val oneAtATime = Mutex()
 
-    /** Routes never change, so each is read from the database once. */
-    private var known: Map<String, EmakiWalk> = emptyMap()
+    /** Routes never change, so each is read from the database once, and then kept. Null until what was kept is looked up. */
+    private var known: Map<String, EmakiWalk>? = null
+
+    /** The walks whose routes are kept, and when they ended. */
+    private var kept: Map<String, Instant> = emptyMap()
     private var knownEdition = 0
 
     /**
@@ -94,14 +97,30 @@ internal class EmakiStudio(
     suspend fun open(now: Instant = Instant.now(), evenResting: Boolean = false): EmakiRoll =
         checkNotNull(atWork(evenResting) { isWanted -> read(now, isWanted) })
 
+    private fun lookUp(): Map<String, EmakiWalk> = known ?: shelf.routes().also { routes ->
+        known = routes
+        kept = routes.mapValues { it.value.end }
+    }
+
+    private fun remember(walks: Map<String, EmakiWalk>, edition: Int) {
+        known = walks
+        val whole = walks.filterValues { !it.isReleased }
+        val ends = whole.mapValues { it.value.end }
+        if (ends == kept) return
+        shelf.keep(whole.values, edition)
+        kept = ends
+    }
+
     /** Null when a walk stopped it. */
     private suspend fun read(now: Instant, isWanted: () -> Boolean): EmakiRoll? {
         while (isWanted()) {
             val edition = shelf.edition
             if (edition != knownEdition) {
                 known = emptyMap()
+                kept = emptyMap()
                 knownEdition = edition
             }
+            val known = lookUp()
             val sofar = known.toMutableMap()
             val walks = try {
                 sources.walks(sources.archived(), known) { walk ->
@@ -111,12 +130,12 @@ internal class EmakiStudio(
             } catch (_: Interrupted) {
                 null
             } finally {
-                if (edition == shelf.edition) known = sofar
+                if (edition == shelf.edition) remember(sofar, edition)
             }
             if (walks == null) return null
             // A walk was archived or deleted in the meantime, and may be in here as it was before.
             if (edition != shelf.edition) continue
-            known = walks.associateBy { it.id }
+            remember(walks.associateBy { it.id }, edition)
             val ledger = shelf.ledger()
             val book = EmakiBook(walks, ledger, sources.wishes(), now)
             if (book.ledger != ledger) shelf.keep(book.ledger, edition)
@@ -143,6 +162,10 @@ internal class EmakiStudio(
         val image = shelf.image(page, key) ?: sources.paintPage(page, isWanted)?.also { shelf.keep(it, page, key, edition) }
         image.takeIf { edition == shelf.edition }
     }
+
+    /** The colors of photos that were looked at before and can still be seen. */
+    suspend fun knownColors(): Map<String, List<List<Double>>> =
+        atWork { shelf.colors().filterKeys { sources.presence(it) == EmakiPhotos.Presence.HERE } }.orEmpty()
 
     /**
      * Null when it is no longer wanted, or there is no memory for it. It is

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.walktalkmeditate.pilgrim.core.emaki
 
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -23,6 +25,18 @@ internal data class EmakiTrail(
     private val north: Double,
 ) {
     data class Square(val row: Int, val column: Int)
+
+    fun write(file: DataOutputStream) {
+        for (squares in listOf(covered, nearby)) {
+            file.writeInt(squares.size)
+            for (square in squares) {
+                file.writeInt(square.row)
+                file.writeInt(square.column)
+            }
+        }
+        file.writeDouble(south)
+        file.writeDouble(north)
+    }
 
     /** The part of each walk that lies along the other, whichever is less. From 0 to 1. */
     fun shared(other: EmakiTrail): Double {
@@ -65,6 +79,11 @@ internal data class EmakiTrail(
                 }
             }
             return EmakiTrail(covered, nearby, south, north)
+        }
+
+        fun read(file: DataInputStream): EmakiTrail {
+            fun squares() = HashSet<Square>().apply { repeat(file.readInt()) { add(Square(file.readInt(), file.readInt())) } }
+            return EmakiTrail(squares(), squares(), file.readDouble(), file.readDouble())
         }
 
         /** Each row measures its own width, so two walks always use the same squares. */

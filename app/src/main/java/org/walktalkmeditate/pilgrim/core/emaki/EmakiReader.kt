@@ -51,7 +51,10 @@ internal class EmakiReader @Inject constructor(
     ): List<EmakiWalk> = walkDao.getAll().filter { it.endTimestamp != null }.sortedBy { it.startTimestamp }.map { walk ->
         currentCoroutineContext().ensureActive()
         if (walk.uuid in archived) return@map released(walk)
-        val before = known[walk.uuid]?.takeIf { !it.isReleased }
+        // What was kept belongs to the walk as it was then.
+        val before = known[walk.uuid]?.takeIf {
+            !it.isReleased && it.start.toEpochMilli() == walk.startTimestamp && it.end.toEpochMilli() == walk.endTimestamp
+        }
         val whole = whole(walk, before)
         if (before == null) keep(whole)
         whole

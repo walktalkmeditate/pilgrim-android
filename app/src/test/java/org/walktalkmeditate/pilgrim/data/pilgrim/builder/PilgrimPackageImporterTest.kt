@@ -911,16 +911,21 @@ class PilgrimPackageImporterTest {
     fun `archiving a walk forgets its moon once it is marked as archived`() = runBlocking {
         val uuid = UUID.randomUUID().toString()
         seedPaintedWalk(uuid)
+        emaki.shelf.keep(listOf(EmakiWalks.walk(EmakiWalks.day(3.0, 330))), edition = 0)
         var wasForgottenTooEarly = false
+        var routes = -1
         val archived = object : ArchivedWalkRegistry by FakeArchivedWalkRegistry() {
             override suspend fun markArchived(uuid: String, archivedAtEpoch: Double) {
                 wasForgottenTooEarly = emaki.shelf.edition != 0
+                // Should the app end here, nothing may bring the route back at the next start.
+                routes = emaki.shelf.routes().size
             }
         }
         emakiImporter(archived).import(buildArchive(tended = false, walks = emptyMap(), archived = listOf(archivedEntry(uuid))))
         assertEquals(listOf("${moon + 1}_a"), emaki.pictures)
         assertEquals(setOf("another's"), emaki.shelf.colors().keys)
         assertFalse(wasForgottenTooEarly)
+        assertEquals(0, routes)
     }
 
     @Test
@@ -986,7 +991,8 @@ class PilgrimPackageImporterTest {
         val before = studio.open(now)
         assertNotNull(studio.painting(checkNotNull(before.leaf(330)), before))
         val withRoute = emaki.files.filter { it.parentFile == emaki.shelf.folder }.associate { it.name to it.readBytes() }
-        assertEquals(1, withRoute.size)
+        assertEquals("the painting, and the route itself", 2, withRoute.size)
+        assertTrue("routes" in withRoute)
 
         emakiImporter(archived).import(buildArchive(tended = false, walks = emptyMap(), archived = listOf(archivedEntry(uuid))))
         assertEquals("only what was decided is left", listOf("ledger.json"), emaki.files.map { it.name })
@@ -997,7 +1003,7 @@ class PilgrimPackageImporterTest {
         val painting = checkNotNull(studio.painting(checkNotNull(after.leaf(330)), after))
         assertTrue("its lake is gone", painting.owners.cells().none { it is EmakiOwner.Walk })
         val left = emaki.files.single { it.parentFile == emaki.shelf.folder }
-        assertFalse(withRoute.values.single().contentEquals(left.readBytes()))
+        assertTrue(withRoute.values.none { it.contentEquals(left.readBytes()) })
         val ledger = File(tempDir, "emaki/ledger.json").readText()
         assertFalse("no place in it", "latitude" in ledger || "route" in ledger)
     }

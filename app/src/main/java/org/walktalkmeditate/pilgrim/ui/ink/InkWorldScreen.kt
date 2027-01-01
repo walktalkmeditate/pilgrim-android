@@ -2,6 +2,7 @@
 package org.walktalkmeditate.pilgrim.ui.ink
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -677,7 +678,8 @@ private fun InkPageItem(
     // Words that reach into the page below lie over it.
     Box(Modifier.fillMaxWidth().height(shown).zIndex(number.toFloat()), contentAlignment = Alignment.BottomCenter) {
         state.images[number]?.let { image ->
-            Box(Modifier.matchParentSize().clipToBounds()) {
+            // What was painted again comes up through what was there.
+            Crossfade(image, Modifier.matchParentSize().clipToBounds(), tween(if (LocalReduceMotion.current) 0 else 500), label = "page") { image ->
                 Image(
                     image.asImageBitmap(), contentDescription = null, contentScale = ContentScale.FillBounds,
                     modifier = Modifier.fillMaxWidth().wrapContentHeight(Alignment.Bottom, unbounded = true).height(whole),

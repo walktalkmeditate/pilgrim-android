@@ -19,6 +19,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiSampleShelf
+import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
+import org.walktalkmeditate.pilgrim.data.dao.WalkDao
 import org.walktalkmeditate.pilgrim.core.flags.FixedReleaseFlags
 import org.walktalkmeditate.pilgrim.data.entity.Walk
 import org.walktalkmeditate.pilgrim.data.entity.WalkPhoto
@@ -54,9 +56,14 @@ class WalkRepositoryDeleteTest {
             .allowMainThreadQueries()
             .build()
         store = WayStore({ File(folder.root, "Ways") })
-        repository = WalkRepository(
+        repository = repository()
+        honor = HonorWalkState(db, store)
+    }
+
+    private fun repository(walkDao: WalkDao = db.walkDao()) =
+        WalkRepository(
             database = db,
-            walkDao = db.walkDao(),
+            walkDao = walkDao,
             routeDao = db.routeDataSampleDao(),
             altitudeDao = db.altitudeSampleDao(),
             walkEventDao = db.walkEventDao(),
@@ -67,8 +74,6 @@ class WalkRepositoryDeleteTest {
             wayStore = store,
             emakiShelf = shelf,
         )
-        honor = HonorWalkState(db, store)
-    }
 
     @After
     fun tearDown() {
@@ -116,6 +121,22 @@ class WalkRepositoryDeleteTest {
 
         assertEquals(1, shelf.edition)
         assertEquals(setOf("shared"), shelf.colors().keys)
+    }
+
+    /** Should the app end right after the walk is gone from the database, nothing may bring its route back at the next start. */
+    @Test
+    fun `the route is gone before the walk is`() = runTest {
+        val walkId = db.walkDao().insert(Walk(startTimestamp = 1_000L, endTimestamp = 2_000L))
+        shelf.keep(listOf(EmakiWalks.walk(EmakiWalks.day(3.0, 330))), edition = 0)
+        var left = -1
+        val dao = object : WalkDao by db.walkDao() {
+            override suspend fun deleteById(id: Long) {
+                left = shelf.routes().size
+                db.walkDao().deleteById(id)
+            }
+        }
+        repository(dao).deleteWalkById(walkId)
+        assertEquals(0, left)
     }
 
     @Test

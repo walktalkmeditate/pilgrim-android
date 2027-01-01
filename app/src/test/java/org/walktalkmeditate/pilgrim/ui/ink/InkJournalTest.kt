@@ -27,6 +27,7 @@ import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudio
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiStudioFakes
 import org.walktalkmeditate.pilgrim.core.emaki.EmakiWalks
 import org.walktalkmeditate.pilgrim.core.emaki.archived
+import org.walktalkmeditate.pilgrim.core.ink.InkPage
 import org.walktalkmeditate.pilgrim.core.ink.InkPaper
 import org.walktalkmeditate.pilgrim.core.ink.InkTrace
 
@@ -87,6 +88,97 @@ class InkJournalTest {
             assertEquals(listOf(null, null), listOf(trace(6), trace(7)))
             until { files.size == journal.count }
         }
+    }
+
+    /** Their colors are still known, and every visit once painted the flowers, saw that they were gone, and painted again. */
+    @Test
+    fun `photos that are gone are not painted and taken away again`() {
+        fakes.shelf.keep(mapOf("gone" to listOf(listOf(200.0, 80.0, 90.0), listOf(250.0, 220.0, 60.0))), fakes.shelf.edition)
+        fakes.walks = fakes.walks.mapIndexed { index, walk -> if (index == fakes.walks.size - 2) walk.copy(photos = listOf("gone")) else walk }
+        test { journal ->
+            assertEquals(null, journal.state.value.land?.places?.dropLast(1)?.last()?.trace)
+            journal.show(journal.count - 1 until journal.count)
+            until { files.size == journal.count }
+            repeat(2) {
+                journal.open(now)
+                assertEquals(3, journal.pages.size)
+                delay(150)
+            }
+            assertEquals("each only once", journal.count, fakes.pages.size)
+        }
+    }
+
+    /** Nobody waits in front of an empty page because one walk was added. */
+    @Test
+    fun `the page before stays until the new one is painted`() = test { journal ->
+        val last = journal.count - 1
+        journal.show(last..last)
+        until { files.size == last + 1 }
+        val before = checkNotNull(journal.state.value.images[last])
+        fakes.whilePainting = { Thread.sleep(100) }
+        fakes.walks += EmakiWalks.walk(EmakiWalks.day(12.0, 334)) { copy(line = EmakiWalks.loop) }
+        journal.open(now)
+        assertTrue(journal.state.value.images[last] === before)
+        until { journal.state.value.images[last].let { it != null && it !== before } }
+    }
+
+    /** Little land lies lower with every walk, and the water would be under the words of another. */
+    @Test
+    fun `a page on which something moved is not shown`() {
+        fakes.walks = EmakiWalks.moon(334, 2) { copy(line = EmakiWalks.loop) }
+        test { journal ->
+            val before = checkNotNull(journal.state.value.land).places.first().up
+            val page = (before / InkPage.HEIGHT).toInt()
+            journal.show(page..page)
+            until { page in journal.pages }
+            journal.rest()
+            fakes.walks += EmakiWalks.walk(EmakiWalks.day(19.0, 334)) { copy(line = EmakiWalks.loop) }
+            journal.open(now)
+            assertTrue(journal.state.value.land?.places?.first()?.up != before)
+            assertTrue(page !in journal.pages)
+        }
+    }
+
+    /** The moon before gets its sky then, and the trail goes around it. */
+    @Test
+    fun `a page whose trail bends is not shown`() = test { journal ->
+        val land = checkNotNull(journal.state.value.land)
+        val page = (land.places.last().up / InkPage.HEIGHT).toInt()
+        journal.show(page..page)
+        until { page in journal.pages }
+        fakes.whilePainting = { Thread.sleep(300) }
+        fakes.walks += EmakiWalks.walk(EmakiWalks.day(3.0, 335)) { copy(line = EmakiWalks.loop) }
+        journal.open(EmakiWalks.day(4.0, 335))
+        val now = checkNotNull(journal.state.value.land)
+        val bent = (0 until land.pageCount).filter { now.page(it, InkPaper.LIGHT).passes != land.page(it, InkPaper.LIGHT).passes }
+        assertTrue(bent.isNotEmpty())
+        assertEquals(emptyList<Int>(), bent.filter { it in journal.pages })
+    }
+
+    @Test
+    fun `the page that is seen is painted again first`() = test { journal ->
+        val last = journal.count - 1
+        journal.show(last..last)
+        until { files.size == last + 1 }
+        val painted = fakes.pages.size
+        fakes.walks += (16..19).map { day -> EmakiWalks.walk(EmakiWalks.day(day.toDouble(), 334)) { copy(line = EmakiWalks.loop) } }
+        journal.open(now)
+        assertTrue(journal.count > last + 1)
+        assertTrue("as it was", last in journal.pages)
+        until { fakes.pages.size > painted }
+        assertEquals(last, fakes.pages[painted])
+    }
+
+    @Test
+    fun `larger words take every page away`() = test { journal ->
+        val last = journal.count - 1
+        journal.show(last..last)
+        until { journal.pages.size == 3 }
+        fakes.whilePainting = { Thread.sleep(300) }
+        journal.use(InkPaper.LIGHT, stretch = 1.5)
+        assertEquals(emptySet<Int>(), journal.pages)
+        delay(100)
+        assertEquals("nor do they come back from the shelf", emptySet<Int>(), journal.pages)
     }
 
     /** Hundreds of photos take a while, and nobody may wait for them. What was seen is kept when the Journal is left. */
@@ -159,6 +251,21 @@ class InkJournalTest {
             journal.open(now)
         }
         assertEquals(all.size, journal.state.value.land?.places?.size)
+    }
+
+    /** At a start the walks are asked for more than once, and nobody may wait for the last answer. */
+    @Test
+    fun `the first answer is shown already`() = test { journal ->
+        val before = journal.state.value.land
+        fakes.walks += EmakiWalks.walk(EmakiWalks.day(12.0, 334)) { copy(line = EmakiWalks.loop) }
+        fakes.readingTimes = mapOf(3 to 1_000L)
+        coroutineScope {
+            val first = launch { journal.open(now) }
+            val second = launch { journal.open(now) }
+            until { journal.state.value.land != before }
+            assertTrue("the second is still on its way", second.isActive)
+            first.join()
+        }
     }
 
     /** A page shows the shapes of routes, so none may stay behind. */

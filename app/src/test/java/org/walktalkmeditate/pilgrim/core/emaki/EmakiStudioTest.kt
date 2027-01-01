@@ -77,6 +77,17 @@ class EmakiStudioTest {
         assertEquals(listOf(0, 4), fakes.known)
     }
 
+    /** The Journal was empty after every start, for as long as it took to read every point of every walk. */
+    @Test
+    fun `after another start no route is read again`() = runBlocking {
+        val before = fakes.studio().open(now).book.walks
+        assertEquals(before.map { it.id }.toSet(), fakes.shelf.routes().keys)
+        fakes.walks += EmakiWalks.walk(EmakiWalks.hour(12.0, day = 3, moon = 331))
+        fakes.studio().open(now)
+        assertEquals(listOf(0, 4), fakes.known)
+        assertEquals("and the new one is there the next time", 5, fakes.shelf.routes().size)
+    }
+
     /** Hundreds of routes take a while the first time, and few people stay on one screen that long. */
     @Test
     fun `an interrupted reading goes on where it stopped`() = runBlocking {
@@ -86,6 +97,7 @@ class EmakiStudioTest {
         fakes.interruption = null
         studio.open(now)
         assertEquals(listOf(0, 3), fakes.known)
+        assertEquals(4, fakes.shelf.routes().size)
     }
 
     @Test
